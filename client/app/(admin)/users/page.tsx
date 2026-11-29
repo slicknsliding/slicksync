@@ -16,7 +16,8 @@ import { SyncHistoryButton, syncHistoryAccount } from '@/components/user/SyncHis
 import { AioHistoryPill } from '@/components/jellyfin/AioHistoryButton';
 import { ProfileMenu, MisplacedNotice, type ProfileMenuHandle } from '@/components/user/ProfileMenu';
 import { ClassicProfileCard, ProfilePill, ArrangeIcons, AddHouseholdCard, ProfileTableCells } from '@/components/user/ProfileCards';
-import { buildProfiles, profileSources, isProfileKey, withProfiles, type HouseholdData, type ProfileEntry } from '@/components/user/profileEntries';
+import { buildProfiles, profileSources, isProfileKey, withProfiles, blockItemsFor, type HouseholdData, type ProfileEntry } from '@/components/user/profileEntries';
+import { blockMove, blockPeople, blockStrategy, slotFill } from '@/lib/blockMove';
 import { NebulaPageHeading, NebulaCompactStatCard, NEBULA_GLASS_CLASS, nebulaGlassStyle, NebulaGlassStripe } from '@/components/layout/NebulaTopbar';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { toast } from '@/components/ui/Toast';
@@ -33,7 +34,7 @@ import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { TVLink } from '@/components/tv/TVLink';
 import { useSortableDragState } from '@/components/ui/DragSortable';
-import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { SortableContext } from '@dnd-kit/sortable';
 import type { DragEndEvent } from '@dnd-kit/core';
 import { useVaultDrag } from '@/components/providers/VaultDragContext';
 import { formatLastSync, formatRelativeTime } from '@/lib/relativeTime';
@@ -412,26 +413,52 @@ export default function UsersPage() {
     const g = v2Groups.find((x) => x.name === u.groups[0]);
     return g ? g.key : NO_GROUP_KEY;
   }, [v2Groups]);
+  // Each drag list's cards as lib/blockMove.ts sees them: the same pins and
+  // separated people the lists below are drawn with, so the cards slide while
+  // dragging to exactly where the drop puts them.
+  const profileAnchorOf = useMemo(() => new Map(profileEntries.map((e) => [e.key, e.anchorId])), [profileEntries]);
+  const blockItemsOf = useCallback((keys: string[]) => blockItemsFor(keys, {
+    pinned: peopleFilter === 'profiles' ? [] : peoplePins.pinned,
+    profileAnchor: (k) => profileAnchorOf.get(k),
+    // v2 draws a separated person where their own order puts them; Classic
+    // and the Profiles tab keep them with the person they came from.
+    separatedAnchor: v2 && peopleFilter !== 'profiles' ? undefined : (k) => separated.get(k)?.anchorId,
+    anyAnchor: peopleFilter === 'profiles',
+  }), [peopleFilter, peoplePins.pinned, profileAnchorOf, v2, separated]);
+  const setPinOrder = peoplePins.setOrder;
   useEffect(() => {
     const handleDragEnd = (event: DragEndEvent) => {
       const { active, over } = event;
       if (!over || active.id === over.id) return;
       const activeKey = String(active.id);
       const overKey = String(over.id);
-      if (isProfileKey(activeKey)) {
-        const mover = profileEntries.find((e) => e.key === activeKey);
-        const target = profileEntries.find((e) => e.key === overKey);
-        if (mover && target && target.anchorId === mover.anchorId) moveProfile.current(activeKey, overKey);
+      const fromList = active.data.current?.sortable?.containerId;
+      const toList = over.data.current?.sortable?.containerId;
+      // Within one list: the cards land where they were shown while dragging.
+      if (fromList === toList) {
+        const items = blockItemsOf((active.data.current?.sortable?.items ?? []).map(String));
+        const next = blockMove(items, activeKey, overKey);
+        if (!next) return;
+        const role = items.find((i) => i.key === activeKey)?.role;
+        if (role === 'pin') { setPinOrder(next); return; }
+        if (role === 'profile') { moveProfile.current(activeKey, overKey); return; }
+        // People follow their blocks; anyone not in this list keeps their place.
+        const people = blockPeople(items, next).filter((id) => users.some((u) => u.id === id));
+        const all = slotFill(users.map((u) => u.id), people);
+        const rank = new Map(all.map((id, i) => [id, i]));
+        setUsers((prev) => [...prev].sort((a, b) => (rank.get(a.id) ?? prev.length) - (rank.get(b.id) ?? prev.length)));
+        api.reorderUsers(all).catch((err: any) => {
+          toast.error(err.message || 'Failed to save new order');
+        });
         return;
       }
-      const overId = isProfileKey(overKey) ? profileEntries.find((e) => e.key === overKey)?.anchorId : overKey;
-      if (!overId || overId === activeKey) return;
-      const oldIndex = filteredUsers.findIndex(u => u.id === active.id);
-      const newIndex = filteredUsers.findIndex(u => u.id === overId);
-      if (oldIndex === -1 || newIndex === -1) return;
-      if (v2) {
-        const mover = filteredUsers[oldIndex];
-        const target = filteredUsers[newIndex];
+      // v2: a person dropped into another group's section moves to that group.
+      if (!v2 || isProfileKey(activeKey)) return;
+      const overId = isProfileKey(overKey) ? profileAnchorOf.get(overKey) : overKey;
+      const mover = filteredUsers.find((u) => u.id === activeKey);
+      const target = filteredUsers.find((u) => u.id === overId);
+      if (!mover || !target) return;
+      {
         const fromKey = v2GroupKeyOf(mover);
         const toKey = v2GroupKeyOf(target);
         if (fromKey !== toKey) {
@@ -455,21 +482,9 @@ export default function UsersPage() {
           return;
         }
       }
-      const reorderedIds = filteredUsers.map(u => u.id);
-      const [movedId] = reorderedIds.splice(oldIndex, 1);
-      reorderedIds.splice(newIndex, 0, movedId);
-      setUsers(prev => {
-        const byId = new Map(prev.map(u => [u.id, u]));
-        const reorderedUsers = reorderedIds.map(id => byId.get(id)).filter((u): u is User => !!u);
-        const rest = prev.filter(u => !reorderedIds.includes(u.id));
-        return [...reorderedUsers, ...rest];
-      });
-      api.reorderUsers(reorderedIds).catch((err: any) => {
-        toast.error(err.message || 'Failed to save new order');
-      });
     };
     return registerDragEndHandler(handleDragEnd);
-  }, [filteredUsers, profileEntries, registerDragEndHandler, v2, v2Groups, v2GroupKeyOf]);
+  }, [blockItemsOf, setPinOrder, users, filteredUsers, profileAnchorOf, registerDragEndHandler, v2, v2Groups, v2GroupKeyOf]);
 
   const watchingTitles = useMemo(() => {
     const m = new Map<string, string>();
@@ -817,6 +832,7 @@ export default function UsersPage() {
   const hiddenOnPage = new Set(peopleArrange.hidden);
   const visiblePeople = filteredUsers.filter((u) => !hiddenOnPage.has(u.id));
   const visibleProfiles = shownProfiles.filter((e) => !hiddenOnPage.has(e.key));
+  const v2Strategy = (keys: string[]) => blockStrategy(blockItemsOf(keys));
   const classicItems: ClassicItem[] = (() => {
     if (peopleFilter !== 'profiles') return withProfiles(visiblePeople, (u) => u.id, visibleProfiles, peoplePins.pinned, (u) => separated.get(u.id)?.anchorId);
     const anchors: string[] = [];
@@ -842,6 +858,7 @@ export default function UsersPage() {
     }
     return out;
   })();
+  const classicKeys = classicItems.filter((x) => x.kind !== 'add').map((x) => x.key);
   const hiddenTray = (
     <HiddenTray
       arrange={v2 ? groupArrange : { ...groupArrange, hidden: [] }}
@@ -1006,6 +1023,7 @@ export default function UsersPage() {
                   })}
                   profilesOnly={peopleFilter === 'profiles'}
                   separated={separated}
+                  strategyFor={v2Strategy}
                   onProfileOpen={openProfile}
                   onProfileAct={actOnProfile}
                   endCards={peopleFilter === 'profiles' ? Object.fromEntries(addableHouseholds.map((id) => {
@@ -1064,7 +1082,7 @@ export default function UsersPage() {
                 {viewMode === 'grid' ? (
                   <StaggerContainer key="grid" className="user-card-grid">
                     <AnimatePresence mode="popLayout">
-                      <SortableContext items={classicItems.filter((x) => x.kind !== 'add').map((x) => x.key)} strategy={rectSortingStrategy}>
+                      <SortableContext items={classicKeys} strategy={blockStrategy(blockItemsOf(classicKeys))}>
                       {classicItems.map((item) => item.kind === 'add' ? (
                         <StaggerItem key={item.key}>
                           {item.card}
@@ -1161,7 +1179,7 @@ export default function UsersPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        <SortableContext items={classicItems.filter((x) => x.kind !== 'add').map((x) => x.key)} strategy={verticalListSortingStrategy}>
+                        <SortableContext items={classicKeys} strategy={blockStrategy(blockItemsOf(classicKeys))}>
                         <AnimatePresence mode="popLayout">
                           {classicItems.map((item) => item.kind === 'add' ? null : item.kind === 'profile' ? (
                             <SortableUserRow key={item.key} id={item.key} onClick={() => { const el = document.querySelector<HTMLElement>(`[data-profile-card="${item.e.key}"] [data-profile-pill]`); if (el && !peopleArrange.arranging) openProfile(item.e.key, el); }} className="transition-colors border-b border-default cursor-pointer row-hover">

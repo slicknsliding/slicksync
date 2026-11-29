@@ -90,6 +90,11 @@ const SERVER_CLEAR_KEY = 'notifications-server-cleared';
 export function NotificationsDropdown({ activities = [], inviteHistory = [], taskHistory = [], floating = false }: NotificationsDropdownProps) {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
+  // Classic's list hangs from the bell's right edge. Wherever the bell sits
+  // too far left for that (a phone page heading, Discover's search row), the
+  // list slides right just enough to stay 12px inside the screen, and its
+  // pointer moves back by the same amount so it still touches the bell.
+  const [shift, setShift] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   // TV: the open panel keeps the remote inside it; Back closes it.
@@ -775,13 +780,22 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
     setCountSeen(unreadCount);
     if (settled && countSeen !== null && unreadCount > countSeen && !isOpen && fxOn('bell')) setNudge(nudge === 'a' ? 'b' : 'a');
   }
+  const toggle = () => {
+    if (!isOpen && !v2) {
+      const box = containerRef.current?.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const width = Math.min(320, vw - 32);
+      setShift(box ? Math.max(0, Math.round(12 - (box.right - width))) : 0);
+    }
+    setIsOpen(!isOpen);
+  };
   const bell = (
       <motion.button
         ref={buttonRef}
         tabIndex={isTV ? -1 : undefined}
         whileHover={{ scale: 1.05 }}
         whileTap={{ scale: 0.95 }}
-        onClick={() => setIsOpen(!isOpen)}
+        onClick={toggle}
         className={`relative p-2 transition-colors ${floating ? 'rounded-full' : 'rounded-lg hov-surface'}${nudge ? ` fx-bell-${nudge}` : ''}`}
         style={{ color: 'var(--color-text-muted)', ...(floating ? FLOATING_ICON_STYLE : {}) }}
         aria-label="Notifications"
@@ -804,7 +818,7 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
     // On a TV the bell sits in an inline-flex remote stop; a block box around
     // that grows to the line's height and put the bell ~4px above Search.
     <div className={isTV ? 'relative flex' : 'relative'} ref={containerRef}>
-      {isTV ? <TVFocusable className="inline-flex rounded-lg" onEnterPress={() => setIsOpen((o) => !o)}>{bell}</TVFocusable> : bell}
+      {isTV ? <TVFocusable className="inline-flex rounded-lg" onEnterPress={toggle}>{bell}</TVFocusable> : bell}
 
       <AnimatePresence>
         {isOpen && (
@@ -823,7 +837,7 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
               exit={{ opacity: 0, scale: 0.95, y: -10 }}
               transition={{ duration: 0.15 }}
               className={v2 ? 'fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 z-[60] sm:w-[440px]' : 'absolute right-0 top-full mt-2 z-50 w-80'}
-              style={v2 ? { maxWidth: '100vw' } : { maxWidth: 'calc(100vw - 2rem)' }}
+              style={v2 ? { maxWidth: '100vw' } : { maxWidth: 'calc(100vw - 2rem)', ...(shift ? { right: -shift } : {}) }}
             >
               {/* Small caret pointing up at the bell that opened this, so
                   the panel reads unambiguously as "a popup from that
@@ -841,7 +855,7 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
                   bottom half, same trick as any CSS speech-bubble tail. */}
               {!v2 && <div
                 className="popup-caret absolute -top-1 right-4 w-3 h-3 rotate-45 border-l border-t"
-                style={{ background: 'var(--color-surface)' }}
+                style={{ background: 'var(--color-surface)', ...(shift ? { right: 16 + shift } : {}) }}
               />}
               {/* Plain div, not <Card> - Card's Nebula mode auto-applies a
                   55%-opacity translucent background meant for content

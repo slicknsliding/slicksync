@@ -439,7 +439,7 @@ function ItemInner(p: V2ItemProps & { sort?: ReturnType<typeof useSortable> }) {
     : null;
 
   const dragStyle: CSSProperties = sort
-    ? { transform: CSS.Transform.toString(sort.transform), transition: sort.isDragging ? 'none' : sort.transition, zIndex: sort.isDragging ? 100 : undefined, isolation: 'isolate' }
+    ? { transform: CSS.Translate.toString(sort.transform), transition: sort.isDragging ? 'none' : sort.transition, zIndex: sort.isDragging ? 100 : undefined, isolation: 'isolate' }
     : {};
 
   if (view === 'row') {

@@ -44,9 +44,11 @@ export function PersonPeek({ people, playing, onSync }: {
       return id ? { card, id } : null;
     };
     const close = () => { window.clearTimeout(timer); over = null; setOpen(null); };
+    // A button held down (grabbing a card to drag it): no quick look until it is let go.
+    let held = false;
     const show = (card: Element, id: string) => {
       // Not over a menu, a window, or something being dragged.
-      if (!card.isConnected || document.querySelector('[role="dialog"], [role="menu"], [data-fx-drag], .popup-panel:not([data-peek])')) return;
+      if (held || !card.isConnected || document.querySelector('[role="dialog"], [role="menu"], [data-fx-drag], .popup-panel:not([data-peek])')) return;
       const r = card.getBoundingClientRect();
       const fromRight = r.right + 10 + WIDTH > window.innerWidth - 8;
       setOpen({ id, left: fromRight ? Math.max(8, r.left - 10 - WIDTH) : r.right + 10, top: Math.max(8, Math.min(r.top - 8, window.innerHeight - 330)), fromRight });
@@ -54,6 +56,7 @@ export function PersonPeek({ people, playing, onSync }: {
     const onOver = (e: MouseEvent) => {
       // Back on its own card, or onto the peek itself: it stays.
       if (panel.current?.contains(e.target as Node)) { window.clearTimeout(timer); return; }
+      if (held || e.buttons) return;
       const hit = cardOf(e.target);
       if (!hit) return;
       if (hit.card === over) { if (panel.current) window.clearTimeout(timer); return; }
@@ -69,6 +72,11 @@ export function PersonPeek({ people, playing, onSync }: {
       window.clearTimeout(timer);
       timer = window.setTimeout(close, CLOSE_MS);
     };
+    const onDown = (e: PointerEvent) => { if (panel.current?.contains(e.target as Node)) return; held = true; close(); };
+    const onUp = () => { held = false; };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('pointerup', onUp, true);
+    document.addEventListener('pointercancel', onUp, true);
     document.addEventListener('mouseover', onOver);
     document.addEventListener('mouseout', onOut);
     window.addEventListener('scroll', close, { passive: true, capture: true });
@@ -78,6 +86,9 @@ export function PersonPeek({ people, playing, onSync }: {
     function closeUnlessInside(e: MouseEvent) { if (!panel.current?.contains(e.target as Node)) close(); }
     return () => {
       window.clearTimeout(timer);
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('pointerup', onUp, true);
+      document.removeEventListener('pointercancel', onUp, true);
       document.removeEventListener('mouseover', onOver);
       document.removeEventListener('mouseout', onOut);
       window.removeEventListener('scroll', close, { capture: true } as EventListenerOptions);

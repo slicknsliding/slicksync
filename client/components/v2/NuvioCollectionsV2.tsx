@@ -175,7 +175,7 @@ function FolderCard({ folder, p, onOpen, onDelete }: {
   onDelete: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: folder.id });
-  const style: React.CSSProperties = { transform: CSS.Transform.toString(transform), transition: isDragging ? 'none' : transition, zIndex: isDragging ? 50 : undefined };
+  const style: React.CSSProperties = { transform: CSS.Translate.toString(transform), transition: isDragging ? 'none' : transition, zIndex: isDragging ? 50 : undefined };
   const sources = folder.catalogSources || [];
   const n = sources.length;
   const items = p.previewByFolder[folder.id] || [];

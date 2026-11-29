@@ -14,7 +14,7 @@ import {
   ArrowDownTrayIcon, ArrowPathIcon, ArrowPathRoundedSquareIcon, ArrowTopRightOnSquareIcon, ClockIcon, EyeIcon, MapPinIcon, PowerIcon, TrashIcon,
 } from '@heroicons/react/24/outline';
 import { MapPinIcon as MapPinSolid } from '@heroicons/react/24/solid';
-import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { SortableContext, rectSortingStrategy, verticalListSortingStrategy, type SortingStrategy } from '@dnd-kit/sortable';
 import { UserAvatar } from '@/components/ui';
 import { Highlight } from '@/components/ui/Highlight';
 import { GroupPicture } from './GroupPicture';
@@ -109,6 +109,8 @@ type Props = {
   onProfileAct?: (key: string, action: ProfileAction, el?: HTMLElement) => void;
   /** Profiles tab: what ends an account's section (Add a household user), by its main person's id. */
   endCards?: Record<string, ReactNode>;
+  /** How a drag list's cards slide while dragging, from its keys (lib/blockMove.ts), so they land where they were shown. */
+  strategyFor?: (keys: string[]) => SortingStrategy;
 };
 
 const PROFILE_APP_COLOR: Record<string, string> = { Nuvio: '#8fb4f0', Stremio: '#c4b5fd', AIOStreams: '#b3aaff', AIOMetadata: '#b3aaff' };
@@ -137,7 +139,7 @@ function SignInPill({ p, onFix }: { p: V2Person; onFix: (p: V2Person) => void })
   );
 }
 
-export function PeopleV2({ people, groups, arrange, peopleArrange, view, watching, syncing, onSync, onFix, onReloadAddons, onImportAddons, onToggleActive, onDelete, selecting = false, selectedIds, onToggleSelect, pins, profiles = [], profilesOnly = false, separated, onProfileOpen, onProfileAct, endCards }: Props) {
+export function PeopleV2({ people, groups, arrange, peopleArrange, view, watching, syncing, onSync, onFix, onReloadAddons, onImportAddons, onToggleActive, onDelete, selecting = false, selectedIds, onToggleSelect, pins, profiles = [], profilesOnly = false, separated, onProfileOpen, onProfileAct, endCards, strategyFor }: Props) {
   const router = useRouter();
   // Sync history, opened from a card's ⋯ menu: it points at that ⋯.
   const [historyFor, setHistoryFor] = useState<V2Person | null>(null);
@@ -254,8 +256,8 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
     ? <PersonTile key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} profilePill={profilePill(p)} onFix={onFix} onSync={onSync} />
     : <PersonRow key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} profilePill={profilePill(p)} onFix={onFix} />);
   const box = (keys: string[], children: ReactNode, stretchKey: string) => (view === 'grid'
-    ? <SortableContext items={keys} strategy={rectSortingStrategy}><V2Grid stretch={{ arrange: arrange, id: stretchKey }}>{children}</V2Grid></SortableContext>
-    : <SortableContext items={keys} strategy={verticalListSortingStrategy}><V2List>{children}</V2List></SortableContext>);
+    ? <SortableContext items={keys} strategy={strategyFor?.(keys) ?? rectSortingStrategy}><V2Grid stretch={{ arrange: arrange, id: stretchKey }}>{children}</V2Grid></SortableContext>
+    : <SortableContext items={keys} strategy={strategyFor?.(keys) ?? verticalListSortingStrategy}><V2List>{children}</V2List></SortableContext>);
 
   // The Profiles tab: a section for each account, its profiles in order, and
   // whatever ends it (Add a household user).

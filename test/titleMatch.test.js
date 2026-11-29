@@ -117,3 +117,16 @@ test('sameTitle: a title that is only a bracket group is still a title', () => {
   assert.equal(sameTitle('[REC] (2007)', 'REC'), true)
   assert.equal(sameTitle('[REC]', '[REC]'), true)
 })
+
+test('sameTitle: a name with an apostrophe is the same name without it', () => {
+  // Streams often drop the apostrophe; the app's library keeps it.
+  assert.equal(sameTitle("A Dogs Perfect Christmas (2026)", "A Dog's Perfect Christmas"), true)
+  assert.equal(sameTitle('Dont Say Good Luck (2026)', 'Don’t Say Good Luck'), true)
+  assert.equal(sameTitle('Its The Great Pumpkin Charlie Brown (1966)', "It's the Great Pumpkin, Charlie Brown"), true)
+  assert.equal(sameTitle("The Devil's Mouth", 'The Devils Mouth (2026)'), true)
+  assert.equal(sameTitle("Ocean's Eleven", "Ocean's Twelve"), false)
+  // An edition name keeps working with or without its apostrophe.
+  assert.equal(sameTitle("Blade Runner Director's Cut", 'Blade Runner'), true)
+  assert.equal(sameTitle('Blade Runner Directors Cut', 'Blade Runner'), true)
+  assert.equal(pairMatches({ id: null, titles: ['A Dogs Perfect Christmas (2026)'] }, { id: 'tt38515310', name: "A Dog's Perfect Christmas", type: 'movie' }), true)
+})

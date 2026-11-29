@@ -1585,6 +1585,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Where sections can sit side by side, Width sets Full, Half or Third. A phone always stacks sections full width.',
       'To change how big cards are, drag the round handle on the first card’s corner: out for bigger cards, in for smaller ones. A grid snaps to whole cards per row and shows how many before you let go. A phone and a bigger screen each keep their own size. With the handle focused, the left and right arrows do the same. Works on Addons, Groups, Catalogs, Users, Invitations, the Vault, Tasks, Discover and the Dashboard’s Needs you, Continue Watching and Coming up.',
       'On Users you can also pin a person or a profile so it always sits first, or hide a single one, in either design; a profile moves only among its own person’s profiles. On Addons (page design v2) the same goes for an addon.',
+      'Dragging a person on Users moves them together with their profiles and anyone separated from their account, so the cards land where you see them while dragging. Pinned cards move among the pinned ones at the front.',
       'Press Done. While you are arranging, hidden things wait in a "Hidden" tray at the bottom - tap one to bring it back.',
       'Changed your mind? Undo steps back one change at a time, and Cancel puts the page back exactly as it was before you pressed Arrange. Reset goes all the way back to SlickSync’s own layout.',
     ],

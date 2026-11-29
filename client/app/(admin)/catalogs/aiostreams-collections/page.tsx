@@ -75,7 +75,7 @@ function Tile({ c, onOpen, onToggle, onRemove }: {
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : undefined }}
+      style={{ transform: CSS.Translate.toString(transform), transition, zIndex: isDragging ? 10 : undefined }}
       {...attributes}
       {...listeners}
       role="button"

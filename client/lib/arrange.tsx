@@ -809,7 +809,17 @@ export function usePinned(pageId: string) {
       return out;
     });
   }, [update, pageId]);
-  return { pinned, isPinned: (id: string) => pinned.includes(id), toggle, reset };
+  // Dragging among the pinned cards: `keys` in their new order (any pinned key
+  // left out keeps its turn after them).
+  const setOrder = useCallback((keys: string[]) => {
+    update((prev) => {
+      const list = prev.pinned?.[pageId] || [];
+      const next = [...keys.filter((k) => list.includes(k)), ...list.filter((k) => !keys.includes(k))];
+      if (next.join('\u0000') === list.join('\u0000')) return prev;
+      return { ...prev, pinned: { ...(prev.pinned || {}), [pageId]: next } };
+    });
+  }, [update, pageId]);
+  return { pinned, isPinned: (id: string) => pinned.includes(id), toggle, reset, setOrder };
 }
 
 /**

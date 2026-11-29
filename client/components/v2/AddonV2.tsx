@@ -104,7 +104,7 @@ function CatalogRow({ catalog, id, isSelected, onToggle }: { catalog: { id?: str
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition: isDragging ? 'none' : transition, opacity: isDragging ? 0 : 1 }}
+      style={{ transform: CSS.Translate.toString(transform), transition: isDragging ? 'none' : transition, opacity: isDragging ? 0 : 1 }}
       className="flex items-center gap-2.5 py-2 border-t border-default first:border-t-0"
     >
       <button type="button" {...attributes} {...listeners} className="p-1 rounded cursor-grab active:cursor-grabbing text-subtle" style={{ touchAction: 'none' }} aria-label="Drag to reorder">

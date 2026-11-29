@@ -8,6 +8,7 @@
 
 import type { HouseholdProfile, HouseholdPersonal, ProfilesView, User } from '@/lib/api';
 import { pinFirst } from '@/lib/arrange-core';
+import type { BlockItem } from '@/lib/blockMove';
 
 export type ProfileApp = 'Nuvio' | 'Stremio' | 'AIOStreams' | 'AIOMetadata';
 
@@ -163,25 +164,51 @@ export function buildProfiles(
  * People in their order, each followed by its own profiles; a profile whose
  * person is not among them comes at the end. Pinned people and profiles go
  * first, in the order they were pinned. With `anchorOf` (whose account a
- * separated profile came from), people separated from someone who sit right
- * after them keep that place, and the profiles follow them.
+ * separated profile came from), people separated from someone shown here sit
+ * right after that person wherever they are in the order, and the profiles
+ * follow them.
  */
 export function withProfiles<P>(people: P[], idOf: (p: P) => string, profiles: ProfileEntry[], pinned: string[] = [], anchorOf?: (p: P) => string | undefined) {
   type Item = { kind: 'person'; p: P; key: string } | { kind: 'profile'; e: ProfileEntry; key: string };
+  const ids = new Set(people.map(idOf));
+  const attachedTo = (p: P) => { const a = anchorOf?.(p); return a && a !== idOf(p) && ids.has(a) ? a : undefined; };
   const placed = new Set<string>();
   const out: Item[] = [];
-  for (let i = 0; i < people.length; i++) {
-    const p = people[i];
+  for (const p of people) {
+    if (attachedTo(p)) continue;
     const id = idOf(p);
     out.push({ kind: 'person', p, key: id });
-    while (anchorOf && i + 1 < people.length && anchorOf(people[i + 1]) === id) {
-      i++;
-      out.push({ kind: 'person', p: people[i], key: idOf(people[i]) });
-    }
+    for (const q of people) if (attachedTo(q) === id) out.push({ kind: 'person', p: q, key: idOf(q) });
     for (const e of profiles) if (e.anchorId === id && !placed.has(e.key)) { out.push({ kind: 'profile', e, key: e.key }); placed.add(e.key); }
   }
   for (const e of profiles) if (!placed.has(e.key)) out.push({ kind: 'profile', e, key: e.key });
   return pinFirst(out, (x) => x.key, pinned);
+}
+
+/**
+ * The cards of one drag list (a SortableContext's keys, in page order) as
+ * lib/blockMove.ts sees them. `pinned` and `separatedAnchor` must be what the
+ * page drew them with: a pinned card is at the front on its own; with
+ * `separatedAnchor`, a separated person travels with the person they came
+ * from (only when that person is in the list, unless `anyAnchor`: the Profiles
+ * tab, which leaves the main people out).
+ */
+export function blockItemsFor(keys: string[], o: {
+  pinned: string[];
+  profileAnchor: (key: string) => string | undefined;
+  separatedAnchor?: (key: string) => string | undefined;
+  anyAnchor?: boolean;
+}): BlockItem[] {
+  const pins = new Set(o.pinned);
+  const shown = new Set(keys);
+  return keys.map((key): BlockItem => {
+    if (pins.has(key)) return { key, block: key, role: 'pin' };
+    const pa = o.profileAnchor(key);
+    if (pa) return { key, block: pa, role: 'profile' };
+    const sa = o.separatedAnchor?.(key);
+    if (sa && sa !== key && (o.anyAnchor || shown.has(sa))) return { key, block: sa, role: 'member' };
+    return { key, block: key, role: 'head' };
+  });
 }
 
 /** Whose card a profile's History and Caught up act for: who it counts for, else its main person. */

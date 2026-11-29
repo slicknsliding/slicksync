@@ -391,7 +391,7 @@ function SortableCatalogItem({ catalog, isSelected, onToggle }: { catalog: any; 
   } = useSortable({ id: key || '' });
 
   const style = {
-    transform: CSS.Transform.toString(transform),
+    transform: CSS.Translate.toString(transform),
     transition: isDragging ? 'none' : transition,
     zIndex: isDragging ? 100 : undefined,
     opacity: isDragging ? 0 : 1,
