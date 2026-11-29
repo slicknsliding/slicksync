@@ -397,6 +397,9 @@ function VaultPageContent() {
   // Search across every kind at once, and only what needs a look.
   const [query, setQuery] = useState('');
   const [needOnly, setNeedOnly] = useState(false);
+  // See all: every entry from every tab at once, the tabs stepping aside the
+  // way they do for a search. The Vault opens on it.
+  const [seeAll, setSeeAll] = useState(true);
   // Test all: how far along it is.
   const [testAll, setTestAll] = useState<{ at: number; of: number } | null>(null);
   // How many addons carry each key, by entry id.
@@ -410,6 +413,8 @@ function VaultPageContent() {
   // Re-fetched via `costRefreshKey` whenever an entry is saved/deleted so the
   // summary stays in sync with edits.
   const [allCostEntries, setAllCostEntries] = useState<VaultEntry[]>([]);
+  // Until every kind has come in once, See all and a search say "Loading", not "nothing matches".
+  const [allLoaded, setAllLoaded] = useState(false);
   const [hoursLast30, setHoursLast30] = useState<number | null>(null);
   const [currency, setCurrency] = useState('USD');
   const [costRefreshKey, setCostRefreshKey] = useState(0);
@@ -422,7 +427,7 @@ function VaultPageContent() {
     api.getVaultEntries().then((d) => {
       setAllCostEntries(d.entries);
       if (d.currency) setCurrency(d.currency);
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => setAllLoaded(true));
     // Which keys addons carry. Nothing shows when this cannot be read.
     api.getVaultUsageCounts().then((r) => setUsedBy(r.counts || {})).catch(() => {});
     // Sum hours from the last 30 days of watchTime.byDay - a monthly spend
@@ -1090,8 +1095,10 @@ function VaultPageContent() {
     isNote(entry) ? renderNoteCard(entry, dragHandleProps, isDragging) : renderKeyCard(entry, dragHandleProps, isDragging)
   );
 
-  // Search looks across every kind at once; "Needs a look" keeps only what is failing or ending.
-  const filtering = query.trim() !== '' || needOnly;
+  // Search and See all look across every kind at once; "Needs a look" keeps only what is failing or ending.
+  // A TV has no search row, so it keeps the tabs; an empty Vault keeps its own "add a key" page.
+  const showAll = seeAll && !isTV && total > 0;
+  const filtering = query.trim() !== '' || needOnly || showAll;
   const needCount = allCostEntries.filter((e) => !isNote(e) && judgeEntry(e, renderedAt).need !== null).length;
   const shownEntries = filtering
     ? allCostEntries.filter((e) => matchesSearch(e, query, CATEGORY_LABELS[e.category] || '') && (!needOnly || (!isNote(e) && judgeEntry(e, renderedAt).need !== null)))
@@ -1200,6 +1207,17 @@ function VaultPageContent() {
             </button>
           )}
         </label>
+        {/* See all and Needs a look take turns: while Needs a look is on, See all waits, and comes back when it goes off. */}
+        <button
+          type="button"
+          className={showAll && !needOnly ? 'vault-need vault-see-all on' : 'vault-need vault-see-all'}
+          aria-pressed={showAll && !needOnly}
+          onClick={() => {
+            if (needOnly) { setNeedOnly(false); setSeeAll(true); } else setSeeAll((on) => !on);
+          }}
+        >
+          See all
+        </button>
         {(needCount > 0 || needOnly) && (
           <button type="button" className={needOnly ? 'vault-need on' : 'vault-need'} aria-pressed={needOnly} onClick={() => setNeedOnly((on) => !on)}>
             Needs a look ({needCount})
@@ -1215,7 +1233,7 @@ function VaultPageContent() {
     </div>
     )}
 
-    {isLoading ? (
+    {isLoading || (filtering && !allLoaded) ? (
       <div className="text-center py-16" style={{ color: 'var(--color-text-muted)' }}>Loading vault...</div>
     ) : shownEntries.length === 0 && filtering ? (
       <p className="text-sm text-center py-10" style={{ color: 'var(--color-text-muted)' }}>

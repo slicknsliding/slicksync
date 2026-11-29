@@ -1262,7 +1262,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     title: 'Organizing the Vault (categories, drag reorder, snooze)',
     category: 'Vault & credentials',
     keywords: ['vault organize', 'vault category', 'reorder vault', 'snooze expiry', 'vault right click', 'duplicate entry', 'copy entry'],
-    answer: 'Vault entries are grouped by category and drag-to-reorder within it; right-click (or long-press) an entry for a quick menu including copy-to-clipboard and Duplicate, which opens the add form filled in like that entry without its secret. If an expiry warning is a known non-issue for now, Snooze silences it for 7 days without dismissing it for good.',
+    answer: 'Vault entries are grouped by category and drag-to-reorder within it on that category’s tab (the Vault opens on See all, so press See all first to switch to the tabs); right-click (or long-press) an entry for a quick menu including copy-to-clipboard and Duplicate, which opens the add form filled in like that entry without its secret. If an expiry warning is a known non-issue for now, Snooze silences it for 7 days without dismissing it for good.',
     href: '/vault',
     linkLabel: 'Open Vault',
     related: ['vault-find', 'vault-add-credential'],
@@ -1320,13 +1320,14 @@ export const HELP_ENTRIES: HelpEntry[] = [
   },
   {
     id: 'vault-find',
-    title: 'Search the Vault, Needs a look, and Test all',
+    title: 'Search the Vault, See all, Needs a look, and Test all',
     category: 'Vault & credentials',
-    keywords: ['search vault', 'find key', 'needs a look', 'test all', 'check all', 'test every key', 'failing keys', 'vault filter'],
-    answer: 'The search box above the entries looks across every kind at once, by name, service or kind. Needs a look beside it keeps only what is not working or about to end. Test all checks every entry that has a check, one after another, and counts as it goes.',
+    keywords: ['search vault', 'find key', 'see all', 'every entry', 'all entries', 'vault tabs', 'needs a look', 'test all', 'check all', 'test every key', 'failing keys', 'vault filter'],
+    answer: 'The Vault opens on See all: every entry from every kind at once. Press See all to go back to the tabs, one kind at a time. The search box looks across every kind, by name, service or kind. Needs a look keeps only what is not working or about to end. Test all checks every entry that has a check, one after another, and counts as it goes.',
     steps: [
-      'Vault → type in Search the Vault. Results come from every tab, not just the open one.',
-      'Press Needs a look to see only entries that are not working, ended, or ending soon. Press it again to see everything.',
+      'Vault → See all is on when the Vault opens. Press it to switch to the tabs; press it again for everything at once.',
+      'Type in Search the Vault. Results come from every tab, not just the open one.',
+      'Press Needs a look to see only entries that are not working, ended, or ending soon. Press it again to go back to what you had.',
       'Press Test all. The button counts ("Testing 3 of 12") and a message at the end says how many are not working.',
     ],
     details: [
