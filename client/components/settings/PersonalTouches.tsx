@@ -2,15 +2,19 @@
 
 // Themes → Layout: the small personal settings - how tight the pages are,
 // where Now Playing shows who is watching, which page SlickSync opens on,
-// and whether pages keep their filter. All
+// where the Vault opens, and whether pages keep their filter. All
 // saved to the account; each has a plain default.
 
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
-import { useCardBackground, useCwFirst, useEffectChoices, useOutNow, useCwProgress, useCwTime, useCwWho, useDensity, useMotionChoice, useFoldArrows, useKeepFilters, usePeek, useSyncAllPreview, useNameFolds, useNowPlayingProgress, useNowPlayingWho, useStartPage } from '@/lib/arrange';
+import { useCardBackground, useCwFirst, useEffectChoices, useOutNow, useCwProgress, useCwTime, useCwWho, useDensity, useMotionChoice, useFoldArrows, useKeepFilters, usePeek, useSyncAllPreview, useNameFolds, useNowPlayingProgress, useNowPlayingWho, useStartPage, useVaultOpensOn } from '@/lib/arrange';
+import { KIND_LABELS } from '@/lib/vaultKinds';
 import { ADMIN_MENU } from '@/lib/adminMenu';
 import { V2SetRow, V2Seg, V2Switch, V2_SELECT_CLASS } from '@/components/v2/SettingsV2';
 
 const START_PAGES = [...ADMIN_MENU.map((i) => ({ href: i.href, label: i.label })), { href: '/tasks', label: 'Tasks' }];
+// Where the Vault opens: See all (the default), the way it was left, or one kind's tab.
+const VAULT_OPENS_ON = [{ id: 'all', label: 'See all' }, { id: 'last', label: 'Where I left it' }, ...Object.entries(KIND_LABELS).map(([id, label]) => ({ id, label }))];
+const VAULT_OPENS_ON_LINE = 'See all shows every entry at once. Where I left it opens the Vault the way you left it';
 
 const MOTION_OPTIONS = [
   { id: 'device' as const, label: 'Device' },
@@ -91,6 +95,7 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
   const show = (group: 'np' | 'cw' | 'pages') => !part || part === group;
   const { density, setDensity } = useDensity();
   const { startPage, setStartPage } = useStartPage();
+  const { opensOn: vaultOpensOn, setOpensOn: setVaultOpensOn } = useVaultOpensOn();
   const { keep, setKeep } = useKeepFilters();
   const { on: peek, setOn: setPeek } = usePeek();
   const { on: syncPreview, setOn: setSyncPreview } = useSyncAllPreview();
@@ -198,8 +203,19 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
         )}
         {show('pages') && (
           <V2SetRow
+            title="Vault opens on"
+            line={VAULT_OPENS_ON_LINE}
+            control={(
+              <select value={vaultOpensOn} onChange={(e) => setVaultOpensOn(e.target.value)} className={V2_SELECT_CLASS} aria-label="Vault opens on">
+                {VAULT_OPENS_ON.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+            )}
+          />
+        )}
+        {show('pages') && (
+          <V2SetRow
             title="Keep each page’s filter"
-            line="Users, Groups, Addons, Activity and the Vault open on the filter and order you last picked. Reset beside the filters puts a page back"
+            line="Users, Groups, Addons and Activity open on the filter and order you last picked. Reset beside the filters puts a page back"
             control={<V2Switch on={keep} onChange={setKeep} label="Keep each page’s filter" />}
           />
         )}
@@ -405,10 +421,27 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
         </div>
       )}
       {show('pages') && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-setting="Vault opens on">
+          <div className="flex-1 min-w-[12rem]">
+            <p className="font-medium text-sm text-default">Vault opens on</p>
+            <p className="text-xs text-muted">{VAULT_OPENS_ON_LINE}</p>
+          </div>
+          <select
+            value={vaultOpensOn}
+            onChange={(e) => setVaultOpensOn(e.target.value)}
+            className="input-base px-3 py-2 text-sm rounded-lg"
+            style={{ width: '11rem', background: 'var(--color-surface-hover)', color: 'var(--color-text)', border: '1px solid var(--color-surface-border)' }}
+            aria-label="Vault opens on"
+          >
+            {VAULT_OPENS_ON.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+          </select>
+        </div>
+      )}
+      {show('pages') && (
         <div className="flex items-center gap-4">
           <div className="flex-1 min-w-0">
             <p className="font-medium text-sm text-default">Keep each page&apos;s filter</p>
-            <p className="text-xs text-muted">Users, Groups, Addons, Activity and the Vault open on the filter and order you last picked. Reset beside the filters puts a page back</p>
+            <p className="text-xs text-muted">Users, Groups, Addons and Activity open on the filter and order you last picked. Reset beside the filters puts a page back</p>
           </div>
           <ToggleSwitch checked={keep} onChange={() => setKeep(!keep)} />
         </div>

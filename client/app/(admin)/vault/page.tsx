@@ -1,6 +1,6 @@
 'use client';
 
-import { usePageArrangement, usePageDesign, useSavedFilter } from '@/lib/arrange';
+import { usePageArrangement, usePageDesign, useSavedFilter, useVaultOpensOn } from '@/lib/arrange';
 import { ArrangeBar, ArrangeButton, ArrangePanel, HiddenTray } from '@/components/ui/Arrange';
 import { VaultV2, VAULT_SECTIONS } from '@/components/v2/VaultV2';
 import { VaultHistoryButton, VaultHistoryPopup } from '@/components/vault/VaultHistory';
@@ -357,8 +357,15 @@ function VaultPageContent() {
   const [entries, setEntries] = useState<VaultEntry[]>([]);
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
   const [total, setTotal] = useState(0);
-  // Kept between visits when "Keep each page's filter" is on (Themes).
-  const [activeCategory, setActiveCategory] = useSavedFilter('vault', 'debrid' as string); // 'all' tab removed - defaults to first real category
+  // Where the Vault opens (Themes → Layout → Vault opens on): See all, the way
+  // it was left, or one kind's tab. Its tab and its See all are kept for "the
+  // way it was left" whatever "Keep each page's filter" says.
+  const { opensOn } = useVaultOpensOn();
+  const openKind = opensOn !== 'all' && opensOn !== 'last' && opensOn in CATEGORY_LABELS ? opensOn : null;
+  const [keptTab, keepTab] = useSavedFilter('vault', 'debrid' as string, undefined, true);
+  const [pickedTab, setPickedTab] = useState<string | null>(null);
+  const activeCategory = pickedTab ?? openKind ?? keptTab;
+  const setActiveCategory = useCallback((kind: string) => { setPickedTab(kind); keepTab(kind); }, [keepTab]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Instant navigation: the last-known entries of the category this page
@@ -398,8 +405,11 @@ function VaultPageContent() {
   const [query, setQuery] = useState('');
   const [needOnly, setNeedOnly] = useState(false);
   // See all: every entry from every tab at once, the tabs stepping aside the
-  // way they do for a search. The Vault opens on it.
-  const [seeAll, setSeeAll] = useState(true);
+  // way they do for a search. The Vault opens on it unless Vault opens on says otherwise.
+  const [keptView, keepView] = useSavedFilter<'all' | 'tabs'>('vault:view', 'all', ['all', 'tabs'], true);
+  const [pickedAll, setPickedAll] = useState<boolean | null>(null);
+  const seeAll = pickedAll ?? (openKind ? false : opensOn === 'last' ? keptView === 'all' : true);
+  const setSeeAll = useCallback((on: boolean) => { setPickedAll(on); keepView(on ? 'all' : 'tabs'); }, [keepView]);
   // Test all: how far along it is.
   const [testAll, setTestAll] = useState<{ at: number; of: number } | null>(null);
   // How many addons carry each key, by entry id.
@@ -1213,7 +1223,7 @@ function VaultPageContent() {
           className={showAll && !needOnly ? 'vault-need vault-see-all on' : 'vault-need vault-see-all'}
           aria-pressed={showAll && !needOnly}
           onClick={() => {
-            if (needOnly) { setNeedOnly(false); setSeeAll(true); } else setSeeAll((on) => !on);
+            if (needOnly) { setNeedOnly(false); setSeeAll(true); } else setSeeAll(!seeAll);
           }}
         >
           See all
@@ -1252,8 +1262,11 @@ function VaultPageContent() {
       ) : (
         <EmptyState
           art="vault"
-          title="Nothing in the Vault yet"
-          line="Keep debrid, metadata and indexer keys here. SlickSync checks them and warns you before one runs out."
+          // A kind's tab with nothing in it names the tab and says where the rest are; a truly empty Vault says what it is for.
+          title={total > 0 ? `Nothing in ${CATEGORY_LABELS[activeCategory as VaultCategory] ?? 'this tab'} yet` : 'Nothing in the Vault yet'}
+          line={total > 0
+            ? (isTV ? 'Your other entries are on the other tabs.' : 'Your other entries are on the other tabs. Press See all to see every one at once.')
+            : 'Keep debrid, metadata and indexer keys here. SlickSync checks them and warns you before one runs out.'}
           action={<Button variant="primary" onClick={openAddModal}>Add a key</Button>}
         />
       )

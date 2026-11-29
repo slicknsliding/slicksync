@@ -73,6 +73,8 @@ export type Arrangement = {
   nameFolds?: 'on';
   /** Where SlickSync opens: a page's address, e.g. '/activity'. */
   startPage?: string;
+  /** Where the Vault opens: 'last' (the way it was left) or a kind's id ('debrid'); See all when unset. */
+  vaultOpensOn?: string;
   /** Grid or list, per page. */
   views?: Record<string, 'grid' | 'list'>;
   /** Keep each page's filter and sort between visits. On unless it is `false` (it was off by default until 1.110; `true` is what older saves hold). */

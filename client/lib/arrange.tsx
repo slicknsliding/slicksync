@@ -740,13 +740,29 @@ export function useStartPage() {
   return { startPage, setStartPage };
 }
 
+/** Where the Vault opens (Themes → Layout → Vault opens on): 'all' (See all, the default), 'last', or a kind's id. */
+export function useVaultOpensOn() {
+  const { arrangement, update } = useArrangement();
+  const opensOn = arrangement.vaultOpensOn || 'all';
+  const setOpensOn = useCallback((v: string) => {
+    update((prev) => {
+      const out: Arrangement = { ...prev, vaultOpensOn: v };
+      if (v === 'all') delete out.vaultOpensOn;
+      return out;
+    });
+  }, [update]);
+  return { opensOn, setOpensOn };
+}
+
 /**
  * A page's filter. With "Keep each page's filter" on (Themes → Layout) the
  * choice is saved and comes back next visit; otherwise it's this visit only.
+ * `always` keeps it whatever that switch says (the Vault's own place, which
+ * Vault opens on → Where I left it reads).
  */
-export function useSavedFilter<T extends string>(pageId: string, fallback: T, allowed?: readonly T[]) {
+export function useSavedFilter<T extends string>(pageId: string, fallback: T, allowed?: readonly T[], always = false) {
   const { arrangement, update, active } = useArrangement();
-  const keep = active && arrangement.keepFilters !== false;
+  const keep = active && (always || arrangement.keepFilters !== false);
   const saved = keep ? arrangement.filters?.[pageId] : undefined;
   const [own, setOwn] = useState<T>(fallback);
   const [touched, setTouched] = useState(false);
