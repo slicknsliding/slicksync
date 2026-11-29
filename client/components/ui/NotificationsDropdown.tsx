@@ -801,7 +801,9 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
   );
 
   return (
-    <div className="relative" ref={containerRef}>
+    // On a TV the bell sits in an inline-flex remote stop; a block box around
+    // that grows to the line's height and put the bell ~4px above Search.
+    <div className={isTV ? 'relative flex' : 'relative'} ref={containerRef}>
       {isTV ? <TVFocusable className="inline-flex rounded-lg" onEnterPress={() => setIsOpen((o) => !o)}>{bell}</TVFocusable> : bell}
 
       <AnimatePresence>

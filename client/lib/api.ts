@@ -5652,7 +5652,7 @@ export interface ContinueWatchingItem {
   userId: string;
   username: string;
   providerType?: string;
-  /** Nuvio cards: the profile it is watched under. */
+  /** Nuvio and Stremio cards: the profile it is watched under. */
   profileLabel?: string | null;
   // 'movie' entries are in-progress movies (resume always true, nextEpisode/
   // lastWatched always null). For 'series', nextEpisode is the episode the
@@ -5839,7 +5839,7 @@ export interface MetricsData {
     // When playback stood at lastPosition (live proxy rows), in ms - the
     // basis for the card's "About 19:04 of 1:35:50" while it plays.
     positionAt?: number | null;
-    // The Nuvio (or AIOStreams) profile it is playing under.
+    // The Nuvio, Stremio (or AIOStreams) profile it is playing under.
     profileLabel?: string | null;
     // A stream from an address that isn't the household's (the user is then
     // "Unknown device", not a person): what its "Who is this?" box shows.

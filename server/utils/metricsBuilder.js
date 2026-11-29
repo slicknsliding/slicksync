@@ -415,6 +415,30 @@ function nuvioCheckpointAt(accountIdValue, user, session, libraries) {
   return Number.isFinite(at) ? at : null
 }
 
+/**
+ * The Stremio profile playing this title for a person: of the person's own
+ * library and those of the profiles counting for them, the copy of the title
+ * saved last is the one playing - the same choice the session read makes
+ * (activityMonitor's getSessionLibrary). Their own copy is the main profile,
+ * named only when their account has more than one profile; null when no
+ * library holds the title yet.
+ */
+function stremioProfileFor(accountIdValue, user, itemId, logins, mainName, libraries) {
+  const theirs = logins.filter((l) => l.__recordAs === user.id)
+  if (!theirs.length && !mainName) return null
+  let best = null
+  let bestAt = -1
+  const consider = (library, label) => {
+    const item = libraryItemFor(library, itemId)
+    if (!item) return
+    const at = new Date(item.state?.lastWatched || item._mtime || 0).getTime() || 0
+    if (at > bestAt) { bestAt = at; best = label }
+  }
+  consider(cachedLibraryOf(accountIdValue, user, libraries), mainName || null)
+  for (const login of theirs) consider(cachedLibraryOf(accountIdValue, login, libraries), login.__profileLabel)
+  return best
+}
+
 /** Drops Nuvio-save-only cards older than 5 minutes, and all but the newest per person. */
 function nuvioOnlyCards(rows, now) {
   const newest = new Map()
@@ -679,13 +703,36 @@ async function buildNowPlaying(prisma, accountIdValue, activeUsers) {
 
   // Which profile is playing: for a Nuvio person, the profile Nuvio's library
   // says last played this title (several profiles can count as one person,
-  // so the person's newest history label is only the one used last). Anyone
-  // else, or a title the library doesn't have yet, gets the profile their
-  // watch history last recorded.
+  // so the person's newest history label is only the one used last). For a
+  // Stremio person with profiles, the profile whose library saved the title
+  // last (stremioProfileFor), and nothing when that isn't known: their newest
+  // history label could be another profile's. Anyone else, or a Nuvio title
+  // the library doesn't have yet, gets the profile their watch history last
+  // recorded.
   try {
-    const latest = await latestProfileLabels(prisma, accountIdValue || 'default', nowPlaying.map((np) => np.user?.id))
+    const acc = accountIdValue || 'default'
+    const isStremio = (u) => !!u && (u.providerType || 'stremio') === 'stremio'
+    const stremioIds = nowPlaying.map((np) => np.user?.id).filter((id) => isStremio(userMap.get(id)))
+    const sp = require('./stremioProfiles')
+    const [latest, mainNames, logins] = await Promise.all([
+      latestProfileLabels(prisma, acc, nowPlaying.map((np) => np.user?.id)),
+      stremioIds.length ? sp.mainProfileNames(prisma, acc, stremioIds) : new Map(),
+      // The profiles' own sign-ins, worked out from the Stremio sign-ins'
+      // fields, which the list of people here doesn't carry.
+      stremioIds.length
+        ? prisma.user.findMany({
+          where: { accountId: acc, isActive: true },
+          select: { id: true, providerType: true, stremioAuthKey: true, stremioAccountId: true, stremioProfileId: true },
+        }).then((people) => sp.trackedLogins(prisma, acc, people))
+        : [],
+    ])
     for (const np of nowPlaying) {
       const user = userMap.get(np.user?.id)
+      if (isStremio(user) && (mainNames.has(user.id) || logins.some((l) => l.__recordAs === user.id))) {
+        const label = stremioProfileFor(accountIdValue, user, np.item?.id, logins, mainNames.get(user.id), libraries)
+        if (label) np.profileLabel = label
+        continue
+      }
       const playing = user?.providerType === 'nuvio' ? nuvioProfileFor(cachedLibraryOf(accountIdValue, user, libraries), np.item?.id) : null
       const label = playing || latest.get(np.user?.id)
       if (label) np.profileLabel = label
@@ -1391,6 +1438,14 @@ async function buildMetricsForAccount({ prisma, accountId, period = '30d', decry
     // (deleted/recreated connection) instead of falling back to showing
     // their raw database ID as a display name.
     const userMap = new Map(allUsers.map(u => [u.id, u]))
+    // Watches from a Stremio sign-in whose account has other profiles are the
+    // main profile's: named as such, the way the other profiles' are.
+    const mainProfileNames = await require('./stremioProfiles').mainProfileNames(
+      prisma, accountIdValue, allUsers.filter((u) => (u.providerType || 'stremio') === 'stremio').map((u) => u.id)
+    ).catch((error) => {
+      console.warn('[MetricsBuilder] Failed to read Stremio profile names:', error.message)
+      return new Map()
+    })
 
     const episodeEntries = episodeHistory
       .filter(ep => userMap.has(ep.userId))
@@ -1416,7 +1471,7 @@ async function buildMetricsForAccount({ prisma, accountId, period = '30d', decry
             episode: ep.episode
           },
           videoId: ep.videoId,
-          profileLabel: ep.profileLabel || null,
+          profileLabel: ep.profileLabel || mainProfileNames.get(ep.userId) || null,
           episodeName: ep.episodeName || null,
           completed: ep.completed ?? null,
           watchedAt: ep.watchedAt.toISOString(),
@@ -1462,7 +1517,7 @@ async function buildMetricsForAccount({ prisma, accountId, period = '30d', decry
             episode: null
           },
           videoId: null,
-          profileLabel: m.profileLabel || null,
+          profileLabel: m.profileLabel || mainProfileNames.get(m.userId) || null,
           completed: m.completed ?? null,
           rewatchCount: m.rewatchCount || 0,
           watchedAt: m.watchedAt.toISOString(),

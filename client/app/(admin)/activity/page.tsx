@@ -107,7 +107,7 @@ interface ActivityItem {
   isActive?: boolean; // True if still watching
   isSynthetic?: boolean;
   poster?: string;
-  profileLabel?: string; // Nuvio profile name this was watched under, if known
+  profileLabel?: string; // Nuvio or Stremio profile name this was watched under, if known
   userProvider?: string; // the person's own provider, for the "Watched on" filter
   userAvatarUrl?: string | null;
   userUseGravatar?: boolean;
