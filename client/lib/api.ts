@@ -37,9 +37,6 @@ export interface ProfilesView {
     merged: { id: string; donorUsername: string; createdAt: string } | null;
     /** Whose limits its Limits pill opens: its own person's id, or its own as a merged profile. */
     limitId?: string | null;
-    /** Watched on it while it counted for someone, and when; none for one that is its own person. */
-    watchMinutes?: number;
-    lastSeen?: string | null;
   }>;
   misplaced: { titles: number } | null;
   removedUserId?: string | null;
@@ -4395,9 +4392,6 @@ export interface HouseholdProfile {
   limitId?: string;
   /** "Their own rows" (AIOMetadata), only present when it can apply to this person. */
   ownRows?: { available: boolean; on: boolean; reason?: 'needs-name' | 'protected' | 'several' };
-  /** Watched on it while it counted for the person it is on, and when; none once it is its own person. */
-  watchMinutes?: number;
-  lastSeen?: string | null;
 }
 
 /** An AIOStreams household user kept separate: their own sign-in address. */

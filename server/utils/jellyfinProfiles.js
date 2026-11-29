@@ -368,19 +368,9 @@ async function describeHousehold(prisma, userId, { decrypt } = {}) {
       new Promise((resolve) => setTimeout(() => resolve({}), 2500).unref?.()),
     ])
   }
-  // Watch time and last seen for each one that is not its own person: its
-  // plays are this person's, carrying its name (utils/profileActivity.js).
-  const pa = require('./profileActivity')
-  const activity = await pa.profileActivity(prisma, null, rows
-    .filter((r) => !(r.ownUserId && byId.has(r.ownUserId)) && r.name)
-    .map((r) => ({ userId, label: r.name })))
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
-    ...(() => {
-      const a = !(r.ownUserId && byId.has(r.ownUserId)) && r.name ? activity.get(pa.keyOf(userId, r.name)) : null
-      return { watchMinutes: a?.watchMinutes || 0, lastSeen: a?.lastSeen || null }
-    })(),
     status: r.ownUserId && byId.has(r.ownUserId) ? 'own' : r.skip ? 'untracked' : !r.token ? (r.needsPin ? 'needs-pin' : 'needs-sign-in') : 'tracked',
     person: r.ownUserId && byId.has(r.ownUserId) ? { id: r.ownUserId, username: byId.get(r.ownUserId).username } : null,
     avatarUrl: r.avatarUrl || null,

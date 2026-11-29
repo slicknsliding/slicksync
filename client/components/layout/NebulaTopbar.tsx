@@ -408,21 +408,18 @@ export function NebulaCompactStatCard({
   value,
   icon,
   colorIndex = 0,
-  small = false,
 }: {
   label: string;
   value: string | number;
   icon?: ReactNode;
   colorIndex?: number;
-  /** From md up, a lower card: four in a row read as a strip, not a dashboard. */
-  small?: boolean;
 }) {
   const isPrimary = colorIndex % 2 === 0;
   return (
     // Phone: the number sits beside the icon and the label gets the tile's
     // whole width underneath (three tiles in a row left it ~45px, so labels
     // were cut). From md up: icon on the left, number over label.
-    <div className={`${NEBULA_GLASS_CLASS} ${small ? 'p-2 sm:p-3 md:px-4 md:py-3 md:gap-3' : 'p-2.5 sm:p-3 md:p-5 md:gap-4'} flex flex-col md:flex-row md:items-center gap-1.5 min-w-0`} style={nebulaGlassStyle}>
+    <div className={`${NEBULA_GLASS_CLASS} p-2.5 sm:p-3 md:p-5 flex flex-col md:flex-row md:items-center gap-1.5 md:gap-4 min-w-0`} style={nebulaGlassStyle}>
       <NebulaGlassStripe />
       <div className="contents md:hidden">
         <div className="flex items-center gap-2 min-w-0">
@@ -443,7 +440,7 @@ export function NebulaCompactStatCard({
       </div>
       {icon && (
         <div
-          className={`hidden md:flex items-center justify-center shrink-0 ${small ? 'w-9 h-9 rounded-[10px] [&_svg]:!w-5 [&_svg]:!h-5' : 'w-11 h-11 rounded-xl'}`}
+          className="hidden md:flex w-11 h-11 rounded-xl items-center justify-center shrink-0"
           style={{
             background: isPrimary ? 'var(--color-primary-muted)' : 'var(--color-secondary-muted)',
             color: isPrimary ? 'var(--color-primary)' : 'var(--color-secondary)',
@@ -453,8 +450,8 @@ export function NebulaCompactStatCard({
         </div>
       )}
       <div className="hidden md:block min-w-0">
-        <p className={`${small ? 'text-[22px] leading-[1.1]' : 'text-3xl leading-none'} font-bold font-display text-default truncate`}><FxNumber value={value} /></p>
-        <p className={`${small ? 'text-[12.5px]' : 'text-sm'} text-muted mt-1 truncate`}>{label}</p>
+        <p className="text-3xl font-bold font-display text-default leading-none truncate"><FxNumber value={value} /></p>
+        <p className="text-sm text-muted mt-1 truncate">{label}</p>
       </div>
     </div>
   );

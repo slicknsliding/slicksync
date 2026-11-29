@@ -4253,19 +4253,6 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
         limitId: own ? own.id : (isStremio ? null : require('../utils/screenSubjects').nuvioProfileSubject(user.nuvioUserId, p.index)),
       }
     }))
-    // Watch time and last seen for each profile that counts for someone, for
-    // its card on the Users page (a separated one has its own person's card).
-    // A Stremio profile's plays carry its name, or "Profile N" when it has none.
-    const labelOf = (p) => (isStremio ? (p.name || `Profile ${p.index}`) : p.name)
-    const pa = require('../utils/profileActivity')
-    const activity = await pa.profileActivity(prisma, accountId, rows
-      .filter((p) => !p.ownPersonId && p.ownerId && labelOf(p))
-      .map((p) => ({ userId: p.ownerId, label: labelOf(p) })))
-    for (const p of rows) {
-      const a = !p.ownPersonId && p.ownerId && labelOf(p) ? activity.get(pa.keyOf(p.ownerId, labelOf(p))) : null
-      p.watchMinutes = a?.watchMinutes || 0
-      p.lastSeen = a?.lastSeen || null
-    }
     // Only Nuvio ever recorded every profile on everyone.
     const misplaced = isStremio ? [] : await np.findMisplaced(prisma, accountId, siblings, routes, profiles.map((p) => ({ profile_index: p.index, name: p.name })))
     const misplacedTitles = misplaced.reduce((n, m) => n + m.movies + m.episodes, 0)
