@@ -33,7 +33,11 @@ export function ArrangeButton({ arrange }: { arrange: PageArrange }) {
   );
 }
 
-export function ArrangeBar({ arrange }: { arrange: PageArrange }) {
+export function ArrangeBar({ arrange, note }: {
+  arrange: PageArrange;
+  /** The page's own words for what can be done, when they are not the usual. */
+  note?: string;
+}) {
   const isTV = useIsTV();
   if (!arrange.arranging) return null;
   return (
@@ -41,7 +45,7 @@ export function ArrangeBar({ arrange }: { arrange: PageArrange }) {
       <AdjustmentsHorizontalIcon className="w-5 h-5 shrink-0" style={{ color: 'var(--color-primary)' }} />
       <b className="text-sm">Arranging</b>
       <span className="text-muted text-[13px] flex-1 min-w-0 max-sm:hidden">
-        {isTV
+        {note && !isTV ? note : isTV
           ? 'The arrows move, the eye hides, the chevron folds. Saved to your account, so it follows you to every device.'
           : 'Drag the grip, or use the arrows, to move. The eye hides, the chevron folds. Saved to your account, so it follows you to every device.'}
       </span>

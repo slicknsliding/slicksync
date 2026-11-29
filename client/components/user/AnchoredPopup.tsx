@@ -108,14 +108,29 @@ export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 
     };
   }, [fit, anchorRef]);
 
-  // Focus goes in, and back to the trigger afterwards.
+  // Focus goes in once it is placed, and back to the trigger afterwards. A
+  // hidden element can't take focus, and for a few frames after the panel
+  // shows, a field whose styles transition `all` (.input-base) still counts
+  // as hidden - so it keeps trying for a moment until focus lands.
+  const focusedIn = useRef(false);
+  useEffect(() => {
+    if (!place || focusedIn.current) return;
+    focusedIn.current = true;
+    let frame = 0;
+    let tries = 0;
+    const tryFocus = () => {
+      const target = initialFocusRef?.current || panelRef.current;
+      if (!target) return;
+      target.focus({ preventScroll: true });
+      if (document.activeElement !== target && ++tries < 30) frame = requestAnimationFrame(tryFocus);
+    };
+    frame = requestAnimationFrame(tryFocus);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- first focus only, on open
+  }, [place]);
   useEffect(() => {
     const anchor = anchorRef.current;
-    // Next frame: on the first pass the panel is still hidden while it is
-    // measured, and a hidden element can't take focus.
-    const frame = requestAnimationFrame(() => (initialFocusRef?.current || panelRef.current)?.focus({ preventScroll: true }));
-    return () => { cancelAnimationFrame(frame); anchor?.focus?.({ preventScroll: true }); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- first focus only, on open
+    return () => { anchor?.focus?.({ preventScroll: true }); };
   }, [anchorRef]);
 
   if (typeof document === 'undefined') return null;

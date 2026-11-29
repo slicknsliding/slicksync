@@ -10,16 +10,17 @@ import { Header } from '@/components/layout/Header';
 import { Button, Card, Avatar, Badge, StatusBadge, SearchInput, ConfirmModal, SyncBadge, ToggleSwitch, Modal, Input, UserAvatar, ContextMenu, useContextMenu, SelectAllCheckbox, SelectionCheckbox, PageToolbar } from '@/components/ui';
 import { Dialog, DialogPanel } from '@headlessui/react';
 import { StaggerContainer, StaggerItem } from '@/components/layout/PageContainer';
-import { ProfilesCard } from '@/components/user/ProfilesCard';
 import { LimitsButton } from '@/components/user/LimitsButton';
 import { CatchUpButton } from '@/components/user/CatchUpButton';
 import { SyncHistoryButton, syncHistoryAccount } from '@/components/user/SyncHistoryButton';
 import { AioHistoryPill } from '@/components/jellyfin/AioHistoryButton';
-import { HouseholdsCard } from '@/components/jellyfin/HouseholdCard';
+import { ProfileMenu, MisplacedNotice, type ProfileMenuHandle } from '@/components/user/ProfileMenu';
+import { ClassicProfileCard, ProfilePill, ArrangeIcons, AddHouseholdCard, ProfileTableCells } from '@/components/user/ProfileCards';
+import { buildProfiles, profileSources, isProfileKey, withProfiles, type HouseholdData, type ProfileEntry } from '@/components/user/profileEntries';
 import { NebulaPageHeading, NebulaCompactStatCard, NEBULA_GLASS_CLASS, nebulaGlassStyle, NebulaGlassStripe } from '@/components/layout/NebulaTopbar';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { toast } from '@/components/ui/Toast';
-import { api, User, Group, MetricsData, type LimitsSummary } from '@/lib/api';
+import { api, User, Group, MetricsData, type LimitsSummary, type ProfilesView } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 import { useDefaultViewMode } from '@/lib/viewMode';
 import { CreateUserModal } from '@/components/modals/CreateUserModal';
@@ -67,6 +68,7 @@ import {
   MinusIcon,
   ExclamationTriangleIcon,
   Bars3Icon,
+  UserCircleIcon,
 } from '@heroicons/react/24/outline';
 
 // User type for display
@@ -127,7 +129,7 @@ export default function UsersPage() {
   const [shownEmails, setShownEmails] = useState<Set<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
   // Kept between visits when "Keep each page's filter" is on (Themes).
-  const [peopleFilter, setPeopleFilter] = useSavedFilter('users', 'all' as 'all' | 'dormant' | 'watching' | 'fix' | 'off', ['all', 'dormant', 'watching', 'fix', 'off']);
+  const [peopleFilter, setPeopleFilter] = useSavedFilter('users', 'all' as 'all' | 'profiles' | 'dormant' | 'watching' | 'fix' | 'off', ['all', 'profiles', 'dormant', 'watching', 'fix', 'off']);
   const { design } = usePageDesign();
   const v2 = design === 'v2' && !isTV;
   const { viewMode, setViewMode } = useDefaultViewMode();
@@ -280,6 +282,50 @@ export default function UsersPage() {
     });
   }, [users, groups]);
 
+  // Profiles as cards: every profile of a Nuvio login, a Stremio account or
+  // an AIOStreams / AIOMetadata household that is not its own person, drawn
+  // like a person (components/user/profileEntries). Read alongside the list
+  // so the whole page appears at once; on a return visit they start from
+  // what this browser last saw and nothing waits.
+  const sources = useMemo(() => profileSources(users), [users]);
+  const sourcesKey = `${sources.accounts.join(',')}|${sources.households.join(',')}`;
+  const [fetchedViews, setViews] = useState<Record<string, ProfilesView | undefined>>({});
+  const [fetchedHouseholds, setHouseholds] = useState<Record<string, HouseholdData | undefined>>({});
+  const [settledOnce, setSettledOnce] = useState(false);
+  // What came back here, else what this browser last saw.
+  const views = useMemo(() => {
+    const out = { ...fetchedViews };
+    for (const id of sources.accounts) if (!out[id]) out[id] = api.peekGet<ProfilesView>(`/users/${encodeURIComponent(id)}/profiles`);
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchedViews, sourcesKey]);
+  const households = useMemo(() => {
+    const out = { ...fetchedHouseholds };
+    for (const id of sources.households) if (!out[id]) out[id] = api.peekGet<HouseholdData>(`/jellyfin/users/${encodeURIComponent(id)}/household`);
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchedHouseholds, sourcesKey]);
+  const extrasReady = !isLoading && (settledOnce || (sources.accounts.every((id) => views[id]) && sources.households.every((id) => households[id])));
+  useEffect(() => {
+    if (isLoading) return;
+    let cancelled = false;
+    Promise.allSettled([
+      ...sources.accounts.map((id) => api.getProfiles(id).then((v) => { if (!cancelled) setViews((prev) => ({ ...prev, [id]: v })); })),
+      ...sources.households.map((id) => api.getHousehold(id).then((h) => { if (!cancelled) setHouseholds((prev) => ({ ...prev, [id]: h })); })),
+    ]).then(() => { if (!cancelled) setSettledOnce(true); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, sourcesKey]);
+  const { entries: profileEntries, separated } = useMemo(() => buildProfiles(users, views, households), [users, views, households]);
+  const profileCount = profileEntries.length + separated.size;
+  const profileMenu = useRef<ProfileMenuHandle>(null);
+  const openProfile = useCallback((target: string, el: HTMLElement) => profileMenu.current?.open(target, el), []);
+  const actOnProfile = useCallback((key: string, action: Parameters<ProfileMenuHandle['act']>[1], el?: HTMLElement) => profileMenu.current?.act(key, action, el), []);
+  const onProfilesView = useCallback((anchorId: string, view: ProfilesView) => setViews((prev) => ({ ...prev, [anchorId]: view })), []);
+  const onHousehold = useCallback((ownerId: string, patch: Partial<HouseholdData>) => setHouseholds((prev) => ({ ...prev, [ownerId]: { profiles: [], kind: null, ...prev[ownerId], ...patch } })), []);
+  // Households that take a new household user, for the Profiles tab's Add card.
+  const addableHouseholds = sources.households.filter((id) => households[id]?.canManage);
+
   const dormantCount = usersDisplay.filter((u) => u.dormant).length;
   // v2's filters: who is watching, who needs a fix, who is switched off.
   const watchingIds = useMemo(() => new Set(nowPlaying.map((np) => np.user.id)), [nowPlaying]);
@@ -291,6 +337,8 @@ export default function UsersPage() {
       case 'watching': return watchingIds.has(user.id);
       case 'fix': return !!user.providerConnectionError;
       case 'off': return user.status === 'expired';
+      // A person who is a profile separated out of someone's account.
+      case 'profiles': return separated.has(user.id);
       default: return true;
     }
   };
@@ -318,8 +366,20 @@ export default function UsersPage() {
   // anyone in no group gathers at the end.
   const v2Groups = useMemo<V2Group[]>(() => groups.map((g) => ({ key: `g:${g.id}`, name: g.name, colorIndex: g.colorIndex, avatarUrl: (g as { avatarUrl?: string | null }).avatarUrl, addons: g.addons })), [groups]);
   const groupArrange = usePageArrangement('users', useMemo(() => [...v2Groups.map((g) => g.key), NO_GROUP_KEY], [v2Groups]));
-  const peopleArrangeOwn = usePageArrangement('users-people', useMemo(() => users.map((u) => u.id), [users]));
+  const peopleArrangeOwn = usePageArrangement('users-people', useMemo(() => [...users.map((u) => u.id), ...profileEntries.map((e) => e.key)], [users, profileEntries]));
   const peopleArrange = { ...peopleArrangeOwn, arranging: groupArrange.arranging };
+  // Profiles in their saved order (they move among their own person's
+  // profiles), the ones that match the search, on All and on Profiles.
+  const shownProfiles = useMemo(() => {
+    if (peopleFilter !== 'all' && peopleFilter !== 'profiles') return [];
+    const rank = new Map([...peopleArrangeOwn.shown, ...peopleArrangeOwn.hidden].map((k, i) => [k, i]));
+    const q = searchQuery.toLowerCase();
+    return profileEntries
+      .filter((e) => !q || e.name.toLowerCase().includes(q))
+      .sort((a, b) => (rank.get(a.key) ?? 0) - (rank.get(b.key) ?? 0));
+  }, [profileEntries, peopleFilter, searchQuery, peopleArrangeOwn.shown, peopleArrangeOwn.hidden]);
+  const moveProfile = useRef(peopleArrangeOwn.moveTo);
+  useEffect(() => { moveProfile.current = peopleArrangeOwn.moveTo; });
   const peoplePins = usePinned('users');
   // The bar's Reset puts it all back: the groups, anyone hidden, any pins.
   const pageArrange = { ...groupArrange, isDefault: groupArrange.isDefault && peopleArrangeOwn.isDefault && peoplePins.pinned.length === 0, reset: () => { groupArrange.reset(); peopleArrangeOwn.reset(); peoplePins.reset(); } };
@@ -356,8 +416,18 @@ export default function UsersPage() {
     const handleDragEnd = (event: DragEndEvent) => {
       const { active, over } = event;
       if (!over || active.id === over.id) return;
+      const activeKey = String(active.id);
+      const overKey = String(over.id);
+      if (isProfileKey(activeKey)) {
+        const mover = profileEntries.find((e) => e.key === activeKey);
+        const target = profileEntries.find((e) => e.key === overKey);
+        if (mover && target && target.anchorId === mover.anchorId) moveProfile.current(activeKey, overKey);
+        return;
+      }
+      const overId = isProfileKey(overKey) ? profileEntries.find((e) => e.key === overKey)?.anchorId : overKey;
+      if (!overId || overId === activeKey) return;
       const oldIndex = filteredUsers.findIndex(u => u.id === active.id);
-      const newIndex = filteredUsers.findIndex(u => u.id === over.id);
+      const newIndex = filteredUsers.findIndex(u => u.id === overId);
       if (oldIndex === -1 || newIndex === -1) return;
       if (v2) {
         const mover = filteredUsers[oldIndex];
@@ -399,7 +469,7 @@ export default function UsersPage() {
       });
     };
     return registerDragEndHandler(handleDragEnd);
-  }, [filteredUsers, registerDragEndHandler, v2, v2Groups, v2GroupKeyOf]);
+  }, [filteredUsers, profileEntries, registerDragEndHandler, v2, v2Groups, v2GroupKeyOf]);
 
   const watchingTitles = useMemo(() => {
     const m = new Map<string, string>();
@@ -438,59 +508,6 @@ export default function UsersPage() {
   const refreshUsersQuietly = useCallback(async () => {
     try { setUsers(await api.getUsers()); setUsersAt(Date.now()); } catch { /* keep last known list */ }
   }, []);
-
-  // People signed in to an AIOStreams or AIOMetadata configuration, whose
-  // household may have come along as profiles.
-  const householdOwners = useMemo(
-    () => users.filter((u) => u.providerType === 'jellyfin' && (u.jellyfinServerKind === 'aiostreams' || u.jellyfinServerKind === 'aiometadata')),
-    [users]
-  );
-
-  // The Nuvio profiles and household cards under the list load their own
-  // data. Fetched here first, alongside the list, so the whole page appears
-  // at once instead of the cards popping in one after another; on a return
-  // visit they start from what this browser last saw and nothing waits.
-  const [extrasReady, setExtrasReady] = useState(false);
-
-  // One entry per Nuvio login: everyone on it shares its email, and the
-  // person on its lowest profile - normally the main one - stands for it.
-  const nuvioLogins = useMemo(() => {
-    const byLogin = new Map<string, User[]>();
-    for (const u of users) {
-      if (u.providerType !== 'nuvio') continue;
-      const key = (u.email || u.id).toLowerCase();
-      if (!byLogin.has(key)) byLogin.set(key, []);
-      byLogin.get(key)!.push(u);
-    }
-    return [...byLogin.values()].map((people) => {
-      const anchor = [...people].sort((a, b) => (a.nuvioProfileId ?? 1) - (b.nuvioProfileId ?? 1))[0];
-      return { anchorId: anchor.id, label: `${anchor.username}'s login` };
-    });
-  }, [users]);
-
-  // One entry per Stremio account with more than one profile: its main
-  // profile's person stands for it. The count comes with the list, so an
-  // account with only its main profile is never asked about.
-  const stremioLogins = useMemo(() => users
-    .filter((u) => (u.providerType || 'stremio') === 'stremio' && !u.stremioProfileId && (u.stremioProfiles ?? 0) > 1)
-    .map((u) => ({ anchorId: u.id, label: `${u.username}'s account` })), [users]);
-
-  useEffect(() => {
-    if (isLoading) return;
-    const endpoints = [
-      ...nuvioLogins.map((l) => `/users/${encodeURIComponent(l.anchorId)}/profiles`),
-      ...stremioLogins.map((l) => `/users/${encodeURIComponent(l.anchorId)}/profiles`),
-      ...householdOwners.map((o) => `/jellyfin/users/${encodeURIComponent(o.id)}/household`),
-    ];
-    if (endpoints.every((e) => api.peekGet(e) !== undefined)) { setExtrasReady(true); return; }
-    let cancelled = false;
-    Promise.allSettled([
-      ...nuvioLogins.map((l) => api.getProfiles(l.anchorId)),
-      ...stremioLogins.map((l) => api.getProfiles(l.anchorId)),
-      ...householdOwners.map((o) => api.getHousehold(o.id)),
-    ]).then(() => { if (!cancelled) setExtrasReady(true); });
-    return () => { cancelled = true; };
-  }, [isLoading, nuvioLogins, stremioLogins, householdOwners]);
 
   // Cards arrive in order the first time the list shows; a resting mouse (or a
   // touch) on a card warms that person's page.
@@ -788,8 +805,54 @@ export default function UsersPage() {
     <TVFocusable onEnterPress={handleSyncAll}>{syncAllButtonInner}</TVFocusable>
   ) : v2 ? (
     <div className="flex items-center gap-2"><V2SelectButton on={selectMode} onToggle={() => { if (selectMode) setSelectedIds(new Set()); setSelectMode(!selectMode); }} /><ArrangeButton arrange={groupArrange} />{syncAllButtonInner}</div>
-  ) : syncAllButtonInner;
+  ) : (
+    <div className="flex items-center gap-2"><ArrangeButton arrange={groupArrange} />{syncAllButtonInner}</div>
+  );
   const subtitle = isLoading ? 'Loading...' : v2 ? v2Summary : `${users.length} total user${users.length !== 1 ? 's' : ''}`;
+
+  // Classic: people in order, each followed by its profiles; on Profiles, a
+  // run for each account (separated people first, then its profiles, then
+  // Add a household user). Hidden ones wait in the tray while arranging.
+  type ClassicItem = { kind: 'person'; p: UserDisplay; key: string } | { kind: 'profile'; e: ProfileEntry; key: string } | { kind: 'add'; key: string; card: React.ReactNode };
+  const hiddenOnPage = new Set(peopleArrange.hidden);
+  const visiblePeople = filteredUsers.filter((u) => !hiddenOnPage.has(u.id));
+  const visibleProfiles = shownProfiles.filter((e) => !hiddenOnPage.has(e.key));
+  const classicItems: ClassicItem[] = (() => {
+    if (peopleFilter !== 'profiles') return withProfiles(visiblePeople, (u) => u.id, visibleProfiles, peoplePins.pinned, (u) => separated.get(u.id)?.anchorId);
+    const anchors: string[] = [];
+    const note = (id: string) => { if (!anchors.includes(id)) anchors.push(id); };
+    for (const u of visiblePeople) { const sp = separated.get(u.id); if (sp) note(sp.anchorId); }
+    for (const e of visibleProfiles) note(e.anchorId);
+    if (!searchQuery) for (const id of addableHouseholds) note(id);
+    const out: ClassicItem[] = [];
+    for (const anchorId of anchors) {
+      const run: ClassicItem[] = [
+        ...visiblePeople.filter((u) => separated.get(u.id)?.anchorId === anchorId).map((p) => ({ kind: 'person' as const, p, key: p.id })),
+        ...visibleProfiles.filter((e) => e.anchorId === anchorId).map((e) => ({ kind: 'profile' as const, e, key: e.key })),
+      ];
+      out.push(...run);
+      if (!searchQuery && addableHouseholds.includes(anchorId)) {
+        const owner = users.find((u) => u.id === anchorId);
+        out.push({
+          kind: 'add',
+          key: `add:${anchorId}`,
+          card: <AddHouseholdCard ownerName={owner?.username || 'them'} kindLabel={owner?.jellyfinServerKind === 'aiometadata' ? 'AIOMetadata' : 'AIOStreams'} managedOn={households[anchorId]?.managedOn} onAdd={() => profileMenu.current?.add(anchorId)} />,
+        });
+      }
+    }
+    return out;
+  })();
+  const hiddenTray = (
+    <HiddenTray
+      arrange={v2 ? groupArrange : { ...groupArrange, hidden: [] }}
+      labelOf={(key) => `${v2Groups.find((g) => g.key === key)?.name ?? 'No group'} (group)`}
+      extra={peopleArrange.hidden.map((id) => ({
+        id: `p:${id}`,
+        label: isProfileKey(id) ? (profileEntries.find((e) => e.key === id)?.name ?? 'A profile') : (usersDisplay.find((u) => u.id === id)?.name ?? 'Someone'),
+        show: () => peopleArrange.show(id),
+      }))}
+    />
+  );
 
   return (
     <Wrapper>
@@ -820,10 +883,11 @@ export default function UsersPage() {
         />
       )}
       {layoutMode === 'nebula' && !v2 && (
-        <div className="grid grid-cols-3 gap-2 sm:gap-4 mb-5">
-          <NebulaCompactStatCard label="Total Users" value={isLoading ? '...' : users.length} icon={<UsersIcon className="w-4 h-4 md:w-6 md:h-6" />} colorIndex={0} />
-          <NebulaCompactStatCard label="Active" value={isLoading ? '...' : activeCount} icon={<CheckIcon className="w-4 h-4 md:w-6 md:h-6" />} colorIndex={1} />
-          <NebulaCompactStatCard label="Expired" value={isLoading ? '...' : expiredCount} icon={<XMarkIcon className="w-4 h-4 md:w-6 md:h-6" />} colorIndex={0} />
+        <div className="grid grid-cols-4 gap-1.5 sm:gap-4 mb-5">
+          <NebulaCompactStatCard small label="Total Users" value={isLoading ? '...' : users.length} icon={<UsersIcon className="w-4 h-4" />} colorIndex={0} />
+          <NebulaCompactStatCard small label="Total Profiles" value={isLoading || !extrasReady ? '...' : profileCount} icon={<UserCircleIcon className="w-4 h-4" />} colorIndex={1} />
+          <NebulaCompactStatCard small label="Active" value={isLoading ? '...' : activeCount} icon={<CheckIcon className="w-4 h-4" />} colorIndex={0} />
+          <NebulaCompactStatCard small label="Expired" value={isLoading ? '...' : expiredCount} icon={<XMarkIcon className="w-4 h-4" />} colorIndex={1} />
         </div>
       )}
       {/* Account Guard: a provider account was changed outside SlickSync.
@@ -856,7 +920,7 @@ export default function UsersPage() {
           </div>
         );
       })}
-      {v2 && <ArrangeBar arrange={pageArrange} />}
+      <ArrangeBar arrange={pageArrange} note={v2 ? undefined : 'Drag the handle to move. The pin puts someone first, the eye hides them. Saved to your account, so it follows you to every device.'} />
       <div className={layoutMode === 'nebula' && !v2 ? `${NEBULA_GLASS_CLASS} p-5` : ''} style={layoutMode === 'nebula' && !v2 ? nebulaGlassStyle : undefined}>
       {layoutMode === 'nebula' && !v2 && <NebulaGlassStripe />}
         {/* Filters and controls */}
@@ -874,7 +938,8 @@ export default function UsersPage() {
           }}
           filterTabs={v2 ? {
             options: [
-              { key: 'all', label: 'Everyone', count: usersDisplay.length },
+              { key: 'all', label: 'Everyone', count: usersDisplay.length + profileEntries.length },
+              ...(profileCount > 0 || peopleFilter === 'profiles' ? [{ key: 'profiles', label: 'Profiles', count: profileCount }] : []),
               { key: 'watching', label: 'Watching', count: activeCount },
               { key: 'fix', label: 'Needs a fix', count: fixCount },
               { key: 'off', label: 'Off', count: offCount },
@@ -886,12 +951,13 @@ export default function UsersPage() {
           } : {
             options: [
               { key: 'all', label: 'All' },
+              ...(profileCount > 0 || peopleFilter === 'profiles' ? [{ key: 'profiles', label: 'Profiles', count: profileCount }] : []),
               { key: 'dormant', label: 'Dormant', count: dormantCount },
             ],
             activeKey: peopleFilter,
-            onChange: (key) => setPeopleFilter(key === 'dormant' ? 'dormant' : 'all'),
+            onChange: (key) => setPeopleFilter(key === 'dormant' || key === 'profiles' ? key : 'all'),
             layoutId: 'users-people-filter',
-            visible: peopleFilter === 'dormant' || dormantCount > 0,
+            visible: peopleFilter === 'dormant' || peopleFilter === 'profiles' || dormantCount > 0 || profileCount > 0,
           }}
           primaryAction={(() => {
             const btn = (
@@ -918,6 +984,7 @@ export default function UsersPage() {
         ) : (
           <>
             {/* Users grid/list - v2 groups people by their group instead. */}
+            <MisplacedNotice views={views} users={users} onView={onProfilesView} />
             <PersonPeek people={peekPeople} playing={peekPlaying} onSync={peekSync} />
             {v2 ? (
               <>
@@ -933,6 +1000,19 @@ export default function UsersPage() {
                   onToggleSelect={toggleSelect}
                   watching={watchingTitles}
                   syncing={syncingUserIds}
+                  profiles={shownProfiles.map((e) => {
+                    const anchor = usersDisplay.find((u) => u.id === e.anchorId);
+                    return { ...e, groupKey: anchor ? v2GroupKeyOf(anchor) : NO_GROUP_KEY };
+                  })}
+                  profilesOnly={peopleFilter === 'profiles'}
+                  separated={separated}
+                  onProfileOpen={openProfile}
+                  onProfileAct={actOnProfile}
+                  endCards={peopleFilter === 'profiles' ? Object.fromEntries(addableHouseholds.map((id) => {
+                    const owner = users.find((u) => u.id === id);
+                    const kindLabel = owner?.jellyfinServerKind === 'aiometadata' ? 'AIOMetadata' : 'AIOStreams';
+                    return [id, <AddHouseholdCard key={id} v2 ownerName={owner?.username || 'them'} kindLabel={kindLabel} managedOn={households[id]?.managedOn} onAdd={() => profileMenu.current?.add(id)} />];
+                  })) : undefined}
                   onSync={async (p) => {
                     handleSyncStart(p.id);
                     try {
@@ -975,25 +1055,41 @@ export default function UsersPage() {
                   }}
                   onDelete={(p) => { const u = usersDisplay.find((x) => x.id === p.id); if (u) setDeleteTarget(u); }}
                 />
-                <HiddenTray
-                  arrange={groupArrange}
-                  labelOf={(key) => `${v2Groups.find((g) => g.key === key)?.name ?? 'No group'} (group)`}
-                  extra={peopleArrange.hidden.map((id) => ({
-                    id: `p:${id}`,
-                    label: usersDisplay.find((u) => u.id === id)?.name ?? 'Someone',
-                    show: () => peopleArrange.show(id),
-                  }))}
-                  note="Hidden only here: they keep syncing and watching as normal. Tap one to bring it back."
-                />
+                {hiddenTray}
               </>
             ) : (
+            <>
             <LayoutGroup>
               <AnimatePresence mode="popLayout">
                 {viewMode === 'grid' ? (
                   <StaggerContainer key="grid" className="user-card-grid">
                     <AnimatePresence mode="popLayout">
-                      <SortableContext items={filteredUsers.map(u => u.id)} strategy={rectSortingStrategy}>
-                      {filteredUsers.map((user) => (
+                      <SortableContext items={classicItems.filter((x) => x.kind !== 'add').map((x) => x.key)} strategy={rectSortingStrategy}>
+                      {classicItems.map((item) => item.kind === 'add' ? (
+                        <StaggerItem key={item.key}>
+                          {item.card}
+                        </StaggerItem>
+                      ) : item.kind === 'profile' ? (
+                        <SortableUserWrapper key={item.key} id={item.key}>
+                          {(dragHandleProps) => (
+                        <StaggerItem>
+                          <ClassicProfileCard
+                            entry={item.e}
+                            main={users.find((u) => u.id === item.e.anchorId)}
+                            limits={item.e.limitId ? limits[item.e.limitId] || null : null}
+                            onOpen={(el) => openProfile(item.e.key, el)}
+                            onAct={(action, el) => actOnProfile(item.e.key, action, el)}
+                            dragHandleProps={dragHandleProps}
+                            focusable={isTV}
+                            arranging={peopleArrange.arranging}
+                            pinned={peoplePins.isPinned(item.e.key)}
+                            onPin={() => peoplePins.toggle(item.e.key)}
+                            onHide={() => peopleArrange.hide(item.e.key)}
+                          />
+                        </StaggerItem>
+                          )}
+                        </SortableUserWrapper>
+                      ) : (() => { const user = item.p; return (
                         <SortableUserWrapper key={user.id} id={user.id}>
                           {(dragHandleProps) => (
                         <StaggerItem>
@@ -1016,11 +1112,16 @@ export default function UsersPage() {
                             focusable={isTV}
                             dragHandleProps={dragHandleProps}
                             limits={limits[user.id] || null}
+                            onProfileOpen={separated.has(user.id) ? (el) => openProfile(`person:${user.id}`, el) : undefined}
+                            arranging={peopleArrange.arranging}
+                            pinned={peoplePins.isPinned(user.id)}
+                            onPin={() => peoplePins.toggle(user.id)}
+                            onHide={() => peopleArrange.hide(user.id)}
                           />
                         </StaggerItem>
                           )}
                         </SortableUserWrapper>
-                      ))}
+                      ); })())}
                       </SortableContext>
                     </AnimatePresence>
                   </StaggerContainer>
@@ -1060,9 +1161,22 @@ export default function UsersPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        <SortableContext items={filteredUsers.map(u => u.id)} strategy={verticalListSortingStrategy}>
+                        <SortableContext items={classicItems.filter((x) => x.kind !== 'add').map((x) => x.key)} strategy={verticalListSortingStrategy}>
                         <AnimatePresence mode="popLayout">
-                          {filteredUsers.map((user) => (
+                          {classicItems.map((item) => item.kind === 'add' ? null : item.kind === 'profile' ? (
+                            <SortableUserRow key={item.key} id={item.key} onClick={() => { const el = document.querySelector<HTMLElement>(`[data-profile-card="${item.e.key}"] [data-profile-pill]`); if (el && !peopleArrange.arranging) openProfile(item.e.key, el); }} className="transition-colors border-b border-default cursor-pointer row-hover">
+                              <ProfileTableCells
+                                entry={item.e}
+                                limits={item.e.limitId ? limits[item.e.limitId] || null : null}
+                                onOpen={(el) => openProfile(item.e.key, el)}
+                                onAct={(action, el) => actOnProfile(item.e.key, action, el)}
+                                arranging={peopleArrange.arranging}
+                                pinned={peoplePins.isPinned(item.e.key)}
+                                onPin={() => peoplePins.toggle(item.e.key)}
+                                onHide={() => peopleArrange.hide(item.e.key)}
+                              />
+                            </SortableUserRow>
+                          ) : (() => { const user = item.p; return (
                             <SortableUserRow
                               key={user.id}
                               id={user.id}
@@ -1100,13 +1214,19 @@ export default function UsersPage() {
                                       >
                                         {providerLabel(user)}
                                       </Badge>
-                                      {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
-                                        <Badge variant="secondary" size="sm">
-                                          Profile {user.nuvioProfileId}
-                                        </Badge>
-                                      )}
-                                      {user.stremioProfileId && (
-                                        <Badge variant="secondary" size="sm">Profile</Badge>
+                                      {separated.has(user.id) ? (
+                                        <ProfilePill name={user.name} onOpen={(el) => openProfile(`person:${user.id}`, el)} />
+                                      ) : (
+                                        <>
+                                          {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
+                                            <Badge variant="secondary" size="sm">
+                                              Profile {user.nuvioProfileId}
+                                            </Badge>
+                                          )}
+                                          {user.stremioProfileId && (
+                                            <Badge variant="secondary" size="sm">Profile</Badge>
+                                          )}
+                                        </>
                                       )}
                                       {user.secondaryProviderType && (
                                         <Badge
@@ -1192,7 +1312,7 @@ export default function UsersPage() {
                                 </div>
                               </td>
                             </SortableUserRow>
-                          ))}
+                          ); })())}
                         </AnimatePresence>
                         </SortableContext>
                       </tbody>
@@ -1201,10 +1321,12 @@ export default function UsersPage() {
                 )}
               </AnimatePresence>
             </LayoutGroup>
+            {hiddenTray}
+            </>
             )}
 
             {/* Empty state */}
-            {filteredUsers.length === 0 && (
+            {filteredUsers.length === 0 && shownProfiles.length === 0 && !(peopleFilter === 'profiles' && addableHouseholds.length > 0) && (
               <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
@@ -1215,8 +1337,8 @@ export default function UsersPage() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
                     </svg>
                   )}
-                  title="No users found"
-                  line={peopleFilter === 'dormant' ? `Everyone has watched something in the last ${DORMANT_DAYS} days` : searchQuery ? 'Try adjusting your search' : 'Get started by adding your first user'}
+                  title={peopleFilter === 'profiles' && !searchQuery ? 'No profiles' : 'No users found'}
+                  line={peopleFilter === 'profiles' && !searchQuery ? 'Profiles on someone’s Nuvio, Stremio, AIOStreams or AIOMetadata account show here.' : peopleFilter === 'dormant' ? `Everyone has watched something in the last ${DORMANT_DAYS} days` : searchQuery ? 'Try adjusting your search' : 'Get started by adding your first user'}
                   action={!searchQuery && peopleFilter === 'all' && (
                     <Button variant="primary" onClick={() => setIsCreateModalOpen(true)}>
                       Add User
@@ -1231,55 +1353,17 @@ export default function UsersPage() {
         </div>
       </div>
 
-      {/* Nuvio profiles: which profiles of each Nuvio login belong to whom.
-          Lives here rather than on a person's page because it decides which
-          people exist at all - see components/user/ProfilesCard. */}
-      {!isLoading && extrasReady && nuvioLogins.length > 0 && (
-        <div className="mt-6 flex flex-col gap-4">
-          {nuvioLogins.map((login) => (
-            <ProfilesCard
-              key={login.anchorId}
-              userId={login.anchorId}
-              loginLabel={nuvioLogins.length > 1 ? login.label : null}
-              onPeopleChanged={refreshUsersQuietly}
-              limits={limits}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Stremio profiles: the same card for a Stremio account that has more
-          than its main profile. */}
-      {!isLoading && extrasReady && stremioLogins.length > 0 && (
-        <div className="mt-6 flex flex-col gap-4">
-          {stremioLogins.map((login) => (
-            <ProfilesCard
-              key={login.anchorId}
-              userId={login.anchorId}
-              loginLabel={stremioLogins.length > 1 ? login.label : null}
-              onPeopleChanged={refreshUsersQuietly}
-              limits={limits}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* The same, for everyone else on an AIOStreams or AIOMetadata sign-in:
-          its household users count as that person's profiles until separated.
-          A card only shows when there is a household - see HouseholdCard. */}
-      {!isLoading && extrasReady && householdOwners.length > 0 && (
-        <div className="mt-4">
-          <HouseholdsCard
-            owners={householdOwners.map((owner) => ({
-              id: owner.id,
-              name: (owner as { username?: string }).username || owner.name || 'This person',
-              kindLabel: owner.jellyfinServerLabel || (owner.jellyfinServerKind === 'aiometadata' ? 'AIOMetadata' : 'AIOStreams'),
-            }))}
-            onPeopleChanged={refreshUsersQuietly}
-            limits={limits}
-          />
-        </div>
-      )}
+      <ProfileMenu
+        ref={profileMenu}
+        entries={profileEntries}
+        separated={separated}
+        views={views}
+        households={households}
+        users={users}
+        onView={onProfilesView}
+        onHousehold={onHousehold}
+        onPeopleChanged={refreshUsersQuietly}
+      />
       </div>
       </div>
 
@@ -1504,6 +1588,11 @@ function UserCard({
   focusable = false,
   dragHandleProps,
   limits = null,
+  onProfileOpen,
+  arranging = false,
+  pinned = false,
+  onPin,
+  onHide,
 }: {
   user: UserDisplay;
   isSelected: boolean;
@@ -1521,6 +1610,13 @@ function UserCard({
   dragHandleProps?: Record<string, unknown>;
   /** Their Limits pill's state, from the page's overview. */
   limits?: LimitsSummary | null;
+  /** Someone who is a profile separated out of an account: their Profile pill opens its pop-up. */
+  onProfileOpen?: (el: HTMLElement) => void;
+  /** Arranging the page: Pin and Hide take the place of Sync and the tick box. */
+  arranging?: boolean;
+  pinned?: boolean;
+  onPin?: () => void;
+  onHide?: () => void;
 }) {
   const { hideSensitive } = useTheme();
   const router = useRouter();
@@ -1529,6 +1625,7 @@ function UserCard({
 
   // Single click opens detail page
   const handleClick = (e: React.MouseEvent) => {
+    if (arranging) return;
     // If it's a long press triggered action, don't navigate
     if (showActions) {
       setShowActions(false);
@@ -1644,13 +1741,19 @@ function UserCard({
             >
               {providerLabel(user)}
             </Badge>
-            {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
-              <Badge variant="secondary" size="sm">
-                Profile {user.nuvioProfileId}
-              </Badge>
-            )}
-            {user.stremioProfileId && (
-              <Badge variant="secondary" size="sm">Profile</Badge>
+            {onProfileOpen ? (
+              <ProfilePill name={user.name} onOpen={onProfileOpen} />
+            ) : (
+              <>
+                {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
+                  <Badge variant="secondary" size="sm">
+                    Profile {user.nuvioProfileId}
+                  </Badge>
+                )}
+                {user.stremioProfileId && (
+                  <Badge variant="secondary" size="sm">Profile</Badge>
+                )}
+              </>
             )}
             {user.secondaryProviderType && (
               <Badge
@@ -1756,15 +1859,21 @@ function UserCard({
             {user.lastSeen === 'Never' ? 'Never seen' : `Last seen ${user.lastSeen}`}
           </p>
           <span className="inline-flex items-center gap-2 shrink-0">
-            {hasAddonList(user) && !user.providerConnectionError && (
-              <button type="button" className="card-sync-btn fx-press" onClick={handleSync} disabled={syncingUserIds.has(user.id)} tabIndex={focusable ? -1 : undefined}>
-                {syncingUserIds.has(user.id) ? 'Syncing' : 'Sync'}
-              </button>
+            {arranging && onPin && onHide ? (
+              <ArrangeIcons name={user.name} pinned={pinned} onPin={onPin} onHide={onHide} />
+            ) : (
+              <>
+                {hasAddonList(user) && !user.providerConnectionError && (
+                  <button type="button" className="card-sync-btn fx-press" onClick={handleSync} disabled={syncingUserIds.has(user.id)} tabIndex={focusable ? -1 : undefined}>
+                    {syncingUserIds.has(user.id) ? 'Syncing' : 'Sync'}
+                  </button>
+                )}
+                <SelectionCheckbox
+                  checked={isSelected}
+                  onChange={onToggleSelect}
+                />
+              </>
             )}
-            <SelectionCheckbox
-              checked={isSelected}
-              onChange={onToggleSelect}
-            />
           </span>
         </div>
       </Card>

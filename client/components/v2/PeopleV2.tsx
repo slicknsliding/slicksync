@@ -7,7 +7,7 @@
 // moved, folded and hidden, and people hidden, pinned or dragged (into another
 // group's section to move them there), through the page's Arrange mode.
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { SwipeActions } from '@/components/ui/SwipeActions';
 import { useRouter } from 'next/navigation';
 import {
@@ -24,6 +24,8 @@ import { pinFirst } from '@/lib/arrange-core';
 import { V2AppPill, V2Button, V2Card, V2DragHint, V2Grid, V2Grip, V2Item, V2List, V2Status, type V2CardMenuItem, type V2Tone } from './V2Bits';
 import { syncWords, useV2Sync, type V2Sync } from './V2Sync';
 import { SyncHistoryPopup } from '@/components/user/SyncHistoryButton';
+import { ProfileAvatar, ProfilePill, lastSeenWords } from '@/components/user/ProfileCards';
+import { STATE_WORDS, nextStep, withProfiles, type ProfileAction, type ProfileEntry, type SeparatedProfile } from '@/components/user/profileEntries';
 
 export type V2Person = {
   id: string;
@@ -91,7 +93,25 @@ type Props = {
   onToggleSelect?: (id: string) => void;
   /** Pinned people sit first in their group. */
   pins: { isPinned: (id: string) => boolean; toggle: (id: string) => void; pinned: string[] };
+  /**
+   * Profiles of people's accounts and households (components/user/profileEntries),
+   * in the order to show them; each sits right after its main person, in that
+   * person's group (`groupKey`).
+   */
+  profiles?: Array<ProfileEntry & { groupKey: string }>;
+  /** The Profiles tab: one section per account, profiles only (and people who are separated profiles). */
+  profilesOnly?: boolean;
+  /** People who are separated profiles: they carry the Profile pill. */
+  separated?: Map<string, SeparatedProfile>;
+  /** The Profile pop-up: a profile's key, or "person:<id>". */
+  onProfileOpen?: (target: string, el: HTMLElement) => void;
+  /** A profile card's own button. */
+  onProfileAct?: (key: string, action: ProfileAction, el?: HTMLElement) => void;
+  /** Profiles tab: what ends an account's section (Add a household user), by its main person's id. */
+  endCards?: Record<string, ReactNode>;
 };
+
+const PROFILE_APP_COLOR: Record<string, string> = { Nuvio: '#8fb4f0', Stremio: '#c4b5fd', AIOStreams: '#b3aaff', AIOMetadata: '#b3aaff' };
 
 export const NO_GROUP_KEY = 'g:none';
 
@@ -117,7 +137,7 @@ function SignInPill({ p, onFix }: { p: V2Person; onFix: (p: V2Person) => void })
   );
 }
 
-export function PeopleV2({ people, groups, arrange, peopleArrange, view, watching, syncing, onSync, onFix, onReloadAddons, onImportAddons, onToggleActive, onDelete, selecting = false, selectedIds, onToggleSelect, pins }: Props) {
+export function PeopleV2({ people, groups, arrange, peopleArrange, view, watching, syncing, onSync, onFix, onReloadAddons, onImportAddons, onToggleActive, onDelete, selecting = false, selectedIds, onToggleSelect, pins, profiles = [], profilesOnly = false, separated, onProfileOpen, onProfileAct, endCards }: Props) {
   const router = useRouter();
   // Sync history, opened from a card's ⋯ menu: it points at that ⋯.
   const [historyFor, setHistoryFor] = useState<V2Person | null>(null);
@@ -129,6 +149,8 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
   };
   const peopleById = new Map(people.map((p) => [p.id, p]));
   const dragHint = (activeId: string, overId: string | null) => {
+    // A profile moves only among its own person's profiles.
+    if (profiles.some((e) => e.key === activeId)) return null;
     const a = peopleById.get(activeId);
     const o = overId ? peopleById.get(overId) : undefined;
     if (!a || !o) return null;
@@ -158,7 +180,7 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
       </button>
     );
   };
-  const hideBtn = (p: V2Person) => (
+  const hideBtn = (p: { id: string; name: string }) => (
     <span className="flex gap-1.5">
       <V2Grip label={`Drag ${p.name}`} />
       {pinBtn(p.id, p.name)}
@@ -168,7 +190,7 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
       </button>
     </span>
   );
-  const pinMark = (p: V2Person) => pins.isPinned(p.id) ? <MapPinSolid className="w-4 h-4 shrink-0" style={{ color: 'var(--color-primary)' }} aria-label="Pinned" /> : null;
+  const pinMark = (p: { id: string }) => pins.isPinned(p.id) ? <MapPinSolid className="w-4 h-4 shrink-0" style={{ color: 'var(--color-primary)' }} aria-label="Pinned" /> : null;
 
   const action = (p: V2Person) => {
     if (arrange.arranging) return hideBtn(p);
@@ -195,13 +217,99 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
     className: arrange.arranging ? 'v2-arranging' : '',
   });
 
+  // A separated profile's Profile pill, on its person's card.
+  const profilePill = (p: V2Person) => (separated?.has(p.id) && onProfileOpen
+    ? <ProfilePill v2 name={p.name} onOpen={(el) => onProfileOpen(`person:${p.id}`, el)} />
+    : null);
+  // A profile card's Profile pill: where its pop-up (and a PIN box) opens.
+  const pillOf = (key: string) => document.querySelector<HTMLElement>(`[data-profile-card="${CSS.escape(key)}"] [data-profile-pill]`);
+  const profileAction = (e: ProfileEntry) => {
+    if (arrange.arranging) return hideBtn({ id: e.key, name: e.name });
+    if (selecting) return undefined;
+    const step = nextStep(e);
+    return <V2Button onClick={() => onProfileAct?.(e.key, step.action, pillOf(e.key) || undefined)}>{step.label}</V2Button>;
+  };
+  const profileItemProps = (e: ProfileEntry) => ({
+    href: `/users/${e.countsFor?.id || e.anchorId}`,
+    menuLabel: `${e.name} options`,
+    items: [
+      { label: nextStep(e).label, onClick: () => onProfileAct?.(e.key, nextStep(e).action, pillOf(e.key) || undefined) },
+      ...(e.state === 'tracked' ? [{ label: 'Stop tracking', icon: <EyeIcon className="w-4 h-4" />, onClick: () => onProfileAct?.(e.key, 'stop') }] : []),
+      { label: `Open ${e.countsFor?.name || e.mainName}`, icon: <ArrowTopRightOnSquareIcon className="w-4 h-4" />, onClick: () => router.push(`/users/${e.countsFor?.id || e.anchorId}`) },
+    ] as V2CardMenuItem[],
+    sortId: e.key,
+    sortData: { label: e.name },
+    // Select mode picks people for Sync, groups and Delete: a profile is none of those.
+    selecting: false,
+    selected: false,
+    arranging: arrange.arranging,
+    className: `${arrange.arranging ? 'v2-arranging' : ''}${selecting ? ' opacity-60' : ''}`,
+    onOpen: () => { const el = pillOf(e.key); if (el && !arrange.arranging) onProfileOpen?.(e.key, el); },
+  });
+  const hiddenKeys = new Set(peopleArrange.hidden);
+  const profileTile = (e: ProfileEntry) => (view === 'grid'
+    ? <ProfileTile key={e.key} e={e} itemProps={profileItemProps} action={profileAction} pinMark={pinMark({ id: e.key })} onOpen={onProfileOpen} />
+    : <ProfileRow key={e.key} e={e} itemProps={profileItemProps} action={profileAction} pinMark={pinMark({ id: e.key })} onOpen={onProfileOpen} />);
+  const personTile = (p: V2Person) => (view === 'grid'
+    ? <PersonTile key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} profilePill={profilePill(p)} onFix={onFix} onSync={onSync} />
+    : <PersonRow key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} profilePill={profilePill(p)} onFix={onFix} />);
+  const box = (keys: string[], children: ReactNode, stretchKey: string) => (view === 'grid'
+    ? <SortableContext items={keys} strategy={rectSortingStrategy}><V2Grid stretch={{ arrange: arrange, id: stretchKey }}>{children}</V2Grid></SortableContext>
+    : <SortableContext items={keys} strategy={verticalListSortingStrategy}><V2List>{children}</V2List></SortableContext>);
+
+  // The Profiles tab: a section for each account, its profiles in order, and
+  // whatever ends it (Add a household user).
+  if (profilesOnly) {
+    const anchors: string[] = [];
+    const note = (id: string) => { if (!anchors.includes(id)) anchors.push(id); };
+    for (const p of people) { const sp = separated?.get(p.id); if (sp) note(sp.anchorId); }
+    for (const e of profiles) note(e.anchorId);
+    for (const id of Object.keys(endCards || {})) note(id);
+    return (
+      <div>
+        {anchors.map((anchorId) => {
+          const mine = people.filter((p) => separated?.get(p.id)?.anchorId === anchorId && !hiddenKeys.has(p.id));
+          const theirs = profiles.filter((e) => e.anchorId === anchorId && !hiddenKeys.has(e.key));
+          const about = [...(separated?.values() || [])].find((sp) => sp.anchorId === anchorId) || profiles.find((e) => e.anchorId === anchorId);
+          const end = endCards?.[anchorId];
+          if (!mine.length && !theirs.length && !end) return null;
+          const n = mine.length + theirs.length;
+          const title = about ? `${about.mainName}’s ${about.app} profiles` : 'Profiles';
+          return (
+            <section key={anchorId} className="arrange-section" aria-label={title}>
+              <div className="flex items-baseline gap-2.5 min-w-0 flex-wrap">
+                <h2 className="text-lg font-semibold truncate">{title}</h2>
+                <span className="text-muted text-[13px]">{n === 1 ? '1 profile' : `${n} profiles`}</span>
+              </div>
+              <div className="mt-3">
+                {box([...mine.map((p) => p.id), ...theirs.map((e) => e.key)], (
+                  <>
+                    {mine.map(personTile)}
+                    {theirs.map(profileTile)}
+                    {end && view === 'grid' ? <div className="h-full">{end}</div> : null}
+                  </>
+                ), `profiles:${anchorId}`)}
+                {end && view !== 'grid' ? <div className="mt-3 max-w-sm">{end}</div> : null}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div>
       <V2DragHint hint={dragHint} />
       {arrange.shown.map((key) => {
         const members = pinFirst(people.filter((p) => groupKeyOf(p) === key && !hiddenPeople.has(p.id)), (p) => p.id, pins.pinned);
         const all = people.filter((p) => groupKeyOf(p) === key);
-        if (all.length === 0) return null;
+        const groupProfiles = profiles.filter((e) => e.groupKey === key);
+        if (all.length === 0 && groupProfiles.length === 0) return null;
+        // Each profile right after its main person; one whose person is not
+        // shown here waits at the end. A pinned profile goes to the front.
+        const entries = withProfiles(members, (p) => p.id, groupProfiles.filter((e) => !hiddenKeys.has(e.key)), pins.pinned);
+        const keys = entries.map((x) => x.key);
         const g = byKey.get(key);
         const name = g?.name ?? 'No group';
         const addons = g?.addons;
@@ -219,29 +327,11 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
                 <span className="truncate">{name}</span>
               </span>
             )}
-            meta={`${all.length} ${all.length === 1 ? 'person' : 'people'}${addons !== undefined ? ` · ${addons} addons` : ''}`}
+            meta={`${all.length} ${all.length === 1 ? 'person' : 'people'}${groupProfiles.length ? ` · ${groupProfiles.length} ${groupProfiles.length === 1 ? 'profile' : 'profiles'}` : ''}${addons !== undefined ? ` · ${addons} addons` : ''}`}
           >
-            {members.length === 0
+            {entries.length === 0
               ? <p className="text-sm text-muted py-2">Everyone in this group is hidden on this page.</p>
-              : view === 'grid'
-                ? (
-                  <SortableContext items={members.map((p) => p.id)} strategy={rectSortingStrategy}>
-                    <V2Grid stretch={{ arrange: arrange, id: key }}>
-                      {members.map((p) => (
-                        <PersonTile key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} onFix={onFix} onSync={onSync} />
-                      ))}
-                    </V2Grid>
-                  </SortableContext>
-                )
-                : (
-                  <SortableContext items={members.map((p) => p.id)} strategy={verticalListSortingStrategy}>
-                    <V2List>
-                      {members.map((p) => (
-                        <PersonRow key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} onFix={onFix} />
-                      ))}
-                    </V2List>
-                  </SortableContext>
-                )}
+              : box(keys, entries.map((x) => (x.kind === 'person' ? personTile(x.p) : profileTile(x.e))), key)}
           </ArrangeSection>
         );
       })}
@@ -276,6 +366,8 @@ type CardParts = {
   itemProps: Omit<React.ComponentProps<typeof V2Item>, 'view' | 'children'>;
   action: React.ReactNode;
   pinMark: React.ReactNode;
+  /** Profile ▾, for someone who is a separated profile. */
+  profilePill?: React.ReactNode;
   onFix: (p: V2Person) => void;
   /** Swipe actions on a phone (tiles only). */
   onSync?: (p: V2Person) => void;
@@ -286,7 +378,7 @@ function usePersonStatus(p: V2Person, watching: string | undefined, syncing: boo
   return statusOf(p, watching, sync);
 }
 
-function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, onSync }: CardParts) {
+function PersonTile({ p, watching, syncing, itemProps, action, pinMark, profilePill, onFix, onSync }: CardParts) {
   const st = usePersonStatus(p, watching, syncing);
   return (
     <V2Item view="card" {...itemProps} className={`h-full ${itemProps.className ?? ''}`}>
@@ -306,6 +398,7 @@ function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, o
             <div className="flex items-center gap-1.5 min-w-0"><span className="text-[17px] font-semibold text-default break-words min-w-0"><Highlight text={p.name} /></span>{pinMark}</div>
             <div className="mt-1 flex items-center gap-1.5 flex-wrap">
               <V2AppPill label={p.appLabel} color={p.appColor} />
+              {profilePill}
               {p.connectionError && <SignInPill p={p} onFix={onFix} />}
             </div>
           </div>
@@ -324,7 +417,7 @@ function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, o
   );
 }
 
-function PersonRow({ p, watching, syncing, itemProps, action, pinMark, onFix }: CardParts) {
+function PersonRow({ p, watching, syncing, itemProps, action, pinMark, profilePill, onFix }: CardParts) {
   const st = usePersonStatus(p, watching, syncing);
   return (
     <V2Item view="row" {...itemProps}>
@@ -334,6 +427,7 @@ function PersonRow({ p, watching, syncing, itemProps, action, pinMark, onFix }: 
           <b className="text-default truncate"><Highlight text={p.name} /></b>
           {pinMark}
           <V2AppPill label={p.appLabel} color={p.appColor} />
+          {profilePill}
           {p.connectionError && <SignInPill p={p} onFix={onFix} />}
         </div>
         <div className="text-muted text-[12.5px] truncate" title={st.lineTitle}>{st.line}</div>
@@ -342,6 +436,72 @@ function PersonRow({ p, watching, syncing, itemProps, action, pinMark, onFix }: 
       <div className="v2-col w-[130px] text-muted text-[13px]">{watched(p.watchTime)} watched</div>
       <div className="v2-col w-[80px] text-muted text-[13px]">{p.addonCount} addons</div>
       {action}
+    </V2Item>
+  );
+}
+
+// ---------------------------------------------------------------- profiles ----
+
+type ProfileParts = {
+  e: ProfileEntry;
+  itemProps: (e: ProfileEntry) => Omit<React.ComponentProps<typeof V2Item>, 'view' | 'children'>;
+  action: (e: ProfileEntry) => React.ReactNode;
+  pinMark: React.ReactNode;
+  onOpen?: (target: string, el: HTMLElement) => void;
+};
+
+function profileStatus(e: ProfileEntry): { tone: V2Tone; words: string } {
+  if (e.state === 'tracked') return { tone: 'profile', words: `Counts for ${e.countsFor?.name || e.mainName}` };
+  return { tone: e.state === 'untracked' ? 'off' : 'warn', words: STATE_WORDS[e.state] };
+}
+
+/** A profile's card: like a person's, with its Profile pill; a tap opens the pill's pop-up. */
+function ProfileTile({ e, itemProps, action, pinMark, onOpen }: ProfileParts) {
+  const st = profileStatus(e);
+  const props = itemProps(e);
+  return (
+    <V2Item view="card" {...props} className={`h-full ${props.className ?? ''}`}>
+      <V2Card action={action(e)}>
+        <div className="flex items-center gap-3.5 min-w-0" data-profile-card={e.key}>
+          <span className={e.state === 'tracked' ? '' : 'opacity-60'}><ProfileAvatar entry={e} /></span>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0"><span className="text-[17px] font-semibold text-default break-words min-w-0"><Highlight text={e.name} /></span>{pinMark}</div>
+            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+              <V2AppPill label={e.app} color={PROFILE_APP_COLOR[e.app]} />
+              <ProfilePill v2 name={e.name} onOpen={(el) => onOpen?.(e.key, el)} />
+            </div>
+          </div>
+        </div>
+        <div>
+          <V2Status tone={st.tone}>{st.words}</V2Status>
+          <div className="text-muted text-[13px] mt-1 break-words">{lastSeenWords(e.lastSeen)}</div>
+        </div>
+        <div className="flex gap-4 text-[13px]">
+          <span><b className="text-[15px] text-default">{watched(e.watchMinutes)}</b><span className="text-muted"> watched</span></span>
+        </div>
+      </V2Card>
+    </V2Item>
+  );
+}
+
+function ProfileRow({ e, itemProps, action, pinMark, onOpen }: ProfileParts) {
+  const st = profileStatus(e);
+  return (
+    <V2Item view="row" {...itemProps(e)}>
+      <span className={e.state === 'tracked' ? '' : 'opacity-60'}><ProfileAvatar entry={e} size="md" /></span>
+      <div className="flex-1 min-w-0" data-profile-card={e.key}>
+        <div className="flex items-center gap-2 min-w-0">
+          <b className="text-default truncate"><Highlight text={e.name} /></b>
+          {pinMark}
+          <V2AppPill label={e.app} color={PROFILE_APP_COLOR[e.app]} />
+          <ProfilePill v2 name={e.name} onOpen={(el) => onOpen?.(e.key, el)} />
+        </div>
+        <div className="text-muted text-[12.5px] truncate">{lastSeenWords(e.lastSeen)}</div>
+      </div>
+      <div className="v2-col w-[190px]"><V2Status tone={st.tone}>{st.words}</V2Status></div>
+      <div className="v2-col w-[130px] text-muted text-[13px]">{watched(e.watchMinutes)} watched</div>
+      <div className="v2-col w-[80px]" />
+      {action(e)}
     </V2Item>
   );
 }

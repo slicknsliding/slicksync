@@ -19,7 +19,7 @@ import { StretchHandle } from '@/components/ui/Arrange';
 import type { PageArrange } from '@/lib/arrange';
 import { useListEffect } from '@/lib/effects';
 
-export type V2Tone = 'live' | 'ok' | 'good' | 'warn' | 'bad' | 'off';
+export type V2Tone = 'live' | 'ok' | 'good' | 'warn' | 'bad' | 'off' | 'profile';
 
 const TONE: Record<V2Tone, { dot: string; text: string }> = {
   live: { dot: 'var(--color-success, #22c55e)', text: 'var(--color-success, #22c55e)' },
@@ -29,6 +29,8 @@ const TONE: Record<V2Tone, { dot: string; text: string }> = {
   warn: { dot: 'var(--color-warning, #f59e0b)', text: 'var(--color-warning, #f59e0b)' },
   bad: { dot: 'var(--color-error, #ef4444)', text: 'var(--color-error, #ef4444)' },
   off: { dot: '#9ca3af', text: 'var(--color-text-muted)' },
+  // A profile that counts for someone: the theme's own color, quiet words.
+  profile: { dot: 'var(--color-primary)', text: 'var(--color-text-muted)' },
 };
 
 /** One status, in words, with a coloured dot. */
