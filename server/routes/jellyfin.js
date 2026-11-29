@@ -1,5 +1,5 @@
 const express = require('express');
-const { signInFromBody, rememberSignIn, jellyfinFields, findJellyfinUser, mountSignInSteps, sendError } = require('../utils/jellyfinConnect');
+const { signInFromBody, rememberSignIn, jellyfinFields, findJellyfinUser, mountSignInSteps, sendError, serverMatch } = require('../utils/jellyfinConnect');
 const { serverKindLabel } = require('../providers/jellyfinAuth');
 const household = require('../utils/jellyfinProfiles');
 const { buildOpenTargets, validTitleId } = require('../utils/openTargets');
@@ -140,7 +140,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup })
 
   async function claimProfileForPerson(person, probe, login) {
     const owners = await prisma.user.findMany({
-      where: { accountId: person.accountId, providerType: 'jellyfin', jellyfinServerUrl: probe.serverUrl, id: { not: person.id } },
+      where: { accountId: person.accountId, providerType: 'jellyfin', ...serverMatch(probe, login), id: { not: person.id } },
       select: { id: true },
     });
     if (!owners.length) return;
@@ -437,7 +437,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup })
       let sources = await liveTvStatus(prisma, accountId, person.id);
       if (!sources.length && person.aioConfigId) {
         const same = await prisma.user.findMany({
-          where: { accountId, providerType: 'jellyfin', jellyfinServerKind: 'aiostreams', aioConfigId: person.aioConfigId, jellyfinServerUrl: person.jellyfinServerUrl, id: { not: person.id } },
+          where: { accountId, providerType: 'jellyfin', jellyfinServerKind: 'aiostreams', aioConfigId: person.aioConfigId, ...serverMatch({ serverUrl: person.jellyfinServerUrl }), id: { not: person.id } },
           select: { id: true },
         });
         for (const other of same) {

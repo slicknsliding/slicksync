@@ -40,6 +40,7 @@ function match(row, where = {}) {
     if (key === 'OR') return want.some((w) => match(row, w))
     if (want && typeof want === 'object' && !(want instanceof Date)) {
       if ('in' in want) return want.in.includes(row[key])
+      if ('startsWith' in want) return String(row[key] ?? '').startsWith(want.startsWith)
       if ('contains' in want) return String(row[key] ?? '').includes(want.contains)
       if ('not' in want) return row[key] !== want.not
     }
@@ -185,7 +186,11 @@ test('serverMatch: the address (and proven other names) on a household install; 
   assert.deepEqual(connect.serverMatch(probeOf('http://jelly.example.com', 'server-1'), loginOf('server-1')), spellings)
   // The port and the path are part of the address under both.
   assert.deepEqual(connect.serverMatch(probeOf('http://jelly.example.com:8096/jellyfin/u/abc', 'x'), loginOf('x')), {
-    OR: [{ jellyfinServerUrl: 'https://jelly.example.com:8096/jellyfin/u/abc' }, { jellyfinServerUrl: 'http://jelly.example.com:8096/jellyfin/u/abc' }],
+    OR: [
+      { jellyfinServerUrl: 'https://jelly.example.com:8096/jellyfin/u/abc' }, { jellyfinServerUrl: 'http://jelly.example.com:8096/jellyfin/u/abc' },
+      { jellyfinServerUrl: 'https://jelly.example.com:8096/jellyfin' }, { jellyfinServerUrl: { startsWith: 'https://jelly.example.com:8096/jellyfin/' } },
+      { jellyfinServerUrl: 'http://jelly.example.com:8096/jellyfin' }, { jellyfinServerUrl: { startsWith: 'http://jelly.example.com:8096/jellyfin/' } },
+    ],
   })
 })
 
@@ -252,7 +257,7 @@ test('rememberSignIn: a path typed in another case is the same device, so it fin
   await connect.rememberSignIn(db, encrypt, probeOf('https://jelly.example.com/jellyfin/u/ABC', 'server-1'), loginOf('server-1'))
   assert.deepEqual(storedTokens(db), bothTake('fresh-token'))
   assert.deepEqual(
-    connect.serverMatch(probeOf('https://jelly.example.com/jellyfin/u/ABC', 'x'), loginOf('x')).OR.map((m) => m.jellyfinServerUrl),
+    connect.serverMatch(probeOf('https://jelly.example.com/jellyfin/u/ABC', 'x'), loginOf('x')).OR.map((m) => m.jellyfinServerUrl).filter((u) => typeof u === 'string' && u.includes('/u/')),
     ['https://jelly.example.com/jellyfin/u/ABC', 'http://jelly.example.com/jellyfin/u/ABC', 'https://jelly.example.com/jellyfin/u/abc', 'http://jelly.example.com/jellyfin/u/abc'],
   )
 })
@@ -684,4 +689,100 @@ test('household install: a server on its own network, and a redirect to another 
   assert.equal(redirected.Id, 'server-1')
   const probe = await jfAuth.probeServer(`http://127.0.0.1:${front.address().port}`)
   assert.equal(probe.serverId, 'server-1')
+})
+
+// AIOStreams gives one configuration several sign-in addresses (plain, a picker
+// holding the UUID and an encrypted password, an alias, personal ones) and
+// numbers a person the same on each; the number holds the configuration's UUID.
+// Someone added at one is found, and handed fresh sign-ins, at any other of the
+// same AIOStreams - on both kinds of install - and never at another AIOStreams.
+const AIO_CONFIG = '0f8fad5b-d9cb-469f-a165-70867728950e'
+const AIO_PICKER = `https://aio.example.com/jellyfin/${AIO_CONFIG}/eyJpIjoiMDEyMzQ1Njc4OWFiY2RlZiIsImUiOiJhYmMiLCJ0IjoiYSJ9`
+function aioHouseholds(storedAt) {
+  const db = twoHouseholds()
+  for (const row of [...db.user.rows, ...db.userProviderCredential.rows, ...db.inviteRequest.rows]) row.jellyfinServerUrl = storedAt
+  for (const row of db.user.rows) { row.jellyfinServerKind = 'aiostreams'; row.jellyfinServerId = 'aio-1' }
+  return db
+}
+const aioProbe = (url) => ({ serverUrl: url, serverId: 'aio-1', kind: 'aiostreams' })
+
+test('AIOStreams: someone added at the picker address takes the sign-in made at the plain address, and the other way round', async (t) => {
+  for (const type of ['public', 'private']) {
+    for (const [stored, used] of [[AIO_PICKER, 'https://aio.example.com/jellyfin'], ['https://aio.example.com/jellyfin', AIO_PICKER], [AIO_PICKER, 'https://aio.example.com/jellyfin/u/family']]) {
+      instanceType(t, type)
+      quietRecoveryNotice(t)
+      const db = aioHouseholds(stored)
+      await connect.rememberSignIn(db, encrypt, aioProbe(used), { ...loginOf('aio-1'), serverId: 'aio-1' })
+      assert.deepEqual(storedTokens(db), bothTake('fresh-token'), `${type}: ${stored} <- ${used}`)
+      assert.equal(tokenOf(db, 'mate1'), 'sealed:acc1:mate-token')
+      const found = await connect.findJellyfinUser(db, 'acc1', { ...loginOf('aio-1'), serverId: 'aio-1' }, aioProbe(used))
+      assert.equal(found?.id, 'vic1', `${type}: Add User finds who is already there`)
+    }
+  }
+})
+
+test('AIOStreams: the same user id at another AIOStreams, or under another path on the same host, changes nothing', async (t) => {
+  for (const type of ['public', 'private']) {
+    instanceType(t, type)
+    for (const used of ['https://other.example.com/jellyfin', 'https://aio.example.com/other/jellyfin', `https://aio.example.com/jellyfin/${AIO_CONFIG}`]) {
+      const db = aioHouseholds(AIO_PICKER)
+      const before = JSON.stringify(db)
+      // A household install proves other names by asking them; these answer nothing.
+      fakeServers(t, {})
+      await connect.rememberSignIn(db, encrypt, aioProbe(used), { ...loginOf('aio-1'), serverId: 'aio-1' })
+      assert.equal(JSON.stringify(db), before, `${type}: ${used}`)
+    }
+  }
+})
+
+test('AIOStreams: a household user already added on their own at the plain address is that person, not a new profile, when the owner is at the picker address', async (t) => {
+  for (const type of ['public', 'private']) {
+    instanceType(t, type)
+    const household = require('../server/utils/jellyfinProfiles')
+    const db = {
+      user: table([
+        jfPerson('owner', 'acc1', { jellyfinServerUrl: AIO_PICKER, jellyfinServerKind: 'aiostreams', jellyfinUserId: 'owner-id' }),
+        jfPerson('sam', 'acc1', { jellyfinServerUrl: 'https://aio.example.com/jellyfin', jellyfinServerKind: 'aiostreams', jellyfinUserId: 'sam-id' }),
+        jfPerson('elsewhere', 'acc1', { jellyfinServerUrl: 'https://other.example.com/jellyfin', jellyfinServerKind: 'aiostreams', jellyfinUserId: 'kim-id' }),
+      ]),
+      jellyfinProfile: table([]),
+    }
+    const owner = db.user.rows[0]
+    await household.saveHousehold(db, encrypt, owner, [
+      { jellyfinUserId: 'sam-id', name: 'Sam', token: null, needsPin: true },
+      { jellyfinUserId: 'kim-id', name: 'Kim', token: null, needsPin: true },
+    ])
+    const own = Object.fromEntries(db.jellyfinProfile.rows.map((p) => [p.name, p.ownUserId]))
+    assert.deepEqual(own, { Sam: 'sam', Kim: null }, type)
+  }
+})
+
+// A household user's name on AIOStreams depends on the address: "Sam" on a
+// sign-in picker, "<uuid>/Sam" on the plain address. An owner whose stored
+// address moved to another of their configuration's addresses (an alias that
+// gave way to the plain one) still signs their household in.
+test('AIOStreams: a profile saved at a picker address signs in once the owner is at the plain address, and the other way round', async (t) => {
+  const household = require('../server/utils/jellyfinProfiles')
+  const original = jfAuth.authenticateByName
+  t.after(() => { jfAuth.authenticateByName = original })
+  const cases = [
+    { at: 'https://aio.example.com/jellyfin', saved: 'Sam', tried: `${AIO_CONFIG}/Sam` },
+    { at: 'https://aio.example.com/jellyfin/u/family', saved: `${AIO_CONFIG}/Sam`, tried: 'Sam' },
+    { at: AIO_PICKER, saved: 'Sam', tried: 'Sam' },
+    { at: 'https://aio.example.com/jellyfin', saved: `${AIO_CONFIG}/Sam`, tried: `${AIO_CONFIG}/Sam` },
+  ]
+  for (const c of cases) {
+    const tries = []
+    jfAuth.authenticateByName = async (url, name, secret) => {
+      tries.push(name)
+      const ok = url === c.at && secret === 'pw/1234' && name === c.tried
+      if (!ok) throw Object.assign(new Error('Invalid username or password'), { status: 401 })
+      return { userId: 'sam-id', token: 'sam-token', userName: 'Sam' }
+    }
+    const profile = { id: 'prof-sam', accountId: 'acc1', ownerUserId: 'owner', jellyfinUserId: 'sam-id', name: 'Sam', loginName: c.saved, token: null, needsPin: true }
+    const db = { user: table([]), userProviderCredential: table([]), inviteRequest: table([]), jellyfinProfile: table([profile]) }
+    const owner = jfPerson('owner', 'acc1', { jellyfinServerUrl: c.at, jellyfinServerKind: 'aiostreams', aioConfigId: AIO_CONFIG })
+    await household.signInProfile(db, encrypt, { profile, owner, password: 'pw', pin: '1234' })
+    assert.equal(db.jellyfinProfile.rows[0].token, 'sealed:acc1:sam-token', `${c.at} with ${c.saved}: tried ${tries.join(', ')}`)
+  }
 })

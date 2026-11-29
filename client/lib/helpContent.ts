@@ -848,7 +848,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     answer: 'Users -> New User -> Jellyfin. Type the server address, then pick who is signing in and enter their password - or use Quick Connect and approve the code on a device that is already signed in. It works with a Jellyfin server and with the media server AIOStreams and AIOMetadata run for their own apps and for Infuse, Swiftfin, Findroid and Kodi.',
     steps: [
       'Go to Users -> New User and choose Jellyfin.',
-      'Enter the server address: the one you open Jellyfin at, or for AIOStreams and AIOMetadata the address under Jellyfin apps on the configure page.',
+      'Enter the server address: the one you open Jellyfin at, or for AIOStreams and AIOMetadata the address under Jellyfin apps on the configure page. AIOStreams shows two there, the address with a sign-in picker and the plain server address: either works, and someone added at one is the same person at the other.',
       'Pick the person from the list (or type their name) and enter the password. A user with a PIN adds it after the password, like password/1234.',
       'Or switch to Quick Connect and approve the code it shows - in a signed-in Jellyfin app under Quick Connect, or on the AIOStreams configure page.',
       'On a Jellyfin server, add everyone else the same way - the form stays on that server until you press Done. On AIOStreams and AIOMetadata the rest of the household comes along by itself, as profiles.',

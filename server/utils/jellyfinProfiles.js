@@ -43,6 +43,23 @@ function loginNamesFor(kind, serverUrl, account, user) {
   return [`${account}/${user.name}`, account]
 }
 
+/**
+ * Saved sign-in names, as the owner's address takes them now. A name is saved
+ * for the address it was found at (loginNamesFor), and an owner can since have
+ * moved to another address of the same configuration - an alias gives way to
+ * the plain address when they sign in there - so on the plain address a bare
+ * "Sam" gains its configuration, and elsewhere "<uuid>/Sam" loses it.
+ */
+function namesAt(owner, saved) {
+  if (owner?.jellyfinServerKind !== 'aiostreams') return saved
+  if (!isPlainAddress(owner.jellyfinServerUrl)) {
+    return [...new Set(saved.map((n) => (n.includes('/') ? n.slice(n.lastIndexOf('/') + 1) : n)))]
+  }
+  const account = owner.aioConfigId || saved.map((n) => (n.includes('/') ? accountOf(n) : null)).find(Boolean)
+  if (!account) return saved
+  return [...new Set(saved.map((n) => (n.includes('/') || n === account ? n : `${account}/${n}`)))]
+}
+
 /** The configuration part of what someone typed to sign in: "<uuid>" from "<uuid>/Sam". */
 function accountOf(typedLogin) {
   const typed = String(typedLogin || '').trim()
@@ -200,7 +217,7 @@ async function saveHousehold(prisma, encrypt, owner, household) {
       // Someone already here as their own person (added on their own before)
       // is that person, not a profile.
       const own = await prisma.user.findFirst({
-        where: { accountId, providerType: 'jellyfin', jellyfinUserId: p.jellyfinUserId, jellyfinServerUrl: owner.jellyfinServerUrl },
+        where: { accountId, providerType: 'jellyfin', jellyfinUserId: p.jellyfinUserId, ...require('./jellyfinConnect').serverMatch({ serverUrl: owner.jellyfinServerUrl }) },
         select: { id: true },
       })
       await prisma.jellyfinProfile.create({
@@ -381,7 +398,7 @@ async function setTracked(prisma, profile, tracked) {
 
 /** Finish a profile that needs a PIN, or a password after a Quick Connect add. */
 async function signInProfile(prisma, encrypt, { profile, owner, password, pin }) {
-  const names = String(profile.loginName || profile.name).split('\n').filter(Boolean)
+  const names = namesAt(owner, String(profile.loginName || profile.name).split('\n').filter(Boolean))
   const secret = pin ? `${password || ''}/${pin}` : (password || '')
   const signed = await signInAs(owner.jellyfinServerUrl, names, profile.jellyfinUserId, secret, handToHolders(prisma, encrypt, owner.jellyfinServerUrl))
   if (!signed.token) {
