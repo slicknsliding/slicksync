@@ -37,6 +37,14 @@ const COLOURS: { id: MenuHighlight['colour']; name: string; c: string; dark: boo
   { id: 'pink', name: 'Pink', c: '#f472b6', dark: false },
 ];
 
+/** What it is set to, for its folded row: "Aurora · warm to cool", "Soft · theme accent". */
+export function menuHighlightSummary(mh: MenuHighlight) {
+  const colour = mh.style === 'aurora' && mh.aucolours === 'warm' ? 'Warm to cool'
+    : mh.colour === 'custom' ? 'Custom color'
+    : COLOURS.find((c) => c.id === mh.colour)?.name || 'Theme accent';
+  return `${STYLES[mh.style][0]} · ${colour.toLowerCase()}`;
+}
+
 const MUTED = 'var(--color-text-muted)';
 const BORDER = 'var(--color-surface-border)';
 

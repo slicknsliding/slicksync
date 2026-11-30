@@ -15,8 +15,10 @@ import { useIsMobile } from '@/lib/hooks/useIsMobile';
  * so the search box and filters are always in reach. Scrolling down quickly
  * tucks it out of the way; scrolling up a little brings it back. While it is
  * stuck it gets a solid backing (it normally sits on its panel's own glass).
- * Where the top bar ends is read as you scroll, because that bar changes
- * height when it collapses.
+ * Where the top bar ends is read as you scroll and again whenever the bar
+ * changes size: it shrinks over a moment when its menu folds away, mostly
+ * after the scroll that set it off has stopped, and a row placed only on
+ * scroll was left about 100px below it.
  */
 function useStickyToolbar(ref: React.RefObject<HTMLDivElement | null>, off: boolean) {
   useEffect(() => {
@@ -25,15 +27,31 @@ function useStickyToolbar(ref: React.RefObject<HTMLDivElement | null>, off: bool
     let frame = 0;
     let last = window.scrollY;
     let lastAt = performance.now();
+    // Set by a scroll; a resize only places the row again. Speed is measured
+    // between scrolls alone: a resize landing between two of them would make
+    // an ordinary scroll look like a flick and tuck the row away.
+    let moved = false;
+    let watched: HTMLElement | null = null;
+    const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => onResize());
     const update = () => {
       frame = 0;
       const bar = document.querySelector<HTMLElement>('[data-nebula-topbar]');
+      if (resized && bar !== watched) {
+        if (watched) resized.unobserve(watched);
+        if (bar) resized.observe(bar);
+        watched = bar;
+      }
       // Snug under the bar's own panel: its outer padding is empty space.
       const top = bar ? Math.max(0, Math.round(bar.getBoundingClientRect().bottom) - 10) : 8;
       el.style.top = `${top}px`;
       const y = window.scrollY;
       const stuck = y > 0 && el.getBoundingClientRect().top <= top + 1;
       el.classList.toggle('stuck', stuck);
+      if (!moved) {
+        if (!stuck) el.classList.remove('tucked');
+        return;
+      }
+      moved = false;
       const now = performance.now();
       const d = y - last;
       // Pixels a millisecond: an ordinary wheel turn or a slow drag is well
@@ -44,11 +62,12 @@ function useStickyToolbar(ref: React.RefObject<HTMLDivElement | null>, off: bool
       if (!stuck || d < -3) el.classList.remove('tucked');
       else if (speed > 1.3) el.classList.add('tucked');
     };
-    const onScroll = () => { if (!frame) frame = requestAnimationFrame(update); };
+    const onResize = () => { if (!frame) frame = requestAnimationFrame(update); };
+    const onScroll = () => { moved = true; onResize(); };
     update();
     window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll);
-    return () => { cancelAnimationFrame(frame); window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onScroll); el.classList.remove('stuck', 'tucked'); el.style.top = ''; };
+    window.addEventListener('resize', onResize);
+    return () => { cancelAnimationFrame(frame); resized?.disconnect(); window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onResize); el.classList.remove('stuck', 'tucked'); el.style.top = ''; };
   }, [ref, off]);
 }
 
