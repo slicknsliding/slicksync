@@ -14,6 +14,8 @@ import { Button, Card, ConfirmModal, UserAvatar } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
 import { Glide } from '@/components/ui/Glide';
 import { useWrongEntry } from '@/lib/effects';
+import { useIsTV } from '@/lib/hooks/useIsTV';
+import { useTVModal } from '@/components/tv/useTVModal';
 
 type Profile = ProfilesView['profiles'][number];
 type Person = ProfilesView['persons'][number];
@@ -116,6 +118,9 @@ export function ProfilesCard({ userId, loginLabel, onPeopleChanged, limits }: {
   const pinMessageRef = useRef<HTMLParagraphElement>(null);
   useWrongEntry(pinError ? `${pinError}#${pinMisses}` : '', pinRef, pinMessageRef);
   const closeMenu = useCallback(() => { setSelected(null); setPlacement(null); setPin(''); setPinError(''); }, []);
+  // TV: the remote stays inside a tile's menu while it is open, OK presses its rows, Back closes it.
+  const isTV = useIsTV();
+  useTVModal(isTV && selected !== null && placement !== null, popoverRef, closeMenu, true);
 
   // The menu closes on a click elsewhere, Escape, a scroll or a resize - the
   // same as every other menu in the app.

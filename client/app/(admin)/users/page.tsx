@@ -32,6 +32,10 @@ import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { useLongPress } from '@/lib/hooks/useLongPress';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
+import { TVControlZone } from '@/components/tv/TVControlZone';
+
+/** TV: Sync All's remote stop, where Back from the profiles cards goes. */
+const USERS_SYNC_ALL_TV = 'users-sync-all';
 import { TVLink } from '@/components/tv/TVLink';
 import { useSortableDragState } from '@/components/ui/DragSortable';
 import { SortableContext } from '@dnd-kit/sortable';
@@ -811,7 +815,7 @@ export default function UsersPage() {
     </Button>
   );
   const syncAllButton = isTV ? (
-    <TVFocusable onEnterPress={handleSyncAll}>{syncAllButtonInner}</TVFocusable>
+    <TVFocusable focusKey={USERS_SYNC_ALL_TV} onEnterPress={handleSyncAll}>{syncAllButtonInner}</TVFocusable>
   ) : v2 ? (
     <div className="flex items-center gap-2"><V2SelectButton on={selectMode} onToggle={() => { if (selectMode) setSelectedIds(new Set()); setSelectMode(!selectMode); }} /><ArrangeButton arrange={groupArrange} />{syncAllButtonInner}</div>
   ) : syncAllButtonInner;
@@ -1271,13 +1275,15 @@ export default function UsersPage() {
       {!isLoading && extrasReady && nuvioLogins.length > 0 && (
         <div className="mt-6 flex flex-col gap-4">
           {nuvioLogins.map((login) => (
-            <ProfilesCard
-              key={login.anchorId}
-              userId={login.anchorId}
-              loginLabel={nuvioLogins.length > 1 ? login.label : null}
-              onPeopleChanged={refreshUsersQuietly}
-              limits={limits}
-            />
+            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All.
+            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles">
+              <ProfilesCard
+                userId={login.anchorId}
+                loginLabel={nuvioLogins.length > 1 ? login.label : null}
+                onPeopleChanged={refreshUsersQuietly}
+                limits={limits}
+              />
+            </TVControlZone>
           ))}
         </div>
       )}
@@ -1287,13 +1293,15 @@ export default function UsersPage() {
       {!isLoading && extrasReady && stremioLogins.length > 0 && (
         <div className="mt-6 flex flex-col gap-4">
           {stremioLogins.map((login) => (
-            <ProfilesCard
-              key={login.anchorId}
-              userId={login.anchorId}
-              loginLabel={stremioLogins.length > 1 ? login.label : null}
-              onPeopleChanged={refreshUsersQuietly}
-              limits={limits}
-            />
+            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All.
+            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles">
+              <ProfilesCard
+                userId={login.anchorId}
+                loginLabel={stremioLogins.length > 1 ? login.label : null}
+                onPeopleChanged={refreshUsersQuietly}
+                limits={limits}
+              />
+            </TVControlZone>
           ))}
         </div>
       )}
