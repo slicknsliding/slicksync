@@ -127,7 +127,7 @@ export function InvitationsV2({ requests, invites, arrange, inviteArrange, view,
   const reqRow = (r: V2Request) => (
     <Link key={r.id} href={`/invitations/${r.invitationId}`} className="v2-row">
       <UserAvatar userId={r.id} name={r.name} email={r.email} size="md" />
-      <b className="text-default truncate w-[160px] shrink-0">{r.name}</b>
+      <b className="fx-name text-default truncate w-[160px] shrink-0">{r.name}</b>
       <span className="text-muted text-[13px] flex-1 min-w-0 truncate">
         {r.status === 'accepted' ? 'Approved, waiting for them to sign in' : `wants to join${r.groupName ? ` ${r.groupName}` : ''}`} · {asked(r)}
       </span>

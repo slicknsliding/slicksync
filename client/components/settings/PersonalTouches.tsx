@@ -64,7 +64,7 @@ export function EffectsCard({ v2 = false }: { v2?: boolean }) {
       <div className="flex-1 min-w-0">
         <p className={v2 ? 'font-semibold text-[14.5px] text-default' : 'font-medium text-sm text-default'}>Effects</p>
         <p className={v2 ? 'text-muted text-[12.5px] mt-0.5' : 'text-xs text-muted'}>
-          {still ? 'Motion is set to Reduced, so every effect is off.' : 'Small motions when you press, remove, clear or switch something. They stay off on a TV.'}
+          {still ? 'Motion is set to Reduced, so every effect is off.' : 'Small motions when you press, remove, clear or switch something. They stay off on a TV, except Long names slide.'}
         </p>
       </div>
       <button type="button" className="v2-btn" onClick={reset} disabled={!changed}>Reset</button>

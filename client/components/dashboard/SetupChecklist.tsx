@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 import { CheckCircleIcon, ChevronDownIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { Glide } from '@/components/ui/Glide';
 
 // What this instance hasn't been set up with yet.
 //
@@ -98,7 +99,7 @@ export function SetupChecklist() {
         </button>
       </div>
 
-      {open && (
+      <Glide open={open}>
         <div className="px-4 pb-4">
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {remaining.map((item) => (
@@ -120,7 +121,7 @@ export function SetupChecklist() {
             </p>
           )}
         </div>
-      )}
+      </Glide>
     </div>
   );
 }

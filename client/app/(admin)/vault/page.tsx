@@ -26,6 +26,8 @@ import { toast } from '@/components/ui/Toast';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { TwoStepButton } from '@/components/ui/TwoStepButton';
 import { showDeletedWithUndo } from '@/components/ui/undoToast';
+import { WorkLine } from '@/components/ui/WorkLine';
+import { Glide } from '@/components/ui/Glide';
 import { api, VaultEntry, VaultCategory, type VaultEntryInput } from '@/lib/api';
 import { VaultEntryForm } from '@/components/vault/VaultEntryForm';
 import { UsedByChip, VaultStatusBadge } from '@/components/vault/VaultBits';
@@ -937,6 +939,7 @@ function VaultPageContent() {
 
   const renderKeyCard = (entry: VaultEntry, dragHandleProps?: Record<string, unknown>, isDragging?: boolean) => (
     <Card data-vault-card="" variant="bordered" className={`h-full flex flex-col ${isDragging ? 'shadow-lg shadow-primary/25 scale-[1.01]' : ''}`}>
+      <WorkLine on={testingId === entry.id} />
       <div className="flex items-start justify-between mb-3">
         <div className="min-w-0 flex items-center gap-2">
           {dragHandleProps && (
@@ -1185,7 +1188,7 @@ function VaultPageContent() {
               style={{ color: 'var(--color-text-muted)', transform: renewalExpanded ? 'rotate(180deg)' : undefined }}
             />
           </button>
-          {renewalExpanded && (
+          <Glide open={renewalExpanded}>
             <div className="space-y-1.5 max-h-48 overflow-y-auto mt-3 pt-3" style={{ borderTop: '1px solid var(--color-surface-border)' }}>
               {upcomingRenewals.map((r, i) => {
                 const days = Math.max(0, Math.round((r.date.getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
@@ -1199,7 +1202,7 @@ function VaultPageContent() {
                 );
               })}
             </div>
-          )}
+          </Glide>
         </div>
   ) : null;
   const entriesSection = (

@@ -12,6 +12,7 @@
 import { useMemo, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { ChevronLeftIcon, ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline';
 import { Button, Input, ToggleSwitch } from '@/components/ui';
+import { Glide } from '@/components/ui/Glide';
 import type { VaultEntry, VaultTestType } from '@/lib/api';
 import {
   AUTO_DATE_SOURCES, KINDS, datedByService, formOf, fromEntry, kindOf, missing, splitPasted, startValues, testTypeOf, toPayload,
@@ -67,7 +68,7 @@ function Fold({ title, summary, open, onToggle, children }: { title: string; sum
       <button type="button" onClick={onToggle} aria-expanded={open}>
         {title}<small>{summary} {open ? '▾' : '▸'}</small>
       </button>
-      {open && <div className="vault-fold-body">{children}</div>}
+      <Glide open={open} className="vault-fold-body">{children}</Glide>
     </div>
   );
 }

@@ -294,7 +294,7 @@ function usePersonStatus(p: V2Person, watching: string | undefined, syncing: boo
 function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, onSync }: CardParts) {
   const st = usePersonStatus(p, watching, syncing);
   return (
-    <V2Item view="card" {...itemProps} className={`h-full ${itemProps.className ?? ''}`}>
+    <V2Item view="card" {...itemProps} working={syncing} className={`h-full ${itemProps.className ?? ''}`}>
       {/* Phones: swipe the card to the left for Sync and Open. */}
       <SwipeActions
         actions={[
@@ -333,11 +333,11 @@ function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, o
 function PersonRow({ p, watching, syncing, itemProps, action, pinMark, onFix }: CardParts) {
   const st = usePersonStatus(p, watching, syncing);
   return (
-    <V2Item view="row" {...itemProps}>
+    <V2Item view="row" {...itemProps} working={syncing}>
       <UserAvatar userId={p.id} name={p.name} email={p.email} colorIndex={p.colorIndex} src={p.avatarUrl || undefined} useGravatar={p.useGravatar} size="md" />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
-          <b className="text-default truncate"><Highlight text={p.name} /></b>
+          <b className="fx-name text-default truncate"><Highlight text={p.name} /></b>
           {pinMark}
           <V2AppPill label={p.appLabel} color={p.appColor} />
           {p.profileOwner && <ProfileOwnerPill owner={p.profileOwner} name={p.name} look="v2" insideLink linked={!itemProps.selecting} />}

@@ -7,6 +7,7 @@
 
 import { useState } from 'react';
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ClipboardDocumentIcon } from '@heroicons/react/24/outline';
+import { Glide } from '@/components/ui/Glide';
 
 export type ChangelogV2Release = {
   version: string;
@@ -90,7 +91,7 @@ function ReleaseBox({ release, latest, current, open, onToggle, copied, onCopy }
         <span className="flex-1" />
         <span className="text-muted">{open ? <ChevronDownIcon className="w-5 h-5" /> : <ChevronRightIcon className="w-5 h-5" />}</span>
       </div>
-      {open && (
+      <Glide open={open}>
         <div className="px-[18px] pb-4 pt-1 space-y-4 border-t border-[var(--color-surface-border)]">
           <div className="pt-3 space-y-4">
             <Group title="New" items={release.features} />
@@ -102,7 +103,7 @@ function ReleaseBox({ release, latest, current, open, onToggle, copied, onCopy }
             )}
           </div>
         </div>
-      )}
+      </Glide>
     </div>
   );
 }

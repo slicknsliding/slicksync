@@ -5,6 +5,7 @@ import { ChevronDownIcon } from '@heroicons/react/24/outline';
 import { Card } from '@/components/ui';
 import { api } from '@/lib/api';
 import { formatRelativeTime } from '@/lib/relativeTime';
+import { Glide } from '@/components/ui/Glide';
 
 type Job = { name: string; label: string; ok: boolean; lastRunAt: string; message: string | null };
 
@@ -46,7 +47,7 @@ export function BackgroundJobs() {
         </span>
         <ChevronDownIcon className={`w-5 h-5 text-muted shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
-      {open && jobs.length > 0 && (
+      <Glide open={open && jobs.length > 0}>
         <ul className="border-t border-default">
           {jobs.map((j) => (
             <li key={j.name} className="flex items-center gap-3 px-4 md:px-5 py-3 border-t border-default first:border-t-0">
@@ -59,7 +60,7 @@ export function BackgroundJobs() {
             </li>
           ))}
         </ul>
-      )}
+      </Glide>
     </Card>
   );
 }

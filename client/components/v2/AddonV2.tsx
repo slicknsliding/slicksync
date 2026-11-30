@@ -17,6 +17,7 @@ import { ToggleSwitch } from '@/components/ui';
 import { DragOverlay } from '@/components/ui/DragSortable';
 import { V2Box } from '@/components/v2/V2Detail';
 import { V2Button } from '@/components/v2/V2Bits';
+import { WorkLine } from '@/components/ui/WorkLine';
 
 type Sensors = React.ComponentProps<typeof DndContext>['sensors'];
 
@@ -241,7 +242,8 @@ export function HealthStripV2({ history, loading, error, aiSummary, isChecking, 
   const misses = history.filter((h) => !h.isOnline);
   const lastMiss = misses.length ? [...misses].sort((a, b) => +new Date(b.checkedAt) - +new Date(a.checkedAt))[0] : null;
   return (
-    <div>
+    <div className="relative">
+      <WorkLine on={isChecking} />
       {loading ? (
         <div className="flex gap-0.5">{Array.from({ length: 30 }).map((_, i) => <span key={i} className="flex-1 h-[26px] rounded-[3px] skeleton-fill" />)}</div>
       ) : error || oldestFirst.length === 0 ? (

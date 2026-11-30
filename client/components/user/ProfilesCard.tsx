@@ -12,6 +12,8 @@ import { api, type ProfilesView, type LimitsSummary } from '@/lib/api';
 import { LimitsButton } from '@/components/user/LimitsButton';
 import { Button, Card, ConfirmModal, UserAvatar } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
+import { Glide } from '@/components/ui/Glide';
+import { useWrongEntry } from '@/lib/effects';
 
 type Profile = ProfilesView['profiles'][number];
 type Person = ProfilesView['persons'][number];
@@ -108,6 +110,11 @@ export function ProfilesCard({ userId, loginLabel, onPeopleChanged, limits }: {
   const popoverRef = useRef<HTMLDivElement>(null);
   const [pin, setPin] = useState('');
   const [pinError, setPinError] = useState('');
+  // Effects → Wrong entry shake: each refusal shakes the box once (a count, so the same words twice still do).
+  const [pinMisses, setPinMisses] = useState(0);
+  const pinRef = useRef<HTMLInputElement>(null);
+  const pinMessageRef = useRef<HTMLParagraphElement>(null);
+  useWrongEntry(pinError ? `${pinError}#${pinMisses}` : '', pinRef, pinMessageRef);
   const closeMenu = useCallback(() => { setSelected(null); setPlacement(null); setPin(''); setPinError(''); }, []);
 
   // The menu closes on a click elsewhere, Escape, a scroll or a resize - the
@@ -240,7 +247,7 @@ export function ProfilesCard({ userId, loginLabel, onPeopleChanged, limits }: {
 
   // A wrong PIN is said right under the box, and the menu stays open for another try.
   const unlock = async (profile: Profile) => {
-    if (!/^\d{4,8}$/.test(pin.trim())) { setPinError("Enter the profile's PIN first"); return; }
+    if (!/^\d{4,8}$/.test(pin.trim())) { setPinError("Enter the profile's PIN first"); setPinMisses((n) => n + 1); return; }
     setBusy(true);
     try {
       const next = await api.unlockProfile(userId, profile.index, pin.trim());
@@ -250,6 +257,7 @@ export function ProfilesCard({ userId, loginLabel, onPeopleChanged, limits }: {
     } catch (e: any) {
       setPin('');
       setPinError(e?.message || "That PIN didn't open the profile");
+      setPinMisses((n) => n + 1);
     } finally {
       setBusy(false);
     }
@@ -313,7 +321,7 @@ export function ProfilesCard({ userId, loginLabel, onPeopleChanged, limits }: {
         )}
       </div>
 
-      {open && (
+      <Glide open={open}>
         <>
           {view.misplaced && (
             <div className="mt-4 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap bg-warning-muted">
@@ -373,7 +381,7 @@ export function ProfilesCard({ userId, loginLabel, onPeopleChanged, limits }: {
                       </span>
                     )}
                   </span>
-                  <span className={`text-sm font-medium max-w-full truncate ${tracked ? 'text-default' : 'text-muted'}`}>{profileName(profile)}</span>
+                  <span className={`fx-name text-sm font-medium max-w-full truncate ${tracked ? 'text-default' : 'text-muted'}`}>{profileName(profile)}</span>
                   </button>
                   {profile.limitId && (
                     <span data-tile-limits className="inline-flex max-w-full">
@@ -427,6 +435,7 @@ export function ProfilesCard({ userId, loginLabel, onPeopleChanged, limits }: {
                 <form className="px-3 pt-1 pb-2" onSubmit={(e) => { e.preventDefault(); unlock(sel); }}>
                   <div className="flex items-center gap-2">
                     <input
+                      ref={pinRef}
                       autoFocus
                       type="password"
                       inputMode="numeric"
@@ -441,7 +450,7 @@ export function ProfilesCard({ userId, loginLabel, onPeopleChanged, limits }: {
                     <Button type="submit" variant="primary" size="sm" disabled={busy}>Unlock</Button>
                   </div>
                   {pinError
-                    ? <p className="text-xs text-error mt-1.5">{pinError}</p>
+                    ? <p ref={pinMessageRef} className="text-xs text-error mt-1.5">{pinError}</p>
                     : <p className="text-xs text-subtle mt-1.5">Kept here so this profile can be read.</p>}
                 </form>
               )}
@@ -479,7 +488,7 @@ export function ProfilesCard({ userId, loginLabel, onPeopleChanged, limits }: {
             document.body,
           )}
         </>
-      )}
+      </Glide>
 
       <ConfirmModal
         isOpen={!!pending}

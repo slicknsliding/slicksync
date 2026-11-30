@@ -26,6 +26,7 @@ import type { DragEndEvent } from '@dnd-kit/core';
 import { useVaultDrag } from '@/components/providers/VaultDragContext';
 import { usePageArrangement, usePageDesign, useSyncAllPreview } from '@/lib/arrange';
 import { CardsSkeleton } from '@/components/ui/Skeleton';
+import { WorkLine } from '@/components/ui/WorkLine';
 import { SyncAllPreview, type SyncAllPerson } from '@/components/ui/SyncAllPreview';
 import { ArmedFloat, findLinkTo, findMenuButton } from '@/components/ui/ArmedButton';
 import { showUndoable } from '@/components/ui/undoToast';
@@ -391,6 +392,8 @@ export default function GroupsPage() {
       let done = 0;
       for (const id of groupIds) {
         setSyncAllAt({ done, total: groupIds.length });
+        // Whose turn it is: that card shows the working line.
+        setSyncingGroupIds(new Set([id]));
         try {
           await api.syncGroup(id);
           success++;
@@ -409,6 +412,7 @@ export default function GroupsPage() {
     } finally {
       setIsSyncing(false);
       setSyncAllAt(null);
+      setSyncingGroupIds(new Set());
     }
   };
 
@@ -582,6 +586,7 @@ export default function GroupsPage() {
                             }}
                             focusable={isTV}
                             dragHandleProps={dragHandleProps}
+                            syncingNow={syncingGroupIds.has(group.id)}
                           />
                         </StaggerItem>
                           )}
@@ -903,8 +908,11 @@ function GroupCard({
   onToggleStatus,
   focusable = false,
   dragHandleProps,
+  syncingNow = false,
 }: {
   group: GroupDisplay;
+  /** Its turn in a Sync All. */
+  syncingNow?: boolean;
   isSelected: boolean;
   onToggleSelect: () => void;
   onDelete: () => void;
@@ -981,6 +989,7 @@ function GroupCard({
         onContextMenu={handleContextMenu}
         {...longPress}
       >
+        <WorkLine on={isSyncing || syncingNow} />
         <div className="flex items-center gap-2.5">
           {dragHandleProps && (
             <div

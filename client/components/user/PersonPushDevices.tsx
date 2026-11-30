@@ -13,6 +13,7 @@ import { Button, ConfirmModal, Input } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
 import { formatRelativeTime } from '@/lib/relativeTime';
 import { userPush, type PersonPushDevice } from '@/lib/user-api';
+import { Glide } from '@/components/ui/Glide';
 
 // A friendly guess from the browser's own description, for a device that has
 // never been named.
@@ -114,7 +115,7 @@ export function PersonPushDevices({ userId, authKey, refreshKey, onRemoved }: {
         {open ? <ChevronDownIcon className="w-5 h-5 text-muted" /> : <ChevronRightIcon className="w-5 h-5 text-muted" />}
       </button>
 
-      {open && (
+      <Glide open={open}>
         <ul id="person-devices" className="mt-2 space-y-2">
           {devices.map((d) => (
             <li key={d.id}>
@@ -134,7 +135,7 @@ export function PersonPushDevices({ userId, authKey, refreshKey, onRemoved }: {
             </li>
           ))}
         </ul>
-      )}
+      </Glide>
 
       <ConfirmModal
         isOpen={!!removing}

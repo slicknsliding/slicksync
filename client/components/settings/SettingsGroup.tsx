@@ -7,6 +7,7 @@ import { arrangeMenu } from '@/lib/adminMenu';
 import { useDensity, useEffectChoices, useMenuArrangement, useMotionChoice, useNowPlayingProgress, useNowPlayingWho } from '@/lib/arrange';
 import { useMenuHighlight } from '@/lib/menuHighlight';
 import { menuHighlightSummary } from '@/components/settings/MenuHighlightSection';
+import { Glide } from '@/components/ui/Glide';
 
 // Settings → Themes → Layout: its long run of rows sits in named groups that
 // are folded when the page opens. The whole strip is the button. Which ones
@@ -53,9 +54,9 @@ export function SettingsGroup({ id, icon, title, summary, count, v2 = false, bod
         <span className="set-fold-count">{count} settings</span>
         <ChevronRightIcon className="set-fold-chev w-4 h-4" />
       </button>
-      <div className={`set-fold-body${v2 ? ' divide-y' : ''}`} data-fold-body="" hidden={!open} style={{ borderColor: 'var(--color-surface-border)', ...bodyStyle }}>
+      <Glide keep open={open} className={`set-fold-body${v2 ? ' divide-y' : ''}`} data-fold-body="" style={{ borderColor: 'var(--color-surface-border)', ...bodyStyle }}>
         {children}
-      </div>
+      </Glide>
     </div>
   );
 }

@@ -16,6 +16,7 @@ import {
 import { SortableItem, useFoldArrows, useGrip, useNameFolds, type PageArrange, type SortableState } from '@/lib/arrange';
 import type { SectionSize } from '@/lib/arrange-core';
 import { useIsTV } from '@/lib/hooks/useIsTV';
+import { Glide } from '@/components/ui/Glide';
 
 export function ArrangeButton({ arrange }: { arrange: PageArrange }) {
   const on = arrange.arranging;
@@ -437,7 +438,7 @@ export function ArrangeSection({
         {!arrange.arranging && actions && <div className="flex items-center gap-2 max-sm:order-last max-sm:basis-full">{actions}</div>}
         {arrange.arranging && <ArrangeControls arrange={arrange} id={id} label={label} cards={cards} />}
       </div>
-      {!folded && <div className="mt-3">{emptyNote ? <div className="arrange-empty">{emptyNote}</div> : children}</div>}
+      <Glide open={!folded} className="mt-3">{emptyNote ? <div className="arrange-empty">{emptyNote}</div> : children}</Glide>
     </section>
       )}
     </SortableItem>

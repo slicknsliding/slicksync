@@ -26,6 +26,7 @@ import type { NuvioCollection, NuvioCollectionFolder, NuvioCatalogSource, NuvioP
 import { useNameFolds } from '@/lib/arrange';
 import { V2Button, V2Status } from './V2Bits';
 import { V2DetailHead, V2MoreMenu, V2Tiles, type V2MenuItem } from './V2Detail';
+import { Glide } from '@/components/ui/Glide';
 
 type PreviewItems = { id: string; type: string; name: string; poster: string | null }[];
 
@@ -292,7 +293,7 @@ function CollectionBox({ collection, cIndex, p }: { collection: NuvioCollection;
         </span>
         <V2MoreMenu label={`${collection.title || 'Collection'} options`} items={more} />
       </div>
-      {!folded && (
+      <Glide open={!folded}>
         <div className="mt-3">
           {folders.length === 0 ? (
             <V2Tiles wide={3}>{addFolder}</V2Tiles>
@@ -315,7 +316,7 @@ function CollectionBox({ collection, cIndex, p }: { collection: NuvioCollection;
             </DndContext>
           )}
         </div>
-      )}
+      </Glide>
     </section>
   );
 }

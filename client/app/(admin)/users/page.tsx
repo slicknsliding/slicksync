@@ -51,6 +51,7 @@ import { ArrangeBar, ArrangeButton, HiddenTray } from '@/components/ui/Arrange';
 import { PeopleV2, NO_GROUP_KEY, type V2Group, type V2Person } from '@/components/v2/PeopleV2';
 import { PersonPeek, type PeekPerson, type PeekPlaying } from '@/components/user/PersonPeek';
 import { SwipeActions } from '@/components/ui/SwipeActions';
+import { WorkLine } from '@/components/ui/WorkLine';
 import {
   PlusIcon,
   ArrowPathIcon,
@@ -1644,6 +1645,7 @@ function UserCard({
         onContextMenu={handleContextMenu}
         {...longPress}
       >
+        <WorkLine on={syncingUserIds.has(user.id)} />
         <div className="user-card-head">
           {dragHandleProps && (
             <div

@@ -44,6 +44,9 @@ import { CatchUpButton } from '@/components/user/CatchUpButton';
 import { ProfileOwnerPill } from '@/components/user/ProfileOwnerPill';
 import { PageSection, StaggerContainer, StaggerItem } from '@/components/layout/PageContainer';
 import { toast } from '@/components/ui/Toast';
+import { Glide } from '@/components/ui/Glide';
+import { fxCollapseRow, fxOn } from '@/lib/effects';
+import { mergeWithRemoved } from '@/lib/motionRules';
 import { WatchStateRow } from '@/components/user/WatchStateRow';
 import { TraxRowsEditor } from '@/components/user/TraxRowsEditor';
 import {
@@ -503,6 +506,10 @@ export default function UserDetailPage() {
   // Addons state
   const [groupAddons, setGroupAddons] = useState<Addon[]>([]);
   const [stremioAddons, setStremioAddons] = useState<StremioAddon[]>([]);
+  // Effects → Show what a sync changed: which addons the last sync put in (a green edge and a "New" label) and which it took off ("Removed", until they close up).
+  const [syncChanged, setSyncChanged] = useState<{ added: Set<string>; removed: Set<string> }>({ added: new Set(), removed: new Set() });
+  const stremioNow = useRef<StremioAddon[]>([]);
+  useEffect(() => { stremioNow.current = stremioAddons; }, [stremioAddons]);
   const [excludedAddonIds, setExcludedAddonIds] = useState<Set<string>>(new Set());
   const [protectedAddonNames, setProtectedAddonNames] = useState<Set<string>>(new Set());
   const [isRefreshingAddons, setIsRefreshingAddons] = useState(false);
@@ -743,17 +750,40 @@ export default function UserDetailPage() {
     }
   }, [user]);
 
+  // After a sync: their account's addon list is read again and what changed is shown before the list settles.
+  const showSyncChanges = useCallback(async () => {
+    let next: StremioAddon[];
+    try { next = (await api.getUserStremioAddons(params.id as string)) || []; } catch { return; }
+    const prev = stremioNow.current;
+    const keyOf = (a: StremioAddon) => a.transportUrl;
+    const plan = mergeWithRemoved(prev.map(keyOf), next.map(keyOf));
+    if (!fxOn('diff') || !prev.length || (!plan.added.length && !plan.removed.length)) { setStremioAddons(next); return; }
+    const byKey = new Map([...prev, ...next].map((a) => [keyOf(a), a] as const));
+    setStremioAddons(plan.order.map((k) => byKey.get(k)!));
+    setSyncChanged({ added: new Set(plan.added), removed: new Set(plan.removed) });
+    // The removed ones are said so for a moment, then close up; the green edge fades by itself.
+    window.setTimeout(async () => {
+      if (plan.removed.length) {
+        await Promise.all(Array.from(document.querySelectorAll<HTMLElement>('[data-fx-gone]')).map((el) => fxCollapseRow(el)));
+        setStremioAddons((cur) => cur.filter((a) => !plan.removed.includes(keyOf(a))));
+        setSyncChanged((c) => ({ ...c, removed: new Set() }));
+      }
+      window.setTimeout(() => setSyncChanged({ added: new Set(), removed: new Set() }), 1800);
+    }, 1700);
+  }, [params.id]);
+
   const handleSync = useCallback(async () => {
     setIsSyncing(true);
     try {
       await api.syncUser(params.id as string);
+      void showSyncChanges();
     } catch {
       // Fallback to mock delay if API fails
       await new Promise(resolve => setTimeout(resolve, 2000));
     } finally {
       setIsSyncing(false);
     }
-  }, [params.id]);
+  }, [params.id, showSyncChanges]);
 
   const handleDelete = useCallback(async () => {
     setIsDeleting(true);
@@ -1555,7 +1585,11 @@ export default function UserDetailPage() {
                               </div>
                               <div className="flex-1 min-w-0">
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1">
-                                  <h4 className="font-medium text-default break-words flex-1 min-w-[10rem]">{name}</h4>
+                                  <h4 data-fx-name="" className="font-medium text-default break-words flex-1 min-w-[10rem]">
+                                    {name}
+                                    {syncChanged.added.has(addon.transportUrl) && <span className="fx-pill fx-pill-add">New</span>}
+                                    {syncChanged.removed.has(addon.transportUrl) && <span className="fx-pill fx-pill-gone">Removed</span>}
+                                  </h4>
                                   {version && <VersionBadge version={version} size="sm" />}
                                   {isProtected && (
                                     <Badge variant="success" size="sm">
@@ -1606,7 +1640,8 @@ export default function UserDetailPage() {
                               style={itemProps.style}
                               className={`flex items-center gap-3 p-4 rounded-xl bg-surface-hover hover:bg-surface transition-all border border-default group ${
                                 isDragging ? 'shadow-lg ring-2 ring-primary' : ''
-                              }`}
+                              }${syncChanged.added.has(addon.transportUrl) ? ' fx-new' : ''}${syncChanged.removed.has(addon.transportUrl) ? ' fx-gone' : ''}`}
+                              {...(syncChanged.removed.has(addon.transportUrl) ? { 'data-fx-gone': '' } : {})}
                             >
                               <div {...dragHandleProps} className="cursor-grab active:cursor-grabbing p-1 rounded hover:bg-surface-hover">
                                 <Bars3Icon className="w-5 h-5 text-subtle" />
@@ -2098,6 +2133,7 @@ export default function UserDetailPage() {
                               setIsSyncing(true);
                               try {
                                 await api.syncUser(id);
+                                void showSyncChanges();
                                 toast.success(`Synced ${user.username || user.name} successfully`);
                               } catch (err: any) {
                                 toast.error(err.message || `Failed to sync ${user.username || user.name}`);
@@ -2376,10 +2412,10 @@ export default function UserDetailPage() {
                   () => toggleSection('tracking'),
                 )}
 
-                {openSections.tracking && (<div className="mt-4">
+                <Glide open={openSections.tracking}><div className="mt-4">
 
                 {renderTrackingBody()}
-                </div>)}
+                </div></Glide>
 
               </Card>
             </PageSection>
@@ -2471,9 +2507,9 @@ export default function UserDetailPage() {
                 {/* AIOSync between their sign-ins (its own page; also on Tasks). */}
                 <CopyHistoryTile userId={user.id} name={user.username} />
 
-                {openSections.history && (<div className="mt-4">
+                <Glide open={openSections.history}><div className="mt-4">
                 {renderHistoryBody()}
-                </div>)}
+                </div></Glide>
               </Card>
             </PageSection>
             </>

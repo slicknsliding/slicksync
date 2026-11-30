@@ -1,9 +1,10 @@
 'use client';
 
-import { forwardRef, useState, InputHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import { forwardRef, useRef, useState, InputHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { motion } from 'framer-motion';
 import clsx from 'clsx';
 import { MagnifyingGlassIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
+import { useWrongEntry } from '@/lib/effects';
 
 interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> {
   label?: string;
@@ -25,6 +26,15 @@ interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'>
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
   ({ label, error, hint, leftIcon, rightIcon, size = 'md', className, onRevealClick, ...props }, ref) => {
+    // Effects → Wrong entry shake: a field given an error shakes once and its message drops in.
+    const fieldRef = useRef<HTMLInputElement | null>(null);
+    const messageRef = useRef<HTMLParagraphElement>(null);
+    useWrongEntry(error, fieldRef, messageRef);
+    const setRefs = (el: HTMLInputElement | null) => {
+      fieldRef.current = el;
+      if (typeof ref === 'function') ref(el); else if (ref) ref.current = el;
+    };
+
     const sizeStyles = {
       sm: 'px-3 py-1.5 text-sm',
       md: 'px-4 py-3',
@@ -81,7 +91,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             </div>
           )}
           <input
-            ref={ref}
+            ref={setRefs}
             className={clsx(
               'slicksync-input w-full rounded-xl transition-all duration-300',
               sizeStyles[size],
@@ -114,6 +124,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         </div>
         {(error || hint) && (
           <p
+            ref={messageRef}
             className={`mt-2 text-sm ${error ? 'text-error' : 'text-subtle'}`}
           >
             {error || hint}

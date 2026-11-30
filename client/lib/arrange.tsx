@@ -15,7 +15,7 @@ import { api } from '@/lib/api';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { watchPosterTaps } from '@/lib/posterGrow';
 import { soundChoice, soundToSave, type SoundSaved, type SoundSetting } from '@/lib/notifySound';
-import { EFFECTS, applyEffects, effectChoice, watchDrags, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
+import { EFFECTS, applyEffects, effectChoice, watchDrags, watchMotion, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
 import { VaultDragProvider, useVaultDrag } from '@/components/providers/VaultDragContext';
 import { useSortableSensors } from '@/components/ui/DragSortable';
 import {
@@ -177,6 +177,7 @@ export function ArrangeProvider({ children, store = ACCOUNT_STORE }: { children:
   useEffect(() => watchPosterTaps(), []);
   useEffect(() => watchTouches(), []);
   useEffect(() => watchDrags(), []);
+  useEffect(() => watchMotion(), []);
 
   const canUndo = history.length > 0;
   const value = useMemo(() => ({ arrangement, update, active: true, loaded, session, canUndo, undo, cancel }), [arrangement, update, loaded, session, canUndo, undo, cancel]);

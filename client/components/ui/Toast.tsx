@@ -1,10 +1,12 @@
 'use client';
 
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { copyJustTicked } from '@/lib/clipboard';
 import { createPortal } from 'react-dom';
-import { Toaster, toast as hotToast, resolveValue, type Toast as HotToast, type ToastOptions, type Renderable } from 'react-hot-toast';
+import { Toaster, toast as hotToast, resolveValue, useToaster, type DefaultToastOptions, type Toast as HotToast, type ToastOptions, type Renderable } from 'react-hot-toast';
 import { XMarkIcon } from '@heroicons/react/24/outline';
+import { fxOn } from '@/lib/effects';
+import { swipeCloses } from '@/lib/motionRules';
 
 // One look for every pop-up: an icon for what happened, a short bold line,
 // an optional second line, buttons when there is something to do, and an X.
@@ -100,7 +102,110 @@ function Icon({ kind }: { kind: Kind }) {
   );
 }
 
+const TOAST_OPTIONS: DefaultToastOptions = {
+  duration: 5000,
+  // Errors stay until closed.
+  error: { duration: Infinity },
+};
+
+// Every pop-up's timer is paused together (react-hot-toast keeps one pause for them all). The pointer over them
+// already does it; a finger held on one does it through these.
+const pauser = { start: () => {}, end: () => {} };
+
+/** Hands the pause to the cards below, which do not own the Toaster's own hooks. */
+function PauseBridge() {
+  // Same options as the Toaster: this hook also runs its own close timers, and
+  // with the library's defaults it would close errors after 4 seconds.
+  const { handlers } = useToaster(TOAST_OPTIONS);
+  useEffect(() => {
+    pauser.start = handlers.startPause;
+    pauser.end = handlers.endPause;
+  }, [handlers.startPause, handlers.endPause]);
+  return null;
+}
+
+/**
+ * Effects → Swipe messages away: drag a pop-up aside to close it (a finger or a
+ * pointer), or hold a finger on it to pause its timer. A short, slow drag
+ * springs back. Up and down still scroll the page (see .ss-toast in the stylesheet).
+ */
+function useToastSwipe(ref: React.RefObject<HTMLDivElement | null>, id: string) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const root = document.documentElement;
+    let g: { pointer: number; x: number; y: number; at: number; dx: number; drag: boolean; held: boolean; timer: number } | null = null;
+    const letGo = () => {
+      if (!g) return;
+      window.clearTimeout(g.timer);
+      if (g.held) { pauser.end(); root.removeAttribute('data-toast-held'); }
+      g = null;
+    };
+    const down = (e: PointerEvent) => {
+      if (g || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0) || !fxOn('toastswipe')) return;
+      if ((e.target as Element | null)?.closest('button, a, input, textarea, select')) return;
+      g = { pointer: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now(), dx: 0, drag: false, held: false, timer: 0 };
+      // A computer's pointer already pauses by being over the pop-ups; a finger holds.
+      if (e.pointerType !== 'mouse') {
+        g.timer = window.setTimeout(() => {
+          if (!g || g.drag) return;
+          g.held = true;
+          pauser.start();
+          root.setAttribute('data-toast-held', '');
+        }, 350);
+      }
+    };
+    const move = (e: PointerEvent) => {
+      if (!g || e.pointerId !== g.pointer) return;
+      const dx = e.clientX - g.x;
+      const dy = e.clientY - g.y;
+      if (!g.drag) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { letGo(); return; }
+        if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+        g.drag = true;
+        window.clearTimeout(g.timer);
+        try { el.setPointerCapture(e.pointerId); } catch { /* already gone */ }
+      }
+      g.dx = dx;
+      el.style.translate = `${dx}px 0`;
+    };
+    const up = (e: PointerEvent) => {
+      if (!g || e.pointerId !== g.pointer) return;
+      const { dx, drag, at } = g;
+      letGo();
+      if (!drag) return;
+      const width = el.offsetWidth;
+      const speed = dx / Math.max(1, performance.now() - at);
+      if (swipeCloses(dx, width, speed) && typeof el.animate === 'function') {
+        const gone = el.animate([{ translate: `${dx}px 0` }, { translate: `${(dx < 0 ? -1 : 1) * (width + 40)}px 0` }], { duration: 200, easing: 'ease-in', fill: 'forwards' });
+        const remove = () => hotToast.remove(id);
+        gone.onfinish = remove;
+        gone.oncancel = remove;
+      } else if (typeof el.animate === 'function') {
+        el.style.translate = '';
+        el.animate([{ translate: `${dx}px 0` }, { translate: '0px 0' }], { duration: 180, easing: 'ease-out' });
+      } else {
+        el.style.translate = '';
+      }
+    };
+    const cancel = (e: PointerEvent) => { if (g && e.pointerId === g.pointer) { el.style.translate = ''; letGo(); } };
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', cancel);
+    return () => {
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', cancel);
+      letGo();
+    };
+  }, [ref, id]);
+}
+
 function ToastCard({ t }: { t: HotToast }) {
+  const card = useRef<HTMLDivElement>(null);
+  useToastSwipe(card, t.id);
   const e = extras.get(t.id);
   const kind = kindOf(t);
   const body = resolveValue(t.message, t) as Renderable;
@@ -110,7 +215,7 @@ function ToastCard({ t }: { t: HotToast }) {
   const actions = e?.actions ?? [];
   const timed = actions.length > 0 && Number.isFinite(t.duration) && (t.duration ?? 0) > 0;
   return (
-    <div className={`ss-toast${t.visible ? ' ss-toast-in' : ' ss-toast-out'}`} {...t.ariaProps}>
+    <div ref={card} className={`ss-toast${t.visible ? ' ss-toast-in' : ' ss-toast-out'}`} {...t.ariaProps}>
       {lead}
       <div className="ss-toast-text">
         <div className="ss-toast-title">{body}</div>
@@ -168,11 +273,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       // Above modals (z-50) and their backdrops. An error you cannot read
       // is not an error message.
       containerStyle={{ zIndex: 9999 }}
-      toastOptions={{
-        duration: 5000,
-        // Errors stay until closed.
-        error: { duration: Infinity },
-      }}
+      toastOptions={TOAST_OPTIONS}
     >
       {(t) => (t.type === 'custom' ? <>{resolveValue(t.message, t)}</> : <ToastCard t={t} />)}
     </Toaster>
@@ -181,6 +282,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <>
       {children}
+      <PauseBridge />
       {/* Only after mount - document.body does not exist during SSR. */}
       {mounted && createPortal(toaster, document.body)}
     </>
