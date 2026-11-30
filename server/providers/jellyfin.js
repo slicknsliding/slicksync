@@ -153,6 +153,27 @@ async function takesRemoteControl(address, serverKind) {
   return ok
 }
 
+// Remux, a Jellyfin-compatible server that builds its titles from Stremio
+// addons, says so in its public info (RemuxVersion). It signs in and reads
+// like a Jellyfin; two things differ and are handled where they bite: it
+// ignores the date on "mark played", and it saves a title only once an app
+// opens it. Kept 10 minutes per address; a failed read isn't kept.
+const remuxByServer = new Map() // address -> { at, yes }
+async function isRemux(address) {
+  const hit = remuxByServer.get(address)
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.yes
+  let info
+  try {
+    info = await jfRequest(address, '/System/Info/Public', { timeoutMs: 5000 })
+  } catch {
+    return false
+  }
+  const yes = typeof info?.RemuxVersion === 'string' && info.RemuxVersion.trim() !== ''
+  remuxByServer.set(address, { at: Date.now(), yes })
+  if (remuxByServer.size > 500) remuxByServer.delete(remuxByServer.keys().next().value)
+  return yes
+}
+
 function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyfin', serverId, deviceId, slicksyncUserId, onUnauthorized, resolveProfiles, onProfileUnauthorized }) {
   const base = serverUrl
   const serverKey = serverId || serverUrl
@@ -181,6 +202,19 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
     const qs = new URLSearchParams({ userId: viewer.userId, ...params })
     const data = await call(`/Items?${qs}`, {}, viewer)
     return Array.isArray(data?.Items) ? data.Items : []
+  }
+
+  // A title nobody has opened on Remux yet isn't in its library. Its search
+  // finds it by IMDb id (it asks its addons), and opening the hit is what
+  // makes Remux save it; from then on it is an ordinary item. Null on any
+  // other server, and for a title without an IMDb id.
+  async function openUnseen(baseId, kind) {
+    if (serverKind !== 'jellyfin' || !/^tt\d+$/.test(baseId || '') || !(await isRemux(base))) return null
+    const hits = await itemsQuery({ Recursive: 'true', IncludeItemTypes: kind, searchTerm: baseId, Fields: 'ProviderIds', Limit: '10' }).catch(() => [])
+    const hit = hits.find((it) => it?.Id && stremioIdFromProviderIds(it.ProviderIds) === baseId)
+    if (!hit) return null
+    const item = await call(`/Items/${hit.Id}?userId=${userId}`).catch(() => null)
+    return item?.Id ? item : null
   }
 
   async function resumeItems(viewer = self) {
@@ -517,7 +551,7 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
       }
       const kind = type === 'series' ? 'Series' : 'Movie'
       const all = await itemsQuery({ Recursive: 'true', IncludeItemTypes: kind, Fields: 'ProviderIds', Limit: '5000' })
-      const match = all.find((it) => stremioIdFromProviderIds(it.ProviderIds) === baseId)
+      const match = all.find((it) => stremioIdFromProviderIds(it.ProviderIds) === baseId) || (await openUnseen(baseId, kind))
       if (!match) return null
       if (!wantEpisode) return normId(match.Id)
       const eps = await call(`/Shows/${match.Id}/Episodes?${new URLSearchParams({ userId, season: String(season) })}`)
@@ -698,7 +732,24 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
     async setPlayedAt(itemId, at, profile = null) {
       const viewer = await viewerFor(profile)
       const date = at ? `&datePlayed=${encodeURIComponent(new Date(at).toISOString())}` : ''
-      return call(`/UserPlayedItems/${itemId}?userId=${viewer.userId}${date}`, { method: 'POST' }, viewer)
+      const out = await call(`/UserPlayedItems/${itemId}?userId=${viewer.userId}${date}`, { method: 'POST' }, viewer)
+      // Remux marks it played but dates it now, whatever date is sent above;
+      // it keeps a date given as the item's user data.
+      if (at && serverKind === 'jellyfin' && (await isRemux(base))) {
+        await call(`/UserItems/${itemId}/UserData?userId=${viewer.userId}`, { method: 'POST', body: { LastPlayedDate: new Date(at).toISOString() } }, viewer)
+      }
+      return out
+    },
+
+    /** Whether titles the server hasn't saved yet can still be found by IMDb id (Remux). */
+    async findsUnseenTitles() {
+      return serverKind === 'jellyfin' && isRemux(base)
+    },
+
+    /** A title the server hasn't saved yet, found and saved: its item id, or null. */
+    async openUnseenTitle(stremioId, type) {
+      const item = await openUnseen(splitStremioId(stremioId).base, type === 'series' ? 'Series' : 'Movie')
+      return item ? normId(item.Id) : null
     },
 
     /** An item's runtime (ms), or 0 when the server doesn't say. */

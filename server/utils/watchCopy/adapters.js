@@ -377,11 +377,16 @@ const jellyfin = {
     return { state, profile: profile || null, positions }
   },
 
-  /** For a real Jellyfin: which source titles its library has. */
+  /**
+   * For a real Jellyfin: which source titles its library has. Remux also
+   * finds titles it hasn't saved yet by IMDb id, so those aren't missing;
+   * write() looks them up one by one.
+   */
   async presence(provider) {
     const index = await provider.titleIndex()
     if (!index) return null
-    return { index, isPresent: (t) => index.has(t.id) }
+    const unseen = typeof provider.findsUnseenTitles === 'function' && (await provider.findsUnseenTitles().catch(() => false)) === true
+    return { index, isPresent: (t) => index.has(t.id) || (unseen && /^tt\d+$/.test(t.id || '')) }
   },
 
   async write(provider, read, items, deps = {}) {
@@ -390,7 +395,13 @@ const jellyfin = {
     const undo = { kind: 'jellyfin', profile, at: deps.now || Date.now(), played: [], positions: [] }
     const before = (itemId) => read.positions?.get(itemId) || 0
     const failed = []
-    const itemFor = async (id, type) => (index ? index.get(id)?.itemId || null : await provider.findItem(id, type))
+    const itemFor = async (id, type) => {
+      if (!index) return provider.findItem(id, type)
+      const known = index.get(id)?.itemId
+      if (known) return known
+      // Remux: a title it hasn't saved yet (null on any other server).
+      return typeof provider.openUnseenTitle === 'function' ? provider.openUnseenTitle(id, type) : null
+    }
     // AIOStreams ignores a date on "mark played" but keeps one on a playback
     // stop - a dated stop at the very end is "finished then". AIOMetadata
     // keeps no date either way (and a stop at the end stays a resume point

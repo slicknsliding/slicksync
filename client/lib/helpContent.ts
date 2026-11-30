@@ -1422,7 +1422,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     tips: [
       'Stremio keeps one resume point and one date per show, so only the newest episode\'s resume point and date carry over there.',
       'AIOStreams and AIOMetadata skip resume points in the first few minutes of a title, and AIOMetadata shows today as the watch date.',
-      'Jellyfin can only mark titles its library has. AIOMetadata needs TMDB as its show source when it has no TVDB key, or it can\'t find a show\'s episodes.',
+      'Jellyfin can only mark titles its library has. Remux also finds titles it hasn\'t saved yet, by their IMDb id. AIOMetadata needs TMDB as its show source when it has no TVDB key, or it can\'t find a show\'s episodes.',
       'Watch history only - addons, settings and catalogs never move.',
     ],
     related: ['keep-in-step', 'trash-and-undo', 'activity-card-menu'],
