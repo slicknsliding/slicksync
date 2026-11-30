@@ -76,9 +76,9 @@ export function EffectsCard({ v2 = false }: { v2?: boolean }) {
         onClick={() => {
           const was = saved;
           reset();
-          showResetWithUndo('Effects reset', switchesBackOn(was ? Object.keys(was).length : 0), () => restore(was));
+          showResetWithUndo('Effects reset', switchesBackOn(changed), () => restore(was));
         }}
-        disabled={!changed}
+        disabled={changed === 0}
       >Reset</button>
     </div>
   );

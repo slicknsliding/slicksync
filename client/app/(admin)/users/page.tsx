@@ -753,7 +753,7 @@ export default function UsersPage() {
   }, [users, handleSyncStart, handleSyncEnd]);
   // Sync All counts as it goes, and only the person whose turn it is says
   // Syncing - their dot rings as it lands (the Sync result effect).
-  const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number } | null>(null);
+  const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number; worked: number } | null>(null);
   // Helpers → Sync progress in the tab name.
   useSyncTitle(syncAllAt);
   const syncAllPreview = useSyncAllPreview();
@@ -765,7 +765,7 @@ export default function UsersPage() {
       let success = 0;
       let done = 0;
       for (const id of userIds) {
-        setSyncAllAt({ done, total: userIds.length });
+        setSyncAllAt({ done, total: userIds.length, worked: success });
         setSyncingUserIds(new Set([id]));
         try {
           await api.syncUser(id);
@@ -781,6 +781,8 @@ export default function UsersPage() {
         });
         done++;
       }
+      // The final count, so the tab can say how it went.
+      if (userIds.length) setSyncAllAt({ done, total: userIds.length, worked: success });
       if (success > 0) {
         toast.success(`Synced ${success} user${success !== 1 ? 's' : ''} successfully`);
       }

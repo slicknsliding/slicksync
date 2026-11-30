@@ -7,6 +7,11 @@ import { Toaster, toast as hotToast, resolveValue, useToaster, type DefaultToast
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import { fxOn } from '@/lib/effects';
 import { swipeCloses } from '@/lib/motionRules';
+import { useIsTV } from '@/lib/hooks/useIsTV';
+
+// On a TV, what lets the remote reach a message's button (components/tv/tvToastRemote).
+// Loaded there only, so the remote code stays out of every other page.
+let tvRemote: typeof import('@/components/tv/tvToastRemote') | null = null;
 
 // One look for every pop-up: an icon for what happened, a short bold line,
 // an optional second line, buttons when there is something to do, and an X.
@@ -214,6 +219,13 @@ function ToastCard({ t }: { t: HotToast }) {
     : t.icon ? <span className="ss-toast-icon">{t.icon}</span> : <Icon kind={kind} />;
   const actions = e?.actions ?? [];
   const timed = actions.length > 0 && Number.isFinite(t.duration) && (t.duration ?? 0) > 0;
+  // TV: a message with a button that answers an OK press takes the remote.
+  const offers = actions.length > 0 && t.visible;
+  useEffect(() => {
+    const el = card.current;
+    if (!offers || !el || !tvRemote) return;
+    return tvRemote.holdTVToast(el, pauser);
+  }, [offers]);
   return (
     <div ref={card} className={`ss-toast${t.visible ? ' ss-toast-in' : ' ss-toast-out'}`} {...t.ariaProps}>
       {lead}
@@ -265,6 +277,18 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     () => true,
     () => false,
   );
+
+  const isTV = useIsTV();
+  useEffect(() => {
+    if (!isTV) return;
+    let live = true;
+    void import('@/components/tv/tvToastRemote').then((m) => {
+      if (!live) return;
+      tvRemote = m;
+      m.watchTVToasts();
+    });
+    return () => { live = false; };
+  }, [isTV]);
 
   const toaster = (
     <Toaster

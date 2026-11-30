@@ -3,7 +3,7 @@
 // The browser tab's name, in one place. Two things want to change it: the
 // unread notifications put "(3) " in front of it, and a running Sync All
 // swaps the page's name for how far it got ("Syncing 3 of 6 · SlickSync", then
-// "All synced" for a moment). Both go through here so they cannot fight over
+// how it went for a moment). Both go through here so they cannot fight over
 // document.title: this holds the page's own title, and writes the combined
 // one - the count in front, the progress in place of the name.
 //
@@ -15,7 +15,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useHelperOn } from '@/lib/arrange';
-import { COUNT_PREFIX, composeTitle, progressText } from '@/lib/quickHelpers';
+import { COUNT_PREFIX, composeTitle, progressText, syncDoneText } from '@/lib/quickHelpers';
 
 let unread = 0;
 let progress: string | null = null;
@@ -63,29 +63,34 @@ export function setSyncProgress(text: string | null) {
 
 /**
  * Helpers → Sync progress in the tab name: while Sync All runs, the tab says
- * how far it got, then "All synced" for a moment. Pass the page's own count
- * ({ done, total } while it runs, null otherwise).
+ * how far it got, then how it went for a moment ("All synced", "Synced 4 of 6",
+ * "Sync failed"). Pass the page's own count while it runs ({ done, total,
+ * worked }: worked = how many have synced so far), null otherwise. The last
+ * count before null decides what it says, so report the final one at the end.
  */
-export function useSyncTitle(at: { done: number; total: number } | null) {
+export function useSyncTitle(at: { done: number; total: number; worked?: number } | null) {
   const on = useHelperOn('tabtitle');
   const ran = useRef(false);
+  const last = useRef<{ worked?: number; total: number }>({ total: 0 });
   const timer = useRef<number>(0);
   const done = at?.done;
   const total = at?.total;
+  const worked = at?.worked;
   useEffect(() => {
     if (!on) { ran.current = false; setSyncProgress(null); return; }
     if (done !== undefined && total !== undefined) {
       window.clearTimeout(timer.current);
       ran.current = true;
+      last.current = { worked, total };
       setSyncProgress(progressText(done, total));
       return;
     }
     if (ran.current) {
       ran.current = false;
-      setSyncProgress('All synced');
+      setSyncProgress(syncDoneText(last.current.worked, last.current.total));
       timer.current = window.setTimeout(() => setSyncProgress(null), 2500);
     }
-  }, [on, done, total]);
+  }, [on, done, total, worked]);
   // Leaving the page takes it away.
   useEffect(() => () => { window.clearTimeout(timer.current); setSyncProgress(null); }, []);
 }

@@ -65,6 +65,17 @@ export function progressText(done: number, total: number): string {
 }
 
 /**
+ * What the tab says for a moment when Sync All ends: "All synced" only when
+ * every one worked, "Synced 4 of 6" when some failed, "Sync failed" when none
+ * did. Not counted (undefined) reads as all synced.
+ */
+export function syncDoneText(worked: number | undefined, total: number): string {
+  if (worked === undefined || worked >= total) return 'All synced';
+  if (worked <= 0) return 'Sync failed';
+  return `Synced ${worked} of ${total}`;
+}
+
+/**
  * What the browser tab says. A sync's progress takes the page's own name
  * ("Syncing 3 of 6 · SlickSync"); the unread count stays in front of
  * whichever it is ("(2) Syncing 3 of 6 · SlickSync").

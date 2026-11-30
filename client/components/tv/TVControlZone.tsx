@@ -79,16 +79,29 @@ function nearest(list: HTMLElement[], spot: Spot): HTMLElement | null {
   return best;
 }
 
-/** Each zone's way back to its tab, by focus key - for the remote's Back. */
-const zones = new Map<string, () => void>();
+/** Each zone's way back to its tab, and way into its controls, by focus key. */
+const zones = new Map<string, { leave: () => void; land: () => void }>();
+
+function currentZone() {
+  let key = '';
+  try { key = getCurrentFocusKey(); } catch {}
+  return zones.get(key);
+}
 
 /** The remote's Back while in a zone: back to the stop it belongs to. */
 export function leaveTVZone(): boolean {
-  let key = '';
-  try { key = getCurrentFocusKey(); } catch {}
-  const leave = zones.get(key);
-  if (!leave) return false;
-  leave();
+  const zone = currentZone();
+  if (!zone) return false;
+  zone.leave();
+  return true;
+}
+
+/** Back into the zone the remote is in, after something outside it held the
+ *  remote (a message's Undo): its control, or the nearest one if it went away. */
+export function landTVZone(): boolean {
+  const zone = currentZone();
+  if (!zone) return false;
+  zone.land();
   return true;
 }
 
@@ -153,7 +166,7 @@ function Zone({ focusKey, backKey, memoryKey, children }: ZoneProps) {
     if (!zone) return;
     const s = state.current;
     const current = () => { try { return getCurrentFocusKey() === focusKey; } catch { return false; } };
-    zones.set(focusKey, () => leaveRef.current());
+    zones.set(focusKey, { leave: () => leaveRef.current(), land: () => landRef.current() });
 
     const onPointerDown = () => { s.pointerAt = Date.now(); };
     const onFocusIn = (e: FocusEvent) => {

@@ -98,6 +98,17 @@ test('the tab name carries the sync progress in place of the page name, and the 
   assert.equal('SlickSync (beta)'.replace(q.COUNT_PREFIX, ''), 'SlickSync (beta)')
 })
 
+test('when Sync All ends the tab says how it went: all synced only when every one worked', opts, () => {
+  assert.equal(q.syncDoneText(6, 6), 'All synced')
+  assert.equal(q.syncDoneText(4, 6), 'Synced 4 of 6')
+  assert.equal(q.syncDoneText(0, 6), 'Sync failed')
+  assert.equal(q.syncDoneText(1, 1), 'All synced')
+  assert.equal(q.syncDoneText(0, 1), 'Sync failed')
+  // Not counted: as before, all synced.
+  assert.equal(q.syncDoneText(undefined, 6), 'All synced')
+  assert.equal(q.composeTitle('SlickSync - Users', 3, q.syncDoneText(4, 6)), '(3) Synced 4 of 6 · SlickSync')
+})
+
 test('the Undo message says how many switches went back on', opts, () => {
   assert.equal(q.switchesBackOn(3), 'Three switches went back on.')
   assert.equal(q.switchesBackOn(1), 'One switch went back on.')

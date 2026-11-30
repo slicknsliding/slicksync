@@ -69,6 +69,11 @@ export function withEffect(saved: EffectChoices | undefined, id: EffectId, on: b
   return Object.keys(out).length ? out : undefined;
 }
 
+/** How many effects differ from their default. A saved key that is no longer an effect doesn't count. */
+export function effectsChanged(saved: EffectChoices | undefined): number {
+  return EFFECTS.filter((e) => effectChoice(saved, e.id) !== DEFAULTS[e.id]).length;
+}
+
 function deviceReduces(): boolean {
   return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }

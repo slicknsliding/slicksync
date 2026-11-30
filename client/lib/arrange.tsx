@@ -15,7 +15,7 @@ import { api } from '@/lib/api';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { watchPosterTaps } from '@/lib/posterGrow';
 import { soundChoice, soundToSave, type SoundSaved, type SoundSetting } from '@/lib/notifySound';
-import { EFFECTS, applyEffects, applyHelpers, effectChoice, watchDrags, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
+import { EFFECTS, applyEffects, applyHelpers, effectChoice, effectsChanged, watchDrags, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
 import { HELPERS, helperChoice, withHelper, type HelperChoices, type HelperId } from '@/lib/quickHelpers';
 import { VaultDragProvider, useVaultDrag } from '@/components/providers/VaultDragContext';
 import { useSortableSensors } from '@/components/ui/DragSortable';
@@ -577,7 +577,7 @@ export function useEffectChoices() {
     update((prev) => { const out: Arrangement = { ...prev }; if (was && Object.keys(was).length) out.effects = was; else delete out.effects; return out; });
   }, [update]);
   const choices = useMemo(() => EFFECTS.map((e) => ({ ...e, value: effectChoice(saved, e.id) })), [saved]);
-  return { choices, setEffect, reset, restore, saved, changed: !!saved && Object.keys(saved).length > 0 };
+  return { choices, setEffect, reset, restore, saved, changed: effectsChanged(saved) };
 }
 
 /** The helpers under Themes → Layout → Pages and cards: each on unless switched off. */

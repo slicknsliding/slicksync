@@ -50,6 +50,14 @@ test('a saved choice only exists where it differs from the default, so Reset has
   assert.deepEqual(fx.withEffect({ fold: false }, 'names', false), { fold: false, names: false })
 })
 
+test('Reset counts only real effects that are off: a saved key that is no longer an effect neither lights Reset nor adds to its message', opts, () => {
+  assert.equal(fx.effectsChanged(undefined), 0)
+  assert.equal(fx.effectsChanged({ press: false, fold: false }), 2)
+  assert.equal(fx.effectsChanged({ press: false, fold: false, lists: false }), 2, 'lists is not an effect')
+  assert.equal(fx.effectsChanged({ gone: false }), 0, 'only a stale key: nothing to reset')
+  assert.equal(fx.effectsChanged({ press: true }), 0, 'saved at its default')
+})
+
 test('on a TV every effect is off except Long names slide; the switch and Reduced motion still turn that one off', opts, () => {
   const make = (tv, off) => {
     const attrs = { ...(tv ? { 'data-tv': '' } : {}), ...(off != null ? { 'data-fx-off': off } : {}) }

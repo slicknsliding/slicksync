@@ -382,7 +382,7 @@ export default function GroupsPage() {
   const hasSelection = selectedIds.size > 0;
 
   // Sync All counts as it goes.
-  const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number } | null>(null);
+  const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number; worked: number } | null>(null);
   // Helpers → Sync progress in the tab name.
   useSyncTitle(syncAllAt);
   const syncAllPreview = useSyncAllPreview();
@@ -394,7 +394,7 @@ export default function GroupsPage() {
       let success = 0;
       let done = 0;
       for (const id of groupIds) {
-        setSyncAllAt({ done, total: groupIds.length });
+        setSyncAllAt({ done, total: groupIds.length, worked: success });
         // Whose turn it is: that card shows the working line.
         setSyncingGroupIds(new Set([id]));
         try {
@@ -405,6 +405,8 @@ export default function GroupsPage() {
         }
         done++;
       }
+      // The final count, so the tab can say how it went.
+      if (groupIds.length) setSyncAllAt({ done, total: groupIds.length, worked: success });
       if (success > 0) {
         toast.success(`Synced ${success} group${success !== 1 ? 's' : ''} successfully`);
       }
