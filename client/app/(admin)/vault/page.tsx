@@ -1,6 +1,6 @@
 'use client';
 
-import { usePageArrangement, usePageDesign, useSavedFilter } from '@/lib/arrange';
+import { usePageArrangement, usePageDesign, useSavedFilter, useVaultOpensOn } from '@/lib/arrange';
 import { ArrangeBar, ArrangeButton, ArrangePanel, HiddenTray } from '@/components/ui/Arrange';
 import { VaultV2, VAULT_SECTIONS } from '@/components/v2/VaultV2';
 import { VaultHistoryButton, VaultHistoryPopup } from '@/components/vault/VaultHistory';
@@ -26,6 +26,8 @@ import { toast } from '@/components/ui/Toast';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { TwoStepButton } from '@/components/ui/TwoStepButton';
 import { showDeletedWithUndo } from '@/components/ui/undoToast';
+import { WorkLine } from '@/components/ui/WorkLine';
+import { Glide } from '@/components/ui/Glide';
 import { api, VaultEntry, VaultCategory, type VaultEntryInput } from '@/lib/api';
 import { VaultEntryForm } from '@/components/vault/VaultEntryForm';
 import { UsedByChip, VaultStatusBadge } from '@/components/vault/VaultBits';
@@ -357,8 +359,15 @@ function VaultPageContent() {
   const [entries, setEntries] = useState<VaultEntry[]>([]);
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
   const [total, setTotal] = useState(0);
-  // Kept between visits when "Keep each page's filter" is on (Themes).
-  const [activeCategory, setActiveCategory] = useSavedFilter('vault', 'debrid' as string); // 'all' tab removed - defaults to first real category
+  // Where the Vault opens (Themes → Layout → Vault opens on): See all, the way
+  // it was left, or one kind's tab. Its tab and its See all are kept for "the
+  // way it was left" whatever "Keep each page's filter" says.
+  const { opensOn } = useVaultOpensOn();
+  const openKind = opensOn !== 'all' && opensOn !== 'last' && opensOn in CATEGORY_LABELS ? opensOn : null;
+  const [keptTab, keepTab] = useSavedFilter('vault', 'debrid' as string, undefined, true);
+  const [pickedTab, setPickedTab] = useState<string | null>(null);
+  const activeCategory = pickedTab ?? openKind ?? keptTab;
+  const setActiveCategory = useCallback((kind: string) => { setPickedTab(kind); keepTab(kind); }, [keepTab]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Instant navigation: the last-known entries of the category this page
@@ -397,6 +406,12 @@ function VaultPageContent() {
   // Search across every kind at once, and only what needs a look.
   const [query, setQuery] = useState('');
   const [needOnly, setNeedOnly] = useState(false);
+  // See all: every entry from every tab at once, the tabs stepping aside the
+  // way they do for a search. The Vault opens on it unless Vault opens on says otherwise.
+  const [keptView, keepView] = useSavedFilter<'all' | 'tabs'>('vault:view', 'all', ['all', 'tabs'], true);
+  const [pickedAll, setPickedAll] = useState<boolean | null>(null);
+  const seeAll = pickedAll ?? (openKind ? false : opensOn === 'last' ? keptView === 'all' : true);
+  const setSeeAll = useCallback((on: boolean) => { setPickedAll(on); keepView(on ? 'all' : 'tabs'); }, [keepView]);
   // Test all: how far along it is.
   const [testAll, setTestAll] = useState<{ at: number; of: number } | null>(null);
   // How many addons carry each key, by entry id.
@@ -410,6 +425,8 @@ function VaultPageContent() {
   // Re-fetched via `costRefreshKey` whenever an entry is saved/deleted so the
   // summary stays in sync with edits.
   const [allCostEntries, setAllCostEntries] = useState<VaultEntry[]>([]);
+  // Until every kind has come in once, See all and a search say "Loading", not "nothing matches".
+  const [allLoaded, setAllLoaded] = useState(false);
   const [hoursLast30, setHoursLast30] = useState<number | null>(null);
   const [currency, setCurrency] = useState('USD');
   const [costRefreshKey, setCostRefreshKey] = useState(0);
@@ -422,7 +439,7 @@ function VaultPageContent() {
     api.getVaultEntries().then((d) => {
       setAllCostEntries(d.entries);
       if (d.currency) setCurrency(d.currency);
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => setAllLoaded(true));
     // Which keys addons carry. Nothing shows when this cannot be read.
     api.getVaultUsageCounts().then((r) => setUsedBy(r.counts || {})).catch(() => {});
     // Sum hours from the last 30 days of watchTime.byDay - a monthly spend
@@ -922,6 +939,7 @@ function VaultPageContent() {
 
   const renderKeyCard = (entry: VaultEntry, dragHandleProps?: Record<string, unknown>, isDragging?: boolean) => (
     <Card data-vault-card="" variant="bordered" className={`h-full flex flex-col ${isDragging ? 'shadow-lg shadow-primary/25 scale-[1.01]' : ''}`}>
+      <WorkLine on={testingId === entry.id} />
       <div className="flex items-start justify-between mb-3">
         <div className="min-w-0 flex items-center gap-2">
           {dragHandleProps && (
@@ -1090,8 +1108,10 @@ function VaultPageContent() {
     isNote(entry) ? renderNoteCard(entry, dragHandleProps, isDragging) : renderKeyCard(entry, dragHandleProps, isDragging)
   );
 
-  // Search looks across every kind at once; "Needs a look" keeps only what is failing or ending.
-  const filtering = query.trim() !== '' || needOnly;
+  // Search and See all look across every kind at once; "Needs a look" keeps only what is failing or ending.
+  // A TV has no search row, so it keeps the tabs; an empty Vault keeps its own "add a key" page.
+  const showAll = seeAll && !isTV && total > 0;
+  const filtering = query.trim() !== '' || needOnly || showAll;
   const needCount = allCostEntries.filter((e) => !isNote(e) && judgeEntry(e, renderedAt).need !== null).length;
   const shownEntries = filtering
     ? allCostEntries.filter((e) => matchesSearch(e, query, CATEGORY_LABELS[e.category] || '') && (!needOnly || (!isNote(e) && judgeEntry(e, renderedAt).need !== null)))
@@ -1168,7 +1188,7 @@ function VaultPageContent() {
               style={{ color: 'var(--color-text-muted)', transform: renewalExpanded ? 'rotate(180deg)' : undefined }}
             />
           </button>
-          {renewalExpanded && (
+          <Glide open={renewalExpanded}>
             <div className="space-y-1.5 max-h-48 overflow-y-auto mt-3 pt-3" style={{ borderTop: '1px solid var(--color-surface-border)' }}>
               {upcomingRenewals.map((r, i) => {
                 const days = Math.max(0, Math.round((r.date.getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
@@ -1182,7 +1202,7 @@ function VaultPageContent() {
                 );
               })}
             </div>
-          )}
+          </Glide>
         </div>
   ) : null;
   const entriesSection = (
@@ -1200,6 +1220,17 @@ function VaultPageContent() {
             </button>
           )}
         </label>
+        {/* See all and Needs a look take turns: while Needs a look is on, See all waits, and comes back when it goes off. */}
+        <button
+          type="button"
+          className={showAll && !needOnly ? 'vault-need vault-see-all on' : 'vault-need vault-see-all'}
+          aria-pressed={showAll && !needOnly}
+          onClick={() => {
+            if (needOnly) { setNeedOnly(false); setSeeAll(true); } else setSeeAll(!seeAll);
+          }}
+        >
+          See all
+        </button>
         {(needCount > 0 || needOnly) && (
           <button type="button" className={needOnly ? 'vault-need on' : 'vault-need'} aria-pressed={needOnly} onClick={() => setNeedOnly((on) => !on)}>
             Needs a look ({needCount})
@@ -1215,7 +1246,7 @@ function VaultPageContent() {
     </div>
     )}
 
-    {isLoading ? (
+    {isLoading || (filtering && !allLoaded) ? (
       <div className="text-center py-16" style={{ color: 'var(--color-text-muted)' }}>Loading vault...</div>
     ) : shownEntries.length === 0 && filtering ? (
       <p className="text-sm text-center py-10" style={{ color: 'var(--color-text-muted)' }}>
@@ -1234,8 +1265,11 @@ function VaultPageContent() {
       ) : (
         <EmptyState
           art="vault"
-          title="Nothing in the Vault yet"
-          line="Keep debrid, metadata and indexer keys here. SlickSync checks them and warns you before one runs out."
+          // A kind's tab with nothing in it names the tab and says where the rest are; a truly empty Vault says what it is for.
+          title={total > 0 ? `Nothing in ${CATEGORY_LABELS[activeCategory as VaultCategory] ?? 'this tab'} yet` : 'Nothing in the Vault yet'}
+          line={total > 0
+            ? (isTV ? 'Your other entries are on the other tabs.' : 'Your other entries are on the other tabs. Press See all to see every one at once.')
+            : 'Keep debrid, metadata and indexer keys here. SlickSync checks them and warns you before one runs out.'}
           action={<Button variant="primary" onClick={openAddModal}>Add a key</Button>}
         />
       )

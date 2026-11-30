@@ -216,7 +216,10 @@ export function NebulaPageHeading({
           )}
           {!actions && !compact && <div className="flex-1" />}
           {trailing}
-          <TopbarActions className={compact && phoneRow ? 'max-sm:ml-auto' : undefined} />
+          {/* On a phone the cluster usually wraps to a line of its own; it keeps
+              to the right end of it, the same side as on a bigger screen, so
+              the bell's list opens under the bell instead of off the left edge. */}
+          <TopbarActions className="max-sm:ml-auto" />
         </div>
         {stats && (
           <div className="mt-3 w-full flex justify-center">

@@ -49,6 +49,7 @@
  */
 
 const { createNotification } = require('./notificationStore')
+const { APOSTROPHES } = require('./titleMatch')
 
 const WINDOW_MS = 3 * 24 * 60 * 60 * 1000 // 3 days: how far back we look at proxy activity
 const STABILIZE_MS = 30 * 60 * 1000 // ignore titles still/just streaming - give them time to land natively
@@ -77,6 +78,7 @@ function longestViewingMs(spans) {
 function normalizeTitle(name) {
   return (name || '')
     .toLowerCase()
+    .replace(APOSTROPHES, '') // "Dog's" and a stream's "Dogs" are one name
     .replace(/\bs\d{1,2}e\d{1,3}\b.*$/i, '') // strip SxxExx and everything after
     .replace(/\be\d{1,3}\b.*$/i, '') // bare Exx marker
     .replace(/\(\d{4}\)/g, '') // year in parens

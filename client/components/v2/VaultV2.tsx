@@ -147,7 +147,7 @@ export function VaultV2({ entries, labels, arrange, entryArrange, view, testing,
   const used = (e: VaultEntry) => ((usedBy?.[e.id] || 0) > 0 ? <div className="mt-2"><UsedByChip entryId={e.id} name={e.name} count={usedBy![e.id]} /></div> : null);
   const kind = (e: VaultEntry) => [labels[e.category] || e.category, e.provider].filter(Boolean).join(' · ');
   const tile = ({ e, j }: { e: VaultEntry; j: Judged }) => (
-    <V2Item key={e.id} view="card" href="/vault" sortId={e.id} items={menu(e)} menuLabel={`${e.name} options`} arranging={arrange.arranging} onOpen={() => onOpen(e)}>
+    <V2Item key={e.id} view="card" href="/vault" sortId={e.id} items={menu(e)} menuLabel={`${e.name} options`} arranging={arrange.arranging} working={testing === e.id} onOpen={() => onOpen(e)}>
       <V2Card footer="Tap to edit" action={buttons(e, j)}>
         <div className="flex items-center gap-3.5 min-w-0">
           {icon(48, isNote(e))}
@@ -172,10 +172,10 @@ export function VaultV2({ entries, labels, arrange, entryArrange, view, testing,
     </V2Item>
   );
   const row = ({ e, j }: { e: VaultEntry; j: Judged }) => (
-    <V2Item key={e.id} view="row" href="/vault" sortId={e.id} items={menu(e)} menuLabel={`${e.name} options`} arranging={arrange.arranging} onOpen={() => onOpen(e)}>
+    <V2Item key={e.id} view="row" href="/vault" sortId={e.id} items={menu(e)} menuLabel={`${e.name} options`} arranging={arrange.arranging} working={testing === e.id} onOpen={() => onOpen(e)}>
       {icon(38, isNote(e))}
       <div className="flex-1 min-w-0">
-        <b className="text-default block truncate">{e.name}</b>
+        <b className="fx-name text-default block truncate">{e.name}</b>
         <div className="text-muted text-[12.5px] truncate">{kind(e)}</div>
         {secretLine(e)}
       </div>

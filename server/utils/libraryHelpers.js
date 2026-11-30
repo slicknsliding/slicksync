@@ -125,11 +125,14 @@ async function resolveSinglePoster(itemId, itemType, existingPoster) {
   return target[0].poster || null
 }
 
+const { APOSTROPHES } = require('./titleMatch')
+
 // Normalize a title for strict equality matching: lowercase, drop a
 // parenthesized year, collapse non-alphanumerics to single spaces.
 function normalizeTitleForMatch(s) {
   return (s || '')
     .toLowerCase()
+    .replace(APOSTROPHES, '')
     .replace(/\(\d{4}\)/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()

@@ -87,7 +87,7 @@ export function CatalogsV2({ lists, arrange, view, coverStyle, onTogglePin, onRe
           {shown.map((l) => (
             <V2Item key={l.id} view="row" href={`/catalogs/${l.id}`} sortId={sortId(l)} items={menu(l)} menuLabel={`${l.name} options`} arranging={arrange.arranging}>
               <Cover list={l} coverStyle={coverStyle} tall={false} />
-              <b className="text-default flex-1 min-w-0 truncate">{l.name}</b>
+              <b className="fx-name text-default flex-1 min-w-0 truncate">{l.name}</b>
               <span className="v2-col w-[260px] text-muted text-[13px] truncate">{sub(l)}</span>
               {action(l)}
             </V2Item>

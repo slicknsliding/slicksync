@@ -14,7 +14,7 @@ import {
   ArrowDownTrayIcon, ArrowPathIcon, ArrowPathRoundedSquareIcon, ArrowTopRightOnSquareIcon, ClockIcon, EyeIcon, MapPinIcon, PowerIcon, TrashIcon,
 } from '@heroicons/react/24/outline';
 import { MapPinIcon as MapPinSolid } from '@heroicons/react/24/solid';
-import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { SortableContext, rectSortingStrategy, verticalListSortingStrategy, type SortingStrategy } from '@dnd-kit/sortable';
 import { UserAvatar } from '@/components/ui';
 import { Highlight } from '@/components/ui/Highlight';
 import { GroupPicture } from './GroupPicture';
@@ -24,6 +24,7 @@ import { pinFirst } from '@/lib/arrange-core';
 import { V2AppPill, V2Button, V2Card, V2DragHint, V2Grid, V2Grip, V2Item, V2List, V2Status, type V2CardMenuItem, type V2Tone } from './V2Bits';
 import { syncWords, useV2Sync, type V2Sync } from './V2Sync';
 import { SyncHistoryPopup } from '@/components/user/SyncHistoryButton';
+import { ProfileOwnerPill, type ProfileOwner } from '@/components/user/ProfileOwnerPill';
 
 export type V2Person = {
   id: string;
@@ -34,6 +35,8 @@ export type V2Person = {
   colorIndex?: number;
   appLabel: string;
   appColor: string;
+  /** On a separated profile: whose profile it is. */
+  profileOwner?: ProfileOwner | null;
   groups: string[];
   status: 'active' | 'expired' | 'pending';
   connectionError?: string | null;
@@ -91,6 +94,8 @@ type Props = {
   onToggleSelect?: (id: string) => void;
   /** Pinned people sit first in their group. */
   pins: { isPinned: (id: string) => boolean; toggle: (id: string) => void; pinned: string[] };
+  /** How a drag list's cards slide while dragging, from its keys (lib/pinnedMove.ts), so they land where they were shown. */
+  strategyFor?: (keys: string[]) => SortingStrategy;
 };
 
 export const NO_GROUP_KEY = 'g:none';
@@ -117,7 +122,7 @@ function SignInPill({ p, onFix }: { p: V2Person; onFix: (p: V2Person) => void })
   );
 }
 
-export function PeopleV2({ people, groups, arrange, peopleArrange, view, watching, syncing, onSync, onFix, onReloadAddons, onImportAddons, onToggleActive, onDelete, selecting = false, selectedIds, onToggleSelect, pins }: Props) {
+export function PeopleV2({ people, groups, arrange, peopleArrange, view, watching, syncing, onSync, onFix, onReloadAddons, onImportAddons, onToggleActive, onDelete, selecting = false, selectedIds, onToggleSelect, pins, strategyFor }: Props) {
   const router = useRouter();
   // Sync history, opened from a card's ⋯ menu: it points at that ⋯.
   const [historyFor, setHistoryFor] = useState<V2Person | null>(null);
@@ -225,7 +230,7 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
               ? <p className="text-sm text-muted py-2">Everyone in this group is hidden on this page.</p>
               : view === 'grid'
                 ? (
-                  <SortableContext items={members.map((p) => p.id)} strategy={rectSortingStrategy}>
+                  <SortableContext items={members.map((p) => p.id)} strategy={strategyFor?.(members.map((p) => p.id)) ?? rectSortingStrategy}>
                     <V2Grid stretch={{ arrange: arrange, id: key }}>
                       {members.map((p) => (
                         <PersonTile key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} onFix={onFix} onSync={onSync} />
@@ -234,7 +239,7 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
                   </SortableContext>
                 )
                 : (
-                  <SortableContext items={members.map((p) => p.id)} strategy={verticalListSortingStrategy}>
+                  <SortableContext items={members.map((p) => p.id)} strategy={strategyFor?.(members.map((p) => p.id)) ?? verticalListSortingStrategy}>
                     <V2List>
                       {members.map((p) => (
                         <PersonRow key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} onFix={onFix} />
@@ -289,7 +294,7 @@ function usePersonStatus(p: V2Person, watching: string | undefined, syncing: boo
 function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, onSync }: CardParts) {
   const st = usePersonStatus(p, watching, syncing);
   return (
-    <V2Item view="card" {...itemProps} className={`h-full ${itemProps.className ?? ''}`}>
+    <V2Item view="card" {...itemProps} working={syncing} className={`h-full ${itemProps.className ?? ''}`}>
       {/* Phones: swipe the card to the left for Sync and Open. */}
       <SwipeActions
         actions={[
@@ -304,8 +309,9 @@ function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, o
           <UserAvatar userId={p.id} name={p.name} email={p.email} colorIndex={p.colorIndex} src={p.avatarUrl || undefined} useGravatar={p.useGravatar} size="lg" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0"><span className="text-[17px] font-semibold text-default break-words min-w-0"><Highlight text={p.name} /></span>{pinMark}</div>
-            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+            <div className="mt-1 flex items-center gap-1.5 flex-wrap min-w-0">
               <V2AppPill label={p.appLabel} color={p.appColor} />
+              {p.profileOwner && <ProfileOwnerPill owner={p.profileOwner} name={p.name} look="v2" insideLink linked={!itemProps.selecting} />}
               {p.connectionError && <SignInPill p={p} onFix={onFix} />}
             </div>
           </div>
@@ -327,13 +333,14 @@ function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, o
 function PersonRow({ p, watching, syncing, itemProps, action, pinMark, onFix }: CardParts) {
   const st = usePersonStatus(p, watching, syncing);
   return (
-    <V2Item view="row" {...itemProps}>
+    <V2Item view="row" {...itemProps} working={syncing}>
       <UserAvatar userId={p.id} name={p.name} email={p.email} colorIndex={p.colorIndex} src={p.avatarUrl || undefined} useGravatar={p.useGravatar} size="md" />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
-          <b className="text-default truncate"><Highlight text={p.name} /></b>
+          <b className="fx-name text-default truncate"><Highlight text={p.name} /></b>
           {pinMark}
           <V2AppPill label={p.appLabel} color={p.appColor} />
+          {p.profileOwner && <ProfileOwnerPill owner={p.profileOwner} name={p.name} look="v2" insideLink linked={!itemProps.selecting} />}
           {p.connectionError && <SignInPill p={p} onFix={onFix} />}
         </div>
         <div className="text-muted text-[12.5px] truncate" title={st.lineTitle}>{st.line}</div>

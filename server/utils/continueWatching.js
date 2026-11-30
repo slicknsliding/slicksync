@@ -21,9 +21,11 @@ const { fetchMetadata } = require('./notify')
 const { buildStremioLinks, buildNuvioAppUrl } = require('./appLinks')
 const { profileName, latestProfileLabels } = require('./profileLabels')
 
-/** A Nuvio card's profile: the one its history row says watched that title. */
+const isStremio = (providerType) => (providerType || 'stremio') === 'stremio'
+
+/** A Nuvio or Stremio card's profile: the one its history row says watched that title. */
 function profileOf(user, row) {
-  const name = user.providerType === 'nuvio' ? profileName(row.profileLabel) : null
+  const name = user.providerType === 'nuvio' || isStremio(user.providerType) ? profileName(row.profileLabel) : null
   return name ? { profileLabel: name } : {}
 }
 
@@ -470,6 +472,15 @@ async function computeContinueWatching(prisma, accountId, limit = 8, onlyUserId 
     try {
       const latest = await latestProfileLabels(prisma, accountIdValue, unnamed)
       for (const e of merged) if (e.providerType === 'nuvio' && !e.profileLabel && latest.has(e.userId)) e.profileLabel = latest.get(e.userId)
+    } catch { /* the cards show without it */ }
+  }
+  // A Stremio card with no profile on its row was watched on the main
+  // profile: named only when that account has other profiles to tell apart.
+  const mainOnes = [...new Set(merged.filter((e) => isStremio(e.providerType) && !e.profileLabel).map((e) => e.userId))]
+  if (mainOnes.length) {
+    try {
+      const names = await require('./stremioProfiles').mainProfileNames(prisma, accountIdValue, mainOnes)
+      for (const e of merged) if (isStremio(e.providerType) && !e.profileLabel && names.has(e.userId)) e.profileLabel = names.get(e.userId)
     } catch { /* the cards show without it */ }
   }
   return merged

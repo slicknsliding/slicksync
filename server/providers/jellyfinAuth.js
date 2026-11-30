@@ -80,6 +80,28 @@ function personalAddressCode(serverUrl) {
 }
 
 /**
+ * The address one AIOStreams configuration's sign-ins share - its plain
+ * `<instance>/jellyfin` - for each of the addresses AIOStreams hands out for
+ * it: the plain one, the sign-in picker (`/jellyfin/<uuid>/<encrypted
+ * password>`, a new encryption each time it is shown), the alias picker
+ * (`/jellyfin/u/<alias>`) and personal ones (`/jellyfin/p/<code>`).
+ * AIOStreams numbers a person the same on all of them, and the number is made
+ * from the configuration's UUID, so a user id at this address is one person
+ * whichever of them they used. Null for any other address (an AIOMetadata
+ * address names its configuration in one part and is its own).
+ */
+const AIO_SIGN_IN_PATH = /^(.*?\/jellyfin)(?:\/u\/[^/]+|\/p\/[a-z0-9]{10,32}|\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/eyJ[^/]*)?\/?$/i
+function aioConfigAddress(serverUrl) {
+  try {
+    const url = new URL(serverUrl)
+    const m = AIO_SIGN_IN_PATH.exec(url.pathname)
+    return m ? `${url.origin}${m[1]}` : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Which address to keep for someone who just signed in at `usedUrl` while
  * `storedUrl` is what they were added with. A household address is never
  * swapped for a personal one (it would die with the next new code) and a
@@ -387,9 +409,20 @@ function displayServer(serverUrl) {
  * A server answering on another port or under another path is another server,
  * so those are part of the identity - but only when they are not the default,
  * which keeps the identity of every server at a plain address as it always
- * was. A path is kept as a short hash: it can name a configuration.
+ * was. A path is kept as a short hash: it can name a configuration. Every
+ * sign-in address of one AIOStreams configuration counts as its plain one
+ * (aioConfigAddress), so a person is the same whichever they used.
  */
 function identityEmail(serverUrl, userId) {
+  return exactIdentityEmail(aioConfigAddress(serverUrl) || serverUrl, userId)
+}
+
+/**
+ * The identity of exactly the address given. Before AIOStreams' addresses
+ * counted as one, an account made at a picker or alias address was keyed by
+ * this; public sign-in still finds those (routes/publicAuth.js).
+ */
+function exactIdentityEmail(serverUrl, userId) {
   let host = 'jellyfin'
   let extra = ''
   try {
@@ -431,6 +464,8 @@ module.exports = {
   signOut,
   displayServer,
   identityEmail,
+  exactIdentityEmail,
+  aioConfigAddress,
   legacyIdentityEmail,
   restrictsPrivateAddresses,
   guardedFetch,

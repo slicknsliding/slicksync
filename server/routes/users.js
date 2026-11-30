@@ -270,6 +270,9 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       // How many profiles each Stremio account has, so the Users page knows
       // which sign-ins get a Stremio profiles card.
       const stremioProfileCounts = await require('../utils/stremioProfiles').profileCounts(prisma, getAccountId(req)).catch(() => new Map())
+      // A separated profile's pill says whose profile it is.
+      const { profileMainOf } = require('../utils/nuvioProfiles')
+      const ownerSummary = (main) => (main ? { id: main.id, username: main.username } : null)
 
       // Transform data for frontend compatibility
       const transformedUsers = await Promise.all(users.map(async (user) => {
@@ -307,6 +310,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
           nuvioProfileId: user.nuvioProfileId ?? 1,
           stremioProfileId: user.stremioProfileId || null,
           stremioProfiles: user.stremioAccountId && !user.stremioProfileId ? (stremioProfileCounts.get(user.stremioAccountId) || 0) : 0,
+          profileOwner: ownerSummary(profileMainOf(user, users)),
           ...jellyfinSummary(user),
           secondaryProviderType: secondaryProviderByUserId.get(user.id) || null,
           providerConnectionError: user.providerConnectionError || null,
@@ -3179,6 +3183,15 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
         console.warn(`[users] last seen failed for ${id}:`, error.message)
       }
 
+      // A separated profile's pill says whose profile it is.
+      let profileOwner = null
+      try {
+        const main = await require('../utils/nuvioProfiles').loadProfileMain(prisma, getAccountId(req), user)
+        if (main) profileOwner = { id: main.id, username: main.username }
+      } catch (error) {
+        console.warn(`[users] profile owner lookup failed for ${id}:`, error.message)
+      }
+
       // Transform for frontend
       // The address sync itself uses (utils/ownAddress.js).
       const traxBase = await require('../utils/ownAddress').publicBase(prisma, getAccountId(req)).catch(() => '')
@@ -3190,6 +3203,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
         providerType: user.providerType || 'stremio',
         nuvioProfileId: user.nuvioProfileId ?? 1,
         stremioProfileId: user.stremioProfileId || null,
+        profileOwner,
         ...jellyfinSummary(user),
         hasStremioConnection: !!user.stremioAuthKey,
         status: user.isActive ? 'active' : 'inactive',

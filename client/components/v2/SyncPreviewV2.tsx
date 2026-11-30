@@ -9,6 +9,7 @@
 import { useState, type ReactNode } from 'react';
 import { CheckCircleIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { UserAvatar } from '@/components/ui/UserAvatar';
+import { Glide } from '@/components/ui/Glide';
 
 type Entry = { name: string; transportUrl: string };
 
@@ -161,11 +162,11 @@ export function SyncPreviewV2Body({ person, loading, error, ready, added, remove
               </span>
             )}
           </button>
-          {showStay && (
+          <Glide open={showStay}>
             <ul className="pb-2 space-y-1">
               {stay.map((a) => <li key={a.transportUrl} className="text-sm pl-6 truncate">{a.name}</li>)}
             </ul>
-          )}
+          </Glide>
         </div>
       )}
 

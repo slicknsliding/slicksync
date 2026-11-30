@@ -9,6 +9,7 @@ import { useMenuArrangement } from '@/lib/arrange';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { ADMIN_MENU, arrangeMenu, menuIsArranged } from '@/lib/adminMenu';
 import { orderKeys, type MenuArrangement } from '@/lib/arrange-core';
+import { showResetWithUndo } from '@/components/ui/undoToast';
 
 function Segment<T extends string | number>({ label, value, options, onChange, disabled, note }: {
   label: string;
@@ -77,7 +78,12 @@ export function MenuArranger({ topNavi }: { topNavi: boolean }) {
             Move pages into your order. Hidden pages go into a More menu, or leave the menu if you turn More off; they still open from search. The bar changes as you go, and the Original sidebar follows the same order.
           </p>
         </div>
-        <button type="button" className="arrange-pill" disabled={isDefault} onClick={() => setMenu(() => ({}))}>Reset</button>
+        <button type="button" className="arrange-pill" disabled={isDefault} onClick={() => {
+          // Helpers → Undo after Reset.
+          const was = menu;
+          setMenu(() => ({}));
+          showResetWithUndo('Menu reset', 'The menu is back in its original order.', () => setMenu(() => was));
+        }}>Reset</button>
       </div>
 
       <ol className="mt-3 rounded-xl overflow-hidden" style={{ border: '1px solid var(--color-surface-border)' }}>

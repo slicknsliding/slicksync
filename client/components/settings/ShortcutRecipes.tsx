@@ -3,6 +3,7 @@
 import { Fragment, useState } from 'react';
 import { Card } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
+import { Glide } from '@/components/ui/Glide';
 import { ClipboardDocumentIcon, CheckIcon, DevicePhoneMobileIcon } from '@heroicons/react/24/outline';
 
 // iOS Shortcuts recipes with this instance's own address and key filled in.
@@ -118,7 +119,7 @@ export function ShortcutRecipes({ baseUrl, apiKey, bare = false }: { baseUrl?: s
                 </div>
                 <span className="text-xs text-subtle shrink-0">{isOpen ? 'Hide' : 'Show steps'}</span>
               </button>
-              {isOpen && (
+              <Glide open={isOpen}>
                 <div className="px-4 pb-4 space-y-3">
                   <ol className="list-decimal pl-5 space-y-1 text-xs text-default">
                     {r.steps.map((s, i) => <li key={i}>{s}</li>)}
@@ -148,7 +149,7 @@ export function ShortcutRecipes({ baseUrl, apiKey, bare = false }: { baseUrl?: s
                     <p className="text-xs text-warning">Generate an API key above first – the header needs it.</p>
                   )}
                 </div>
-              )}
+              </Glide>
             </div>
           );
         })}

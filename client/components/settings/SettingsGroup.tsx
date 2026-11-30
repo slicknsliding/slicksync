@@ -1,10 +1,13 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
-import { ChevronRightIcon, SparklesIcon, Bars3Icon, PlayIcon, RectangleStackIcon } from '@heroicons/react/24/outline';
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import { ChevronRightIcon, SparklesIcon, Bars3Icon, PlayIcon, RectangleStackIcon, CursorArrowRaysIcon } from '@heroicons/react/24/outline';
 import { EFFECTS } from '@/lib/effects';
 import { arrangeMenu } from '@/lib/adminMenu';
 import { useDensity, useEffectChoices, useMenuArrangement, useMotionChoice, useNowPlayingProgress, useNowPlayingWho } from '@/lib/arrange';
+import { useMenuHighlight } from '@/lib/menuHighlight';
+import { menuHighlightSummary } from '@/components/settings/MenuHighlightSection';
+import { Glide } from '@/components/ui/Glide';
 
 // Settings → Themes → Layout: its long run of rows sits in named groups that
 // are folded when the page opens. The whole strip is the button. Which ones
@@ -20,7 +23,7 @@ function readOpen(): string[] {
   } catch { return []; }
 }
 
-export function SettingsGroup({ id, icon, title, summary, count, v2 = false, children }: {
+export function SettingsGroup({ id, icon, title, summary, count, v2 = false, bodyStyle, children }: {
   id: string;
   icon: ReactNode;
   title: string;
@@ -28,6 +31,7 @@ export function SettingsGroup({ id, icon, title, summary, count, v2 = false, chi
   summary: string;
   count: number;
   v2?: boolean;
+  bodyStyle?: CSSProperties;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(() => typeof window !== 'undefined' && readOpen().includes(id));
@@ -50,9 +54,9 @@ export function SettingsGroup({ id, icon, title, summary, count, v2 = false, chi
         <span className="set-fold-count">{count} settings</span>
         <ChevronRightIcon className="set-fold-chev w-4 h-4" />
       </button>
-      <div className={`set-fold-body${v2 ? ' divide-y' : ''}`} data-fold-body="" hidden={!open} style={{ borderColor: 'var(--color-surface-border)' }}>
+      <Glide keep open={open} className={`set-fold-body${v2 ? ' divide-y' : ''}`} data-fold-body="" style={{ borderColor: 'var(--color-surface-border)', ...bodyStyle }}>
         {children}
-      </div>
+      </Glide>
     </div>
   );
 }
@@ -71,6 +75,18 @@ export function EffectsGroup({ v2, children }: GroupProps) {
   const how = motion === 'reduced' ? 'Motion reduced' : motion === 'full' ? 'Full motion' : 'Motion follows the device';
   return (
     <SettingsGroup id="effects" v2={v2} icon={<SparklesIcon className="w-5 h-5" />} title="Effects and motion" summary={`${how} · ${on} of ${EFFECTS.length} effects on`} count={EFFECTS.length + 1}>
+      {children}
+    </SettingsGroup>
+  );
+}
+
+// Its tiles and pickers are wide, so they get the whole width of the group.
+const WIDE_BODY: CSSProperties = { padding: '14px 16px 18px' };
+
+export function MenuHighlightGroup({ v2, children }: GroupProps) {
+  const [mh] = useMenuHighlight();
+  return (
+    <SettingsGroup id="menuHighlight" v2={v2} icon={<CursorArrowRaysIcon className="w-5 h-5" />} title="Menu highlight" summary={menuHighlightSummary(mh)} count={7} bodyStyle={WIDE_BODY}>
       {children}
     </SettingsGroup>
   );
@@ -99,7 +115,7 @@ export function WatchGroup({ v2, children }: GroupProps) {
 export function PagesGroup({ v2, grid, children }: GroupProps & { grid: boolean }) {
   const { density } = useDensity();
   return (
-    <SettingsGroup id="pages" v2={v2} icon={<RectangleStackIcon className="w-5 h-5" />} title="Pages and cards" summary={`${density === 'compact' ? 'Compact' : 'Comfortable'} · ${grid ? 'grid' : 'list'}`} count={7}>
+    <SettingsGroup id="pages" v2={v2} icon={<RectangleStackIcon className="w-5 h-5" />} title="Pages and cards" summary={`${density === 'compact' ? 'Compact' : 'Comfortable'} · ${grid ? 'grid' : 'list'}`} count={12}>
       {children}
     </SettingsGroup>
   );

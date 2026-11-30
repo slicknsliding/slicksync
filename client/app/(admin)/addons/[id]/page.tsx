@@ -31,6 +31,7 @@ import {
   addonKind, healthSummary, type V2HealthCheck,
 } from '@/components/v2/AddonV2';
 import { toast, showToast } from '@/components/ui/Toast';
+import { WorkLine } from '@/components/ui/WorkLine';
 import {
   ArrowPathIcon,
   TrashIcon,
@@ -391,7 +392,7 @@ function SortableCatalogItem({ catalog, isSelected, onToggle }: { catalog: any; 
   } = useSortable({ id: key || '' });
 
   const style = {
-    transform: CSS.Transform.toString(transform),
+    transform: CSS.Translate.toString(transform),
     transition: isDragging ? 'none' : transition,
     zIndex: isDragging ? 100 : undefined,
     opacity: isDragging ? 0 : 1,
@@ -3214,6 +3215,7 @@ function AddonHealthHistorySection({ addonId }: { addonId: string }) {
 
   return (
     <Card padding="lg">
+      <WorkLine on={isChecking} />
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-rose-500/20">

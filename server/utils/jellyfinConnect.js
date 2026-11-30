@@ -77,6 +77,10 @@ function jellyfinFields(probe, login, encrypt, req) {
  * other one is still found.
  */
 function serverMatch(probe, login, aliases = []) {
+  // Every sign-in address of one AIOStreams configuration is the same server
+  // (jellyfinAuth.aioConfigAddress): its plain address, and everything under it.
+  const config = jfAuth.aioConfigAddress(probe.serverUrl)
+  const sameConfig = (base) => [{ jellyfinServerUrl: base }, { jellyfinServerUrl: { startsWith: `${base}/` } }]
   if (jfAuth.restrictsPrivateAddresses()) {
     const rest = /^https?:\/\/(.+)$/i.exec(String(probe.serverUrl || ''))?.[1]
     if (!rest) return { jellyfinServerUrl: probe.serverUrl }
@@ -85,10 +89,16 @@ function serverMatch(probe, login, aliases = []) {
     // device, and its sign-in just retired the token stored under the
     // spelling it was added with. Those rows are the ones to refresh.
     const spellings = [...new Set([rest, rest.toLowerCase()])]
-    return { OR: spellings.flatMap((r) => [{ jellyfinServerUrl: `https://${r}` }, { jellyfinServerUrl: `http://${r}` }]) }
+    const OR = spellings.flatMap((r) => [{ jellyfinServerUrl: `https://${r}` }, { jellyfinServerUrl: `http://${r}` }])
+    const configRest = config && config !== probe.serverUrl ? /^https?:\/\/(.+)$/i.exec(config)?.[1] : null
+    if (configRest) OR.push(...sameConfig(`https://${configRest}`), ...sameConfig(`http://${configRest}`))
+    else if (config) OR.push(...[`https://${rest}`, `http://${rest}`].map((u) => ({ jellyfinServerUrl: { startsWith: `${u}/` } })))
+    return { OR }
   }
   const urls = [...new Set([probe.serverUrl, ...aliases].filter(Boolean))]
-  return { OR: urls.map((u) => ({ jellyfinServerUrl: u })) }
+  const OR = urls.map((u) => ({ jellyfinServerUrl: u }))
+  if (config) OR.push(...sameConfig(config).filter((m) => !urls.includes(m.jellyfinServerUrl)))
+  return { OR }
 }
 
 /**
@@ -105,7 +115,9 @@ async function provenServerMatch(prisma, probe, login) {
     select: { jellyfinServerUrl: true },
   }).catch(() => [])
   const aliases = []
-  const others = [...new Set(rows.map((r) => r.jellyfinServerUrl).filter((u) => u && u !== probe.serverUrl))].slice(0, 10)
+  // Another sign-in address of the same AIOStreams configuration needs no asking (serverMatch has it).
+  const config = jfAuth.aioConfigAddress(probe.serverUrl)
+  const others = [...new Set(rows.map((r) => r.jellyfinServerUrl).filter((u) => u && u !== probe.serverUrl && !(config && jfAuth.aioConfigAddress(u) === config)))].slice(0, 10)
   for (const url of others) {
     try {
       const me = await jfAuth.currentUser(url, login.token, { timeoutMs: 5000 })

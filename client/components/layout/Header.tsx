@@ -106,6 +106,7 @@ export function Header({
             </div>
           ) : null}
           <TopbarActions
+            className="max-sm:ml-auto"
             activities={activities}
             inviteHistory={inviteHistory}
             taskHistory={taskHistory}

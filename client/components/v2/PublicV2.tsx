@@ -6,10 +6,11 @@
 // so there is no Classic choice: this is simply how they look. The pages keep
 // their own data, handlers and errors.
 
-import type { CSSProperties, ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, ClipboardIcon } from '@heroicons/react/24/outline';
 import { SlickSyncLogo } from '@/components/ui/SlickSyncLogo';
+import { useWrongEntry } from '@/lib/effects';
 
 /** The page: the app's background with the soft glow, the content centred in a narrow column (or a wide one). */
 export function PubFrame({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
@@ -184,7 +185,16 @@ export function PubOr() {
 
 /** A problem, in words, in the page's error colour. */
 export function PubError({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-center" role="alert" style={{ color: 'var(--color-error)' }}>{children}</p>;
+  // Effects → Wrong entry shake: the box the message is about (the one being typed in, else the last one in its form) shakes once and the message drops in.
+  const message = useRef<HTMLParagraphElement>(null);
+  const field = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const scope = message.current?.closest('form') ?? message.current?.parentElement;
+    const inputs = Array.from(scope?.querySelectorAll<HTMLInputElement>('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])') ?? []);
+    field.current = inputs.find((i) => i === document.activeElement) ?? inputs[inputs.length - 1] ?? null;
+  });
+  useWrongEntry(typeof children === 'string' ? children : 'error', field, message, true);
+  return <p ref={message} className="text-sm text-center" role="alert" style={{ color: 'var(--color-error)' }}>{children}</p>;
 }
 
 /** "Waiting for you to approve it…" with a dot that breathes. */

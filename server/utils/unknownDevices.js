@@ -27,6 +27,7 @@
 
 const { isPlayingConnection } = require('./proxyPlaying')
 const { isOpaqueStreamName, proxyDisplayTitle } = require('./proxyTitle')
+const { APOSTROPHES } = require('./titleMatch')
 
 const NEW_ADDRESS_GRACE_MS = 12 * 60 * 60 * 1000
 const EVIDENCE_WINDOW_MS = 60 * 24 * 60 * 60 * 1000
@@ -43,6 +44,7 @@ const imdbOf = (id) => /^tt\d+/.exec(String(id || ''))?.[0] || null
 function normalizeTitle(name) {
   return String(name || '')
     .toLowerCase()
+    .replace(APOSTROPHES, '')
     .replace(/\bs\d{1,2}e\d{1,3}\b.*$/i, '')
     .replace(/\(\d{4}\)/g, '')
     .replace(/\b(19|20)\d{2}\b/g, '')

@@ -44,6 +44,8 @@ export function Card({
       transition={{ type: 'spring', stiffness: 300, damping: 22 }}
       className={clsx(
         'rounded-2xl relative overflow-hidden ss-card',
+        // Rises by itself under a mouse (whileHover); Effects → Cards rise under the pointer only adds the shadow.
+        isInteractive && 'fx-rises',
         paddingStyles[padding],
         variant === 'bordered' && 'accent-border',
         !isAurora && (isNebula ? 'card-bg-nebula' : 'card-bg-plain'),

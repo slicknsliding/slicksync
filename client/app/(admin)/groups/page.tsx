@@ -12,6 +12,7 @@ import { StaggerContainer, StaggerItem } from '@/components/layout/PageContainer
 import { NebulaPageHeading, NebulaCompactStatCard, NEBULA_GLASS_CLASS, nebulaGlassStyle, NebulaGlassStripe } from '@/components/layout/NebulaTopbar';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { toast } from '@/components/ui/Toast';
+import { useSyncTitle } from '@/lib/tabTitle';
 import { api, Group, User } from '@/lib/api';
 import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { useDefaultViewMode } from '@/lib/viewMode';
@@ -26,6 +27,7 @@ import type { DragEndEvent } from '@dnd-kit/core';
 import { useVaultDrag } from '@/components/providers/VaultDragContext';
 import { usePageArrangement, usePageDesign, useSyncAllPreview } from '@/lib/arrange';
 import { CardsSkeleton } from '@/components/ui/Skeleton';
+import { WorkLine } from '@/components/ui/WorkLine';
 import { SyncAllPreview, type SyncAllPerson } from '@/components/ui/SyncAllPreview';
 import { ArmedFloat, findLinkTo, findMenuButton } from '@/components/ui/ArmedButton';
 import { showUndoable } from '@/components/ui/undoToast';
@@ -380,7 +382,9 @@ export default function GroupsPage() {
   const hasSelection = selectedIds.size > 0;
 
   // Sync All counts as it goes.
-  const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number } | null>(null);
+  const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number; worked: number } | null>(null);
+  // Helpers → Sync progress in the tab name.
+  useSyncTitle(syncAllAt);
   const syncAllPreview = useSyncAllPreview();
   const syncAllRef = useRef<HTMLButtonElement>(null);
   const [syncAllPreviewOpen, setSyncAllPreviewOpen] = useState(false);
@@ -390,7 +394,9 @@ export default function GroupsPage() {
       let success = 0;
       let done = 0;
       for (const id of groupIds) {
-        setSyncAllAt({ done, total: groupIds.length });
+        setSyncAllAt({ done, total: groupIds.length, worked: success });
+        // Whose turn it is: that card shows the working line.
+        setSyncingGroupIds(new Set([id]));
         try {
           await api.syncGroup(id);
           success++;
@@ -399,6 +405,8 @@ export default function GroupsPage() {
         }
         done++;
       }
+      // The final count, so the tab can say how it went.
+      if (groupIds.length) setSyncAllAt({ done, total: groupIds.length, worked: success });
       if (success > 0) {
         toast.success(`Synced ${success} group${success !== 1 ? 's' : ''} successfully`);
       }
@@ -409,6 +417,7 @@ export default function GroupsPage() {
     } finally {
       setIsSyncing(false);
       setSyncAllAt(null);
+      setSyncingGroupIds(new Set());
     }
   };
 
@@ -582,6 +591,7 @@ export default function GroupsPage() {
                             }}
                             focusable={isTV}
                             dragHandleProps={dragHandleProps}
+                            syncingNow={syncingGroupIds.has(group.id)}
                           />
                         </StaggerItem>
                           )}
@@ -658,7 +668,7 @@ export default function GroupsPage() {
                                     colorIndex={group.colorIndex ?? 0}
                                   />
                                   <div>
-                                    <p className="font-medium transition-colors group-hover:text-primary text-default truncate" style={{ maxWidth: '200px' }}>
+                                    <p className="fx-name font-medium transition-colors group-hover:text-primary text-default truncate" style={{ maxWidth: '200px' }}>
                                       {group.name}
                                     </p>
                                     <p className="text-sm text-muted truncate" style={{ maxWidth: '200px' }}>
@@ -903,8 +913,11 @@ function GroupCard({
   onToggleStatus,
   focusable = false,
   dragHandleProps,
+  syncingNow = false,
 }: {
   group: GroupDisplay;
+  /** Its turn in a Sync All. */
+  syncingNow?: boolean;
   isSelected: boolean;
   onToggleSelect: () => void;
   onDelete: () => void;
@@ -981,6 +994,7 @@ function GroupCard({
         onContextMenu={handleContextMenu}
         {...longPress}
       >
+        <WorkLine on={isSyncing || syncingNow} />
         <div className="flex items-center gap-2.5">
           {dragHandleProps && (
             <div

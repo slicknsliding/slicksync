@@ -18,6 +18,7 @@ import { useLongPress } from '@/lib/hooks/useLongPress';
 import { StretchHandle } from '@/components/ui/Arrange';
 import type { PageArrange } from '@/lib/arrange';
 import { useListEffect } from '@/lib/effects';
+import { WorkLine } from '@/components/ui/WorkLine';
 
 export type V2Tone = 'live' | 'ok' | 'good' | 'warn' | 'bad' | 'off';
 
@@ -345,6 +346,8 @@ export type V2ItemProps = {
   busy?: boolean;
   /** Arranging shows the grip and hides the ⋯. */
   arranging?: boolean;
+  /** The card's own work in progress shows as the working line along its top (a sync, a check). */
+  working?: boolean;
   /** Extra class on the card link or the row. */
   className?: string;
   /** Extra data for dnd-kit (a label for the layout's drag pill, say). */
@@ -355,7 +358,7 @@ export type V2ItemProps = {
 };
 
 function ItemInner(p: V2ItemProps & { sort?: ReturnType<typeof useSortable> }) {
-  const { href, view, items, menuLabel = 'More', selecting, selected, onToggle, busy, arranging, className = '', sort } = p;
+  const { href, view, items, menuLabel = 'More', selecting, selected, onToggle, busy, arranging, working, className = '', sort } = p;
   const [menu, setMenu] = useState<MenuState | null>(null);
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const suppress = useRef(false);
@@ -437,7 +440,7 @@ function ItemInner(p: V2ItemProps & { sort?: ReturnType<typeof useSortable> }) {
     : null;
 
   const dragStyle: CSSProperties = sort
-    ? { transform: CSS.Transform.toString(sort.transform), transition: sort.isDragging ? 'none' : sort.transition, zIndex: sort.isDragging ? 100 : undefined, isolation: 'isolate' }
+    ? { transform: CSS.Translate.toString(sort.transform), transition: sort.isDragging ? 'none' : sort.transition, zIndex: sort.isDragging ? 100 : undefined, isolation: 'isolate' }
     : {};
 
   if (view === 'row') {
@@ -448,10 +451,11 @@ function ItemInner(p: V2ItemProps & { sort?: ReturnType<typeof useSortable> }) {
           ref={sort?.setNodeRef as React.Ref<HTMLAnchorElement> | undefined}
           data-v2-item=""
           className={`v2-row ${className}`}
-          style={{ ...linkProps.style, ...dragStyle, ...(selected ? { background: 'var(--color-primary-muted)' } : {}), ...(sort?.isDragging ? { boxShadow: '0 0 0 2px var(--color-primary)', background: 'var(--color-surface)' } : {}) }}
+          style={{ ...linkProps.style, position: 'relative', ...dragStyle, ...(selected ? { background: 'var(--color-primary-muted)' } : {}), ...(sort?.isDragging ? { boxShadow: '0 0 0 2px var(--color-primary)', background: 'var(--color-surface)' } : {}) }}
           onPointerDown={mouseDown}
         >
           {p.children}
+          <WorkLine on={!!working} />
           {menuButton}
           {menuNode}
         </Link>
@@ -473,6 +477,7 @@ function ItemInner(p: V2ItemProps & { sort?: ReturnType<typeof useSortable> }) {
         onPointerDown={mouseDown}
       >
         <Link {...linkProps} className={`v2-link h-full ${className}`}>{p.children}</Link>
+        <WorkLine on={!!working} />
         {menuButton && <div className="absolute" style={{ top: 12, right: 10 }}>{menuButton}</div>}
         {menuNode}
       </div>

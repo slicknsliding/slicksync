@@ -51,10 +51,17 @@ const EDITION_WORDS = new Set([
 // ...and at least one of these, so "the" alone is not an edition.
 const EDITION_ANCHORS = new Set(['extended', 'cut', 'unrated', 'uncut', 'theatrical', 'imax', 'remastered', 'remaster', 'restored', 'restoration', 'edition', 'redux', 'criterion', 'version'])
 
-/** Lowercase, year and punctuation dropped. "Obsession (2025)" -> "obsession". */
+// Straight and curly apostrophes, and the modifier letter some names use.
+const APOSTROPHES = /['‘’ʼ]/g
+
+/**
+ * Lowercase, year and punctuation dropped. "Obsession (2025)" -> "obsession".
+ * An apostrophe joins its word ("Dog's" -> "dogs"): stream names often leave it out.
+ */
 function normalizeTitle(name) {
   return (name || '')
     .toLowerCase()
+    .replace(APOSTROPHES, '')
     .replace(/\(\d{4}\)/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
@@ -116,4 +123,4 @@ function pairMatches(proxy, item) {
   return (proxy.titles || []).some((t) => sameTitle(t, item.name, { series }))
 }
 
-module.exports = { normalizeTitle, titleCore, sameTitle, pairMatches, isImdbId }
+module.exports = { normalizeTitle, titleCore, sameTitle, pairMatches, isImdbId, APOSTROPHES }

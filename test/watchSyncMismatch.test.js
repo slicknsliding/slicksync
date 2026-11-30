@@ -121,6 +121,15 @@ test('a title saved under its id only still counts as tracked', async () => {
   assert.equal(db.raised.length, 0)
 })
 
+test('a film recorded with an apostrophe the stream left out counts as tracked', async () => {
+  const db = fakePrisma({
+    streams: [stream('A Dogs Perfect Christmas (2026)', null)],
+    movies: [{ accountId: 'acc', itemName: "A Dog’s Perfect Christmas", itemId: 'tt38515310', watchedAt: ago(30) }],
+  })
+  await checkWatchSyncMismatch(db.prisma, 'acc', [])
+  assert.equal(db.raised.length, 0)
+})
+
 test('a stream that ended within the last half hour is left to settle', async () => {
   const db = fakePrisma({ streams: [stream('Carrie S01E05', 'tt11540908', 10)] })
   await checkWatchSyncMismatch(db.prisma, 'acc', [])

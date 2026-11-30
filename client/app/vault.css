@@ -26,8 +26,11 @@
 .vault-used-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--color-text); background: var(--color-surface-hover); border: 1px solid var(--color-surface-border); }
 .vault-used-chip:hover { border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-surface-border)); }
 /* Search across the whole Vault, and the "Needs a look" chip beside it. */
-.vault-search { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 180px; height: 42px; padding: 0 14px; border-radius: 999px; background: var(--color-surface); border: 1px solid var(--color-surface-border); color: var(--color-text-muted); }
+.vault-search { display: flex; align-items: center; gap: 10px; flex: 0 1 360px; min-width: 180px; height: 42px; padding: 0 14px; border-radius: 999px; background: var(--color-surface); border: 1px solid var(--color-surface-border); color: var(--color-text-muted); }
 .vault-search:focus-within { border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-surface-border)); }
 .vault-search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; font-size: 15px; color: var(--color-text); }
 .vault-need { height: 42px; padding: 0 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; white-space: nowrap; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-surface-border); }
 .vault-need.on { color: #fff; background: var(--color-primary); border-color: transparent; }
+/* See all and Needs a look sit together at the right end; on a phone the search takes the row and they wrap under it. */
+.vault-see-all { margin-left: auto; }
+@media (max-width: 639px) { .vault-search { flex: 1 1 100%; } }

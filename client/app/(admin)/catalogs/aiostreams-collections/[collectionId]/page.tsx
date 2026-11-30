@@ -83,7 +83,7 @@ function TitleTile({ t, onOpen, onRemove, menuOpen, onMenuOpenChange }: {
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition: isDragging ? 'none' : transition, zIndex: isDragging ? 50 : undefined }}
+      style={{ transform: CSS.Translate.toString(transform), transition: isDragging ? 'none' : transition, zIndex: isDragging ? 50 : undefined }}
       className={`relative group ${isDragging ? 'opacity-50' : ''}`}
       {...attributes}
       {...listeners}

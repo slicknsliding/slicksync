@@ -5,6 +5,7 @@
 // and Reset. The choice itself lives in lib/menuHighlight.tsx.
 
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { showResetWithUndo } from '@/components/ui/undoToast';
 import { ArrowPathIcon, CheckIcon, InformationCircleIcon, PlayIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import {
   useMenuHighlight, menuHighlightFxMarkup, MH_FILLS, MH_EDGES, MH_DEFAULT, MH_WARM_GRADIENT,
@@ -36,6 +37,14 @@ const COLOURS: { id: MenuHighlight['colour']; name: string; c: string; dark: boo
   { id: 'amber', name: 'Amber', c: '#fbbf24', dark: true },
   { id: 'pink', name: 'Pink', c: '#f472b6', dark: false },
 ];
+
+/** What it is set to, for its folded row: "Aurora · warm to cool", "Soft · theme accent". */
+export function menuHighlightSummary(mh: MenuHighlight) {
+  const colour = mh.style === 'aurora' && mh.aucolours === 'warm' ? 'Warm to cool'
+    : mh.colour === 'custom' ? 'Custom color'
+    : COLOURS.find((c) => c.id === mh.colour)?.name || 'Theme accent';
+  return `${STYLES[mh.style][0]} · ${colour.toLowerCase()}`;
+}
 
 const MUTED = 'var(--color-text-muted)';
 const BORDER = 'var(--color-surface-border)';
@@ -335,7 +344,13 @@ export function MenuHighlightSettings() {
           <p className="m-0 text-[13px] leading-[1.5] text-muted max-w-[420px]">Orbit and Aurora move only on the option you are on, and stand still if your device asks for less motion. Saved to your account, so it follows you to every device.</p>
           <button
             type="button"
-            onClick={() => set(null)}
+            onClick={() => {
+              // Helpers → Undo after Reset: only a highlight that was changed has anything to go back from.
+              const was = mh;
+              const changed = JSON.stringify(was) !== JSON.stringify(MH_DEFAULT);
+              set(null);
+              if (changed) showResetWithUndo('Menu highlight reset', 'The highlight is back to the default look.', () => set(was));
+            }}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[10px] text-[13px] font-medium text-default cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             style={{ border: `1px solid ${BORDER}`, background: 'var(--color-bg-subtle)' }}
           >

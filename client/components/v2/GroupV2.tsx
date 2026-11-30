@@ -89,7 +89,7 @@ function AddonTile({ addon, onRemove }: { addon: Addon; onRemove: (id: string) =
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition: isDragging ? 'none' : transition, zIndex: isDragging ? 100 : undefined, isolation: 'isolate' }}
+      style={{ transform: CSS.Translate.toString(transform), transition: isDragging ? 'none' : transition, zIndex: isDragging ? 100 : undefined, isolation: 'isolate' }}
       className={`${TILE}${isDragging ? ' shadow-lg ring-2 ring-primary' : ''}`}
     >
       <span {...attributes} {...listeners} style={{ touchAction: 'none' }} aria-label={`Drag ${addon.name || 'addon'} to reorder`} title="Drag to reorder" className="shrink-0 cursor-grab active:cursor-grabbing p-1 rounded text-subtle">

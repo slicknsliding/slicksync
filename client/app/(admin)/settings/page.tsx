@@ -11,6 +11,8 @@ import { copyToClipboard } from '@/lib/clipboard';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { api, SyncSettings, AccountStats, PushDevice, PasskeyRow } from '@/lib/api';
 import { toast, showToast } from '@/components/ui/Toast';
+import { showResetWithUndo } from '@/components/ui/undoToast';
+import { PasteButton } from '@/components/ui/PasteButton';
 import { beginSave, SavedTick } from '@/lib/savedTick';
 import { VaultAlertSwitches } from '@/components/settings/VaultAlertSwitches';
 import { joinNames } from '@/lib/sharedConfig';
@@ -1083,8 +1085,8 @@ export default function SettingsPage() {
 
   const handleReset = async () => {
     setIsResetModalOpen(false);
-    // Reset to defaults
-    setSyncSettings({
+    // Reset to defaults, with Undo for a few seconds (Undo after Reset).
+    const defaults: Partial<SyncSettings> = {
       mode: 'normal',
       safe: true,
       useCustomFields: false,
@@ -1103,29 +1105,20 @@ export default function SettingsPage() {
       notifyOnMosaic: false,
       notifyDigestEnabled: false,
       notifyDigestFrequency: 'daily',
-    });
+    };
+    // What Undo puts back: the same settings as they were a moment ago.
+    const was = Object.fromEntries(Object.keys(defaults).map((k) => [k, syncSettings[k as keyof SyncSettings]])) as Partial<SyncSettings>;
+    setSyncSettings((prev) => ({ ...prev, ...defaults }));
     try {
-      await api.updateSyncSettings({
-        mode: 'normal',
-        safe: true,
-        useCustomFields: false,
-        webhookUrl: '',
-        notifyOnActivity: false,
-        notifyOnSync: false,
-        notifyOnInvite: false,
-        notifyOnVault: false,
-        notifyOnAddonHealth: false,
-        notifyOnNewDevice: false,
-        notifyOnBackup: false,
-        notifyOnProxyHealth: false,
-        notifyOnConnectionHealth: true,
-        notifyOnUpdateAvailable: false,
-        notifyOnRecoveryKitStale: false,
-        notifyOnMosaic: false,
-        notifyDigestEnabled: false,
-        notifyDigestFrequency: 'daily',
+      await api.updateSyncSettings(defaults);
+      showResetWithUndo('Settings reset', 'Sync and notification settings are back to their defaults.', async () => {
+        setSyncSettings((prev) => ({ ...prev, ...was }));
+        try {
+          await api.updateSyncSettings(was);
+        } catch (e) {
+          toast.error(e instanceof Error && e.message ? e.message : 'Failed to put the settings back');
+        }
       });
-      toast.success('Settings reset to defaults');
     } catch (e: any) {
       toast.error(e.message || 'Failed to reset settings');
     }
@@ -2109,6 +2102,7 @@ export default function SettingsPage() {
                       spellCheck={false}
                       className="input-base w-full px-3 py-2 pr-10 text-sm"
                     />
+                    <PasteButton value={aiApiKey} right={aiConfigured ? 40 : 8} />
                     {aiConfigured && (
                       <button
                         type="button"
@@ -2180,16 +2174,19 @@ export default function SettingsPage() {
                 <p className="text-xs text-muted mb-2">
                   Enables the cast/crew deep-dive — click any actor in a title's detail popup to see everything else they're in. Get a free key at themoviedb.org → Settings → API. Leave blank to keep the feature off.
                 </p>
-                <input
-                  type="text"
-                  value={syncSettings.tmdbApiKey || ''}
-                  onChange={(e) => setSyncSettings(prev => ({ ...prev, tmdbApiKey: e.target.value }))}
-                  onBlur={async () => { await handleSaveSetting('tmdbApiKey' as keyof SyncSettings, syncSettings.tmdbApiKey); checkSingleKey('tmdb', syncSettings.tmdbApiKey); }}
-                  placeholder="TMDb API key"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="input-base w-full px-3 py-2 text-sm"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={syncSettings.tmdbApiKey || ''}
+                    onChange={(e) => setSyncSettings(prev => ({ ...prev, tmdbApiKey: e.target.value }))}
+                    onBlur={async () => { await handleSaveSetting('tmdbApiKey' as keyof SyncSettings, syncSettings.tmdbApiKey); checkSingleKey('tmdb', syncSettings.tmdbApiKey); }}
+                    placeholder="TMDb API key"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="input-base w-full px-3 py-2 text-sm"
+                  />
+                  <PasteButton value={syncSettings.tmdbApiKey || ''} />
+                </div>
                 <BackupKeyField
                   field="tmdbApiKeyBackup"
                   value={syncSettings.tmdbApiKeyBackup || ''}
@@ -2225,16 +2222,19 @@ export default function SettingsPage() {
                 <p className="text-xs text-muted mb-2">
                   Enables importing an MDBList list into Lists. Get a free key at mdblist.com → Preferences → API Access. Leave blank to keep list import to TMDb lists only.
                 </p>
-                <input
-                  type="text"
-                  value={syncSettings.mdblistApiKey || ''}
-                  onChange={(e) => setSyncSettings(prev => ({ ...prev, mdblistApiKey: e.target.value }))}
-                  onBlur={async () => { await handleSaveSetting('mdblistApiKey' as keyof SyncSettings, syncSettings.mdblistApiKey); checkSingleKey('mdblist', syncSettings.mdblistApiKey); }}
-                  placeholder="MDBList API key"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="input-base w-full px-3 py-2 text-sm"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={syncSettings.mdblistApiKey || ''}
+                    onChange={(e) => setSyncSettings(prev => ({ ...prev, mdblistApiKey: e.target.value }))}
+                    onBlur={async () => { await handleSaveSetting('mdblistApiKey' as keyof SyncSettings, syncSettings.mdblistApiKey); checkSingleKey('mdblist', syncSettings.mdblistApiKey); }}
+                    placeholder="MDBList API key"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="input-base w-full px-3 py-2 text-sm"
+                  />
+                  <PasteButton value={syncSettings.mdblistApiKey || ''} />
+                </div>
                 <BackupKeyField
                   field="mdblistApiKeyBackup"
                   value={syncSettings.mdblistApiKeyBackup || ''}
@@ -2271,16 +2271,19 @@ export default function SettingsPage() {
                 <p className="text-xs text-muted mb-2">
                   Upgrades posters everywhere to rating-embedded art from RatingPosterDB, when Poster ratings (in SlickTrax above) is also on. The free key works fine. Get one at ratingposterdb.com → API Key. Leave blank to keep today's posters.
                 </p>
-                <input
-                  type="text"
-                  value={syncSettings.rpdbApiKey || ''}
-                  onChange={(e) => setSyncSettings(prev => ({ ...prev, rpdbApiKey: e.target.value }))}
-                  onBlur={async () => { await handleSaveSetting('rpdbApiKey' as keyof SyncSettings, syncSettings.rpdbApiKey); invalidatePersonalFeatures(); checkSingleKey('rpdb', syncSettings.rpdbApiKey); }}
-                  placeholder="RPDB API key"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="input-base w-full px-3 py-2 text-sm"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={syncSettings.rpdbApiKey || ''}
+                    onChange={(e) => setSyncSettings(prev => ({ ...prev, rpdbApiKey: e.target.value }))}
+                    onBlur={async () => { await handleSaveSetting('rpdbApiKey' as keyof SyncSettings, syncSettings.rpdbApiKey); invalidatePersonalFeatures(); checkSingleKey('rpdb', syncSettings.rpdbApiKey); }}
+                    placeholder="RPDB API key"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="input-base w-full px-3 py-2 text-sm"
+                  />
+                  <PasteButton value={syncSettings.rpdbApiKey || ''} />
+                </div>
                 <BackupKeyField
                   field="rpdbApiKeyBackup"
                   value={syncSettings.rpdbApiKeyBackup || ''}
@@ -2317,16 +2320,19 @@ export default function SettingsPage() {
                 <p className="text-xs text-muted mb-2">
                   Adds Rotten Tomatoes/Metacritic ratings. Get a free key at omdbapi.com/apikey.aspx. Paste just the key itself, not the test URL OMDb's confirmation email shows (the one starting "http://www.omdbapi.com/?i=..."). Leave blank to use the server's own key, if one is configured.
                 </p>
-                <input
-                  type="text"
-                  value={syncSettings.omdbApiKey || ''}
-                  onChange={(e) => setSyncSettings(prev => ({ ...prev, omdbApiKey: e.target.value }))}
-                  onBlur={async () => { await handleSaveSetting('omdbApiKey' as keyof SyncSettings, syncSettings.omdbApiKey); checkSingleKey('omdb', syncSettings.omdbApiKey); }}
-                  placeholder="OMDb API key"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="input-base w-full px-3 py-2 text-sm"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={syncSettings.omdbApiKey || ''}
+                    onChange={(e) => setSyncSettings(prev => ({ ...prev, omdbApiKey: e.target.value }))}
+                    onBlur={async () => { await handleSaveSetting('omdbApiKey' as keyof SyncSettings, syncSettings.omdbApiKey); checkSingleKey('omdb', syncSettings.omdbApiKey); }}
+                    placeholder="OMDb API key"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="input-base w-full px-3 py-2 text-sm"
+                  />
+                  <PasteButton value={syncSettings.omdbApiKey || ''} />
+                </div>
                 <BackupKeyField
                   field="omdbApiKeyBackup"
                   value={syncSettings.omdbApiKeyBackup || ''}
@@ -2938,7 +2944,7 @@ export default function SettingsPage() {
         onClose={() => setIsResetModalOpen(false)}
         onConfirm={handleReset}
         title="Reset Settings"
-        description="Are you sure you want to reset all settings to their defaults? This cannot be undone."
+        description="Are you sure you want to reset all settings to their defaults? You can undo it for a few seconds afterwards."
         confirmText="Reset Settings"
         variant="danger"
       />

@@ -117,10 +117,10 @@ export function GroupsV2({ groups, arrange, view, syncing, onSync, onClone, onTo
       <SortableContext items={shown.map((g) => g.id)} strategy={verticalListSortingStrategy}>
         <V2List>
           {shown.map((g) => (
-            <V2Item key={g.id} view="row" {...itemProps(g)}>
+            <V2Item key={g.id} view="row" {...itemProps(g)} working={syncing.has(g.id)}>
               {picture(g, 'md', false)}
               <div className="w-[190px] min-w-0 shrink-0">
-                <b className="text-default block truncate">{g.name}</b>
+                <b className="fx-name text-default block truncate">{g.name}</b>
                 <div className="text-[12.5px] mt-0.5"><GroupState g={g} syncing={syncing.has(g.id)} /></div>
               </div>
               <div className="flex-1 min-w-0"><Faces people={g.people} size="xs" /></div>
@@ -136,12 +136,12 @@ export function GroupsV2({ groups, arrange, view, syncing, onSync, onClone, onTo
     <SortableContext items={shown.map((g) => g.id)} strategy={rectSortingStrategy}>
       <V2Grid max={3} stretch={{ arrange, id: 'cards', label: 'groups' }}>
         {shown.map((g) => (
-          <V2Item key={g.id} view="card" {...itemProps(g)} className="h-full">
+          <V2Item key={g.id} view="card" {...itemProps(g)} working={syncing.has(g.id)} className="h-full">
             <V2Card action={action(g)} style={groupWash(g.colorIndex)}>
               <div className="flex items-center gap-3.5 min-w-0">
                 {picture(g, 'lg', true)}
                 <div className="flex-1 min-w-0">
-                  <div className="text-lg font-semibold text-default truncate">{g.name}</div>
+                  <div className="fx-name text-lg font-semibold text-default truncate">{g.name}</div>
                   <div className="text-muted text-[13px] truncate">{meta(g)}</div>
                 </div>
               </div>

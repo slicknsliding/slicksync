@@ -1678,10 +1678,16 @@ html[data-motion="reduced"] .airing-date:active { transform: none; }
    every press an animation that the next press interrupted, leaving the
    focused control off screen in the meantime. */
 html[data-tv] { scroll-behavior: auto; }
-html[data-tv] :is([data-tv-modal], [data-tv-zone]) :is(a, button, input, select, textarea, [tabindex]):focus {
+html[data-tv] :is([data-tv-modal], [data-tv-zone], [data-tv-toast]) :is(a, button, input, select, textarea, [tabindex]):focus {
   outline: 4px solid var(--color-primary) !important;
   outline-offset: 2px;
 }
+/* TV: while a message's button holds the remote (components/tv/tvToastRemote), the
+   page's own ring steps aside so only one shows. A plain remote stop draws its
+   ring as an inline shadow; a picture card draws it inside. */
+html[data-tv-toast-held] [data-tv-stop]:not(.tv-row):not(.tv-ring-inside) { box-shadow: none !important; }
+html[data-tv-toast-held] .tv-ring-inside[data-tv-focused] > :first-child:not(.cwb-cell)::after,
+html[data-tv-toast-held] .tv-ring-inside[data-tv-focused] > .cwb-cell > .cwb::after { box-shadow: none; }
 /* TV, rows in a pop-up menu: the ring sits inside the row's own edge and the
    row tints. A ring outside the row ran past the menu's edge and was cut off.
    .tv-row: a TVFocusable menuRow. The rest: menus the remote moves real focus in. */
@@ -1924,6 +1930,9 @@ html[data-motion="reduced"] .animate-spin {
 .v2-dot { width: 9px; height: 9px; border-radius: 999px; flex: none; }
 .v2-dot-live { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success, #22c55e) 25%, transparent); }
 .v2-chip { display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--color-surface-border); white-space: nowrap; }
+/* A separated profile's "Sam's profile" (components/user/ProfileOwnerPill). */
+.profile-owner-pill { color: var(--color-text-muted); border-color: color-mix(in srgb, var(--color-text-muted) 35%, transparent); max-width: 100%; min-width: 0; }
+a:hover > .profile-owner-pill, [role="link"]:hover > .profile-owner-pill { border-color: color-mix(in srgb, var(--color-primary) 60%, transparent); }
 .v2-card {
   display: flex; flex-direction: column; gap: 12px; height: 100%;
   padding: 18px; border-radius: 18px; background: var(--color-surface);
@@ -2302,6 +2311,87 @@ html:not([data-tv]):not([data-fx-off~="marks"]) [data-fx-mark][data-fx-touched][
 html:not([data-tv]):not([data-fx-off~="drag"]) [data-fx-drag="held"] { scale: 1.03; animation: fx-drag-lift 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.3); box-shadow: 0 18px 34px -8px rgba(0, 0, 0, 0.65), 0 0 0 2px var(--color-primary) !important; }
 html:not([data-tv]):not([data-fx-off~="drag"]) [data-fx-drag="settle"] { animation: fx-drag-settle 0.32s cubic-bezier(0.3, 1.5, 0.5, 1); }
 /* ---- Settings → Themes → Layout: named groups that fold (components/settings/SettingsGroup). ---- */
+/* Working line (components/ui/WorkLine.tsx): a thin line runs along the top
+   of a card while it syncs or is checked, then fills and settles. */
+.fx-work { display: none; position: absolute; inset: 0; overflow: hidden; border-radius: inherit; z-index: 5; pointer-events: none; }
+html:not([data-tv]):not([data-fx-off~="working"]) .fx-work { display: block; }
+.fx-work::after { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: color-mix(in srgb, var(--color-primary) 28%, var(--color-bg, #0d1117)); }
+.fx-work::before {
+  content: ""; position: absolute; z-index: 1; top: 0; height: 3px; width: 34%; left: -34%;
+  background: linear-gradient(90deg, transparent, var(--color-primary), #fff, var(--color-secondary), transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--color-primary) 70%, transparent);
+  animation: fx-work-run 0.9s linear infinite;
+}
+.fx-work[data-phase="done"] { animation: fx-work-out 0.25s 0.38s ease-in both; }
+.fx-work[data-phase="done"]::before { left: 0; width: 100%; box-shadow: none; background: linear-gradient(90deg, var(--color-primary), var(--color-secondary)); transform-origin: left; animation: fx-work-fill 0.35s ease-out both; }
+@keyframes fx-work-run { to { left: 100%; } }
+@keyframes fx-work-fill { from { transform: scaleX(0.3); } to { transform: scaleX(1); } }
+@keyframes fx-work-out { to { opacity: 0; } }
+
+/* Jump to what you added: the same ring as a card that came back, played once the page has glided to it. */
+html:not([data-tv]):not([data-fx-off~="arrival"]) [data-fx-found] .v2-card, html:not([data-tv]):not([data-fx-off~="arrival"]) [data-fx-found] .ss-card, html:not([data-tv]):not([data-fx-off~="arrival"]) [data-fx-found]:not(:has(.v2-card, .ss-card)):not(.v2-row) { animation: fx-here 1.4s ease-out both; }
+html:not([data-tv]):not([data-fx-off~="arrival"]) .v2-row[data-fx-found] { animation: fx-here-row 1.4s ease-out both; }
+
+/* Show what a sync changed: a green edge and a label on a new addon, a label on one taken off. */
+html:not([data-tv]):not([data-fx-off~="diff"]) .fx-new { position: relative; animation: fx-new-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.1) both; }
+html:not([data-tv]):not([data-fx-off~="diff"]) .fx-new::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 3px 0 0 var(--color-success, #34d399), 0 0 0 1px color-mix(in srgb, var(--color-success, #34d399) 45%, transparent);
+  animation: fx-new-glow 3s ease-out both;
+}
+html:not([data-tv]):not([data-fx-off~="diff"]) .fx-gone { opacity: 0.55; transition: opacity 0.3s; }
+html:not([data-tv]):not([data-fx-off~="diff"]) .fx-gone [data-fx-name] { text-decoration: line-through; }
+@keyframes fx-new-in { from { transform: translateX(16px); } to { transform: none; } }
+@keyframes fx-new-glow { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+.fx-pill { display: inline-block; vertical-align: middle; margin-left: 8px; font-size: 11px; font-weight: 600; line-height: 16px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; text-decoration: none; }
+.fx-pill-add { background: color-mix(in srgb, var(--color-success, #34d399) 18%, transparent); color: var(--color-success, #34d399); }
+.fx-pill-gone { background: color-mix(in srgb, var(--color-error, #ef4444) 18%, transparent); color: var(--color-error, #ef4444); }
+
+/* Theme spreads from your pick: the new look is revealed in a circle from the swatch (lib/effects.ts, fxThemeSpread). */
+html.fx-spread::view-transition-old(root), html.fx-spread::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.fx-spread::view-transition-new(root) { animation: fx-reveal 0.65s cubic-bezier(0.4, 0, 0.2, 1) both; }
+@keyframes fx-reveal {
+  from { clip-path: circle(0 at var(--fx-x, 50%) var(--fx-y, 50%)); }
+  to { clip-path: circle(var(--fx-r, 150%) at var(--fx-x, 50%) var(--fx-y, 50%)); }
+}
+
+/* Wrong entry shake: a red edge for a moment (the shake itself is played by fxWrong). */
+html:not([data-tv]):not([data-fx-off~="fields"]) [data-fx-bad] { box-shadow: 0 0 0 2px var(--color-error, #ef4444) !important; }
+
+/* Swipe messages away: a message follows a finger sideways (it keeps scrolling the page up and down), and holding one pauses every timer. */
+html:not([data-tv]):not([data-fx-off~="toastswipe"]) .ss-toast { touch-action: pan-y; }
+html:is([data-toast-held], [data-tv-toast-held]) .ss-toast-bar { animation-play-state: paused; }
+
+/* Cards rise under the pointer: a card that opens rises a little, with a deeper
+   shadow, while a mouse rests on it. A computer only (a phone has no pointer and
+   a TV has the focus ring). A Classic interactive card already rises by itself
+   (.fx-rises), so it only gets the shadow. */
+@media (hover: hover) and (pointer: fine) {
+  html:not([data-tv]):not([data-fx-off~="lift"]) .v2-link .v2-card {
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2), box-shadow 0.18s ease-out;
+  }
+  html:not([data-tv]):not([data-fx-off~="lift"]) .v2-link:hover:not(:active) .v2-card {
+    transform: translateY(-3px);
+    box-shadow: 0 18px 32px -18px rgba(0, 0, 0, 0.95), 0 0 0 1px color-mix(in srgb, var(--color-primary) 28%, transparent);
+  }
+  html:not([data-tv]):not([data-fx-off~="lift"]) .ss-card.tap-card { transition: scale 0.14s cubic-bezier(0.2, 0.9, 0.3, 1.2), translate 0.18s ease-out, box-shadow 0.18s ease-out; }
+  html:not([data-tv]):not([data-fx-off~="lift"]) .ss-card.tap-card:not(.fx-rises):hover:not(:active) { translate: 0 -3px; }
+  html:not([data-tv]):not([data-fx-off~="lift"]) .ss-card.fx-rises { transition: box-shadow 0.18s ease-out; }
+  html:not([data-tv]):not([data-fx-off~="lift"]) :is(.ss-card.tap-card, .ss-card.fx-rises):hover:not(:active) {
+    box-shadow: 0 18px 32px -18px rgba(0, 0, 0, 0.95), 0 0 0 1px color-mix(in srgb, var(--color-primary) 28%, transparent) !important;
+  }
+}
+
+/* Tap anywhere on a setting: the row lights under the mouse (lib/effects.ts, watchRowTaps). */
+html:not([data-tv]):not([data-help-off~="rowtap"]) [data-row-lit] { background: color-mix(in srgb, var(--color-primary) 9%, transparent); border-radius: 10px; cursor: pointer; }
+
+/* Paste button in link and key fields (components/ui/PasteButton.tsx). */
+.paste-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border: 0; border-radius: 10px; font-size: 13px; font-weight: 600; line-height: 1; cursor: pointer; background: color-mix(in srgb, var(--color-primary) 20%, transparent); color: var(--color-primary); }
+.paste-btn:hover { background: color-mix(in srgb, var(--color-primary) 30%, transparent); }
+.paste-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+/* A plain input in a relative box makes room for the button while it shows. */
+:has(> .paste-btn) > input:not([data-paste-room]) { padding-right: 6.75rem; }
+
 .set-fold { border-top: 1px solid var(--color-surface-border); }
 .set-fold-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 4px; text-align: left; border-radius: 12px; color: var(--color-text); }
 .set-fold-head:hover { background: color-mix(in srgb, var(--color-primary) 8%, transparent); }

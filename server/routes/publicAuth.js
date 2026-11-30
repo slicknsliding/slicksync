@@ -1322,8 +1322,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       if (INSTANCE_TYPE !== 'public') {
         return res.status(400).json({ message: 'Server sign-in is only available in public auth mode' })
       }
-      const { signInFromBody, jellyfinFields, rememberSignIn } = require('../utils/jellyfinConnect')
-      const { identityEmail, legacyIdentityEmail } = require('../providers/jellyfinAuth')
+      const { signInFromBody, jellyfinFields, rememberSignIn, serverMatch } = require('../utils/jellyfinConnect')
+      const { identityEmail, exactIdentityEmail, legacyIdentityEmail, aioConfigAddress } = require('../providers/jellyfinAuth')
       let signedIn
       try {
         signedIn = await signInFromBody(req.body)
@@ -1356,13 +1356,28 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       // holds this very address; then its identity is upgraded. A same-named
       // host on another port or path never matches.
       const legacyEmail = legacyIdentityEmail(probe.serverUrl, login.userId)
-      const upgradeLegacy = async (legacy) => {
-        const holds = await prisma.user.findFirst({ where: { accountId: legacy.id, providerType: 'jellyfin', jellyfinUserId: login.userId, jellyfinServerUrl: probe.serverUrl } })
+      const upgradeFrom = (from) => async (earlier) => {
+        const holds = await prisma.user.findFirst({ where: { accountId: earlier.id, providerType: 'jellyfin', jellyfinUserId: login.userId, ...serverMatch(probe, login) } })
         if (!holds) return null
-        await prisma.user.updateMany({ where: { accountId: legacy.id, providerType: 'jellyfin', email: legacyEmail }, data: { email } })
-        return prisma.appAccount.update({ where: { id: legacy.id }, data: { email } })
+        await prisma.user.updateMany({ where: { accountId: earlier.id, providerType: 'jellyfin', email: from }, data: { email } })
+        return prisma.appAccount.update({ where: { id: earlier.id }, data: { email } })
       }
+      const upgradeLegacy = upgradeFrom(legacyEmail)
+      // Before AIOStreams' sign-in addresses counted as one (identityEmail), an
+      // account made at a picker or alias address was keyed by that address.
+      // Those addresses are the ones people of this configuration are stored at.
+      const earlierEmails = aioConfigAddress(probe.serverUrl)
+        ? [...new Set([probe.serverUrl, ...(await prisma.user.findMany({
+            where: { providerType: 'jellyfin', jellyfinUserId: login.userId, ...serverMatch(probe, login) },
+            select: { jellyfinServerUrl: true },
+          })).map((u) => u.jellyfinServerUrl)].map((u) => exactIdentityEmail(u, login.userId)))].filter((e) => e !== email)
+        : []
       let account = await prisma.appAccount.findUnique({ where: { email } })
+      for (const earlierEmail of earlierEmails) {
+        if (account) break
+        const earlier = await prisma.appAccount.findUnique({ where: { email: earlierEmail } })
+        if (earlier) account = await upgradeFrom(earlierEmail)(earlier)
+      }
       if (!account && legacyEmail !== email) {
         const legacy = await prisma.appAccount.findUnique({ where: { email: legacyEmail } })
         if (legacy) account = await upgradeLegacy(legacy)
@@ -1375,6 +1390,9 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
         let current = await prisma.appAccount.findUnique({ where: { id: currentAccountId } })
         if (!account && legacyEmail !== email && current.email === legacyEmail) {
           current = (await upgradeLegacy(current)) || current
+        }
+        if (!account && earlierEmails.includes(current.email)) {
+          current = (await upgradeFrom(current.email)(current)) || current
         }
         if (current.email && current.email !== email) {
           return res.status(409).json({ message: 'Your account is already linked to a different login', error: 'ACCOUNT_ALREADY_LINKED' })

@@ -11,6 +11,7 @@ import { Button, Card, Avatar, Badge, StatusBadge, SearchInput, ConfirmModal, Sy
 import { Dialog, DialogPanel } from '@headlessui/react';
 import { StaggerContainer, StaggerItem } from '@/components/layout/PageContainer';
 import { ProfilesCard } from '@/components/user/ProfilesCard';
+import { ProfileOwnerPill, type ProfileOwner } from '@/components/user/ProfileOwnerPill';
 import { LimitsButton } from '@/components/user/LimitsButton';
 import { CatchUpButton } from '@/components/user/CatchUpButton';
 import { SyncHistoryButton, syncHistoryAccount } from '@/components/user/SyncHistoryButton';
@@ -19,6 +20,7 @@ import { HouseholdsCard } from '@/components/jellyfin/HouseholdCard';
 import { NebulaPageHeading, NebulaCompactStatCard, NEBULA_GLASS_CLASS, nebulaGlassStyle, NebulaGlassStripe } from '@/components/layout/NebulaTopbar';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { toast } from '@/components/ui/Toast';
+import { useSyncTitle } from '@/lib/tabTitle';
 import { api, User, Group, MetricsData, type LimitsSummary } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 import { useDefaultViewMode } from '@/lib/viewMode';
@@ -30,10 +32,15 @@ import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { useLongPress } from '@/lib/hooks/useLongPress';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
+import { TVControlZone } from '@/components/tv/TVControlZone';
+
+/** TV: Sync All's remote stop, where Back from the profiles cards goes. */
+const USERS_SYNC_ALL_TV = 'users-sync-all';
 import { TVLink } from '@/components/tv/TVLink';
 import { useSortableDragState } from '@/components/ui/DragSortable';
-import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { SortableContext } from '@dnd-kit/sortable';
 import type { DragEndEvent } from '@dnd-kit/core';
+import { pinnedMove, pinnedStrategy, slotFill, type PinnedItem } from '@/lib/pinnedMove';
 import { useVaultDrag } from '@/components/providers/VaultDragContext';
 import { formatLastSync, formatRelativeTime } from '@/lib/relativeTime';
 import { showPersonDeletedWithUndo } from '@/components/ui/undoToast';
@@ -49,6 +56,7 @@ import { ArrangeBar, ArrangeButton, HiddenTray } from '@/components/ui/Arrange';
 import { PeopleV2, NO_GROUP_KEY, type V2Group, type V2Person } from '@/components/v2/PeopleV2';
 import { PersonPeek, type PeekPerson, type PeekPlaying } from '@/components/user/PersonPeek';
 import { SwipeActions } from '@/components/ui/SwipeActions';
+import { WorkLine } from '@/components/ui/WorkLine';
 import {
   PlusIcon,
   ArrowPathIcon,
@@ -82,6 +90,8 @@ interface UserDisplay {
   nuvioProfileId?: number;
   /** Set on a person made for a Stremio profile other than the main one. */
   stremioProfileId?: string | null;
+  /** On a separated profile: the main profile's person, whose profile it is. */
+  profileOwner?: ProfileOwner | null;
   secondaryProviderType?: 'stremio' | 'nuvio' | 'jellyfin' | null;
   providerConnectionError?: string | null;
   avatarUrl?: string | null;
@@ -264,6 +274,7 @@ export default function UsersPage() {
         jellyfinServer: user.jellyfinServer,
         nuvioProfileId: user.nuvioProfileId ?? 1,
         stremioProfileId: user.stremioProfileId || null,
+        profileOwner: user.profileOwner || null,
         secondaryProviderType: (user as any).secondaryProviderType || null,
         providerConnectionError: (user as any).providerConnectionError || null,
         avatarUrl: (user as any).avatarUrl,
@@ -332,6 +343,7 @@ export default function UsersPage() {
     colorIndex: u.colorIndex,
     appLabel: providerLabel(u),
     appColor: u.providerType === 'nuvio' ? '#8fb4f0' : u.providerType === 'jellyfin' ? (u.jellyfinServerKind && u.jellyfinServerKind !== 'jellyfin' ? '#b3aaff' : '#7dd3fc') : '#c4b5fd',
+    profileOwner: u.profileOwner || null,
     groups: u.groups,
     status: u.status,
     connectionError: u.providerConnectionError,
@@ -352,16 +364,44 @@ export default function UsersPage() {
     const g = v2Groups.find((x) => x.name === u.groups[0]);
     return g ? g.key : NO_GROUP_KEY;
   }, [v2Groups]);
+  // A drag list's cards as lib/pinnedMove.ts sees them. v2 draws the pinned
+  // people first in each group, so they move among themselves; Classic has no pins.
+  const pinnedItems = useCallback((keys: string[]): PinnedItem[] => keys.map((key) => ({ key, pinned: v2 && peoplePins.pinned.includes(key) })), [v2, peoplePins.pinned]);
+  const v2Strategy = useCallback((keys: string[]) => pinnedStrategy(pinnedItems(keys)), [pinnedItems]);
+  // Classic uses the same picture: on a phone its cards differ in height, and
+  // dnd-kit's own strategies let them overlap, so a card was shown one place
+  // and dropped in another.
+  const classicStrategy = useMemo(() => pinnedStrategy(pinnedItems(filteredUsers.map((u) => u.id))), [pinnedItems, filteredUsers]);
+  const setPinOrder = peoplePins.setOrder;
   useEffect(() => {
     const handleDragEnd = (event: DragEndEvent) => {
       const { active, over } = event;
       if (!over || active.id === over.id) return;
-      const oldIndex = filteredUsers.findIndex(u => u.id === active.id);
-      const newIndex = filteredUsers.findIndex(u => u.id === over.id);
-      if (oldIndex === -1 || newIndex === -1) return;
-      if (v2) {
-        const mover = filteredUsers[oldIndex];
-        const target = filteredUsers[newIndex];
+      const activeKey = String(active.id);
+      const overKey = String(over.id);
+      // Within one list: the cards land where they were shown while dragging.
+      if (active.data.current?.sortable?.containerId === over.data.current?.sortable?.containerId) {
+        const items = pinnedItems((active.data.current?.sortable?.items ?? []).map(String));
+        const next = pinnedMove(items, activeKey, overKey);
+        if (!next) return;
+        if (items.find((i) => i.key === activeKey)?.pinned) { setPinOrder(next); return; }
+        // Anyone not in this list (a search, a filter, another group, someone
+        // hidden, the pinned ones) keeps their own place in the saved order.
+        const pinned = new Set(items.filter((i) => i.pinned).map((i) => i.key));
+        const all = slotFill(users.map((u) => u.id), next.filter((k) => !pinned.has(k) && users.some((u) => u.id === k)));
+        const rank = new Map(all.map((id, i) => [id, i]));
+        setUsers((prev) => [...prev].sort((a, b) => (rank.get(a.id) ?? prev.length) - (rank.get(b.id) ?? prev.length)));
+        api.reorderUsers(all).catch((err: unknown) => {
+          toast.error((err instanceof Error && err.message) || 'Failed to save new order');
+        });
+        return;
+      }
+      // v2: a person dropped on someone in another group's section moves to that group.
+      if (!v2) return;
+      const mover = filteredUsers.find((u) => u.id === activeKey);
+      const target = filteredUsers.find((u) => u.id === overKey);
+      if (!mover || !target) return;
+      {
         const fromKey = v2GroupKeyOf(mover);
         const toKey = v2GroupKeyOf(target);
         if (fromKey !== toKey) {
@@ -385,21 +425,9 @@ export default function UsersPage() {
           return;
         }
       }
-      const reorderedIds = filteredUsers.map(u => u.id);
-      const [movedId] = reorderedIds.splice(oldIndex, 1);
-      reorderedIds.splice(newIndex, 0, movedId);
-      setUsers(prev => {
-        const byId = new Map(prev.map(u => [u.id, u]));
-        const reorderedUsers = reorderedIds.map(id => byId.get(id)).filter((u): u is User => !!u);
-        const rest = prev.filter(u => !reorderedIds.includes(u.id));
-        return [...reorderedUsers, ...rest];
-      });
-      api.reorderUsers(reorderedIds).catch((err: any) => {
-        toast.error(err.message || 'Failed to save new order');
-      });
     };
     return registerDragEndHandler(handleDragEnd);
-  }, [filteredUsers, registerDragEndHandler, v2, v2Groups, v2GroupKeyOf]);
+  }, [pinnedItems, setPinOrder, users, filteredUsers, registerDragEndHandler, v2, v2Groups, v2GroupKeyOf]);
 
   const watchingTitles = useMemo(() => {
     const m = new Map<string, string>();
@@ -725,7 +753,9 @@ export default function UsersPage() {
   }, [users, handleSyncStart, handleSyncEnd]);
   // Sync All counts as it goes, and only the person whose turn it is says
   // Syncing - their dot rings as it lands (the Sync result effect).
-  const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number } | null>(null);
+  const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number; worked: number } | null>(null);
+  // Helpers → Sync progress in the tab name.
+  useSyncTitle(syncAllAt);
   const syncAllPreview = useSyncAllPreview();
   const syncAllRef = useRef<HTMLButtonElement>(null);
   const [syncAllPreviewOpen, setSyncAllPreviewOpen] = useState(false);
@@ -735,7 +765,7 @@ export default function UsersPage() {
       let success = 0;
       let done = 0;
       for (const id of userIds) {
-        setSyncAllAt({ done, total: userIds.length });
+        setSyncAllAt({ done, total: userIds.length, worked: success });
         setSyncingUserIds(new Set([id]));
         try {
           await api.syncUser(id);
@@ -751,6 +781,8 @@ export default function UsersPage() {
         });
         done++;
       }
+      // The final count, so the tab can say how it went.
+      if (userIds.length) setSyncAllAt({ done, total: userIds.length, worked: success });
       if (success > 0) {
         toast.success(`Synced ${success} user${success !== 1 ? 's' : ''} successfully`);
       }
@@ -785,7 +817,7 @@ export default function UsersPage() {
     </Button>
   );
   const syncAllButton = isTV ? (
-    <TVFocusable onEnterPress={handleSyncAll}>{syncAllButtonInner}</TVFocusable>
+    <TVFocusable focusKey={USERS_SYNC_ALL_TV} onEnterPress={handleSyncAll}>{syncAllButtonInner}</TVFocusable>
   ) : v2 ? (
     <div className="flex items-center gap-2"><V2SelectButton on={selectMode} onToggle={() => { if (selectMode) setSelectedIds(new Set()); setSelectMode(!selectMode); }} /><ArrangeButton arrange={groupArrange} />{syncAllButtonInner}</div>
   ) : syncAllButtonInner;
@@ -927,6 +959,7 @@ export default function UsersPage() {
                   arrange={groupArrange}
                   peopleArrange={peopleArrange}
                   pins={peoplePins}
+                  strategyFor={v2Strategy}
                   view={viewMode === 'list' ? 'list' : 'grid'}
                   selecting={selectMode}
                   selectedIds={selectedIds}
@@ -992,7 +1025,7 @@ export default function UsersPage() {
                 {viewMode === 'grid' ? (
                   <StaggerContainer key="grid" className="user-card-grid">
                     <AnimatePresence mode="popLayout">
-                      <SortableContext items={filteredUsers.map(u => u.id)} strategy={rectSortingStrategy}>
+                      <SortableContext items={filteredUsers.map(u => u.id)} strategy={classicStrategy}>
                       {filteredUsers.map((user) => (
                         <SortableUserWrapper key={user.id} id={user.id}>
                           {(dragHandleProps) => (
@@ -1060,7 +1093,7 @@ export default function UsersPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        <SortableContext items={filteredUsers.map(u => u.id)} strategy={verticalListSortingStrategy}>
+                        <SortableContext items={filteredUsers.map(u => u.id)} strategy={classicStrategy}>
                         <AnimatePresence mode="popLayout">
                           {filteredUsers.map((user) => (
                             <SortableUserRow
@@ -1088,10 +1121,11 @@ export default function UsersPage() {
                                   className="flex items-center gap-3 group"
                                   onClick={(e) => e.stopPropagation()}
                                 >
-                                  <UserAvatar userId={user.id} name={user.name} email={user.email} colorIndex={user.colorIndex} src={user.avatarUrl || undefined} useGravatar={user.useGravatar} size="sm" />
+                                  <UserAvatar userId={user.id} name={user.name} email={user.email} colorIndex={user.colorIndex} src={user.avatarUrl || undefined} useGravatar={user.useGravatar} size="sm" className="shrink-0" />
                                   <div>
-                                    <div className="flex items-center gap-2">
-                                      <p className="font-medium transition-colors group-hover:text-primary text-default truncate">
+                                    {/* A long "Sam's profile" pill moves under the name when the row is short of room, so Actions keeps its space. */}
+                                    <div className={user.profileOwner ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : 'flex items-center gap-2'}>
+                                      <p className="fx-name font-medium transition-colors group-hover:text-primary text-default truncate">
                                         <Highlight text={user.name} />
                                       </p>
                                       <Badge
@@ -1100,13 +1134,19 @@ export default function UsersPage() {
                                       >
                                         {providerLabel(user)}
                                       </Badge>
-                                      {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
-                                        <Badge variant="secondary" size="sm">
-                                          Profile {user.nuvioProfileId}
-                                        </Badge>
-                                      )}
-                                      {user.stremioProfileId && (
-                                        <Badge variant="secondary" size="sm">Profile</Badge>
+                                      {user.profileOwner ? (
+                                        <ProfileOwnerPill owner={user.profileOwner} name={user.name} insideLink />
+                                      ) : (
+                                        <>
+                                          {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
+                                            <Badge variant="secondary" size="sm">
+                                              Profile {user.nuvioProfileId}
+                                            </Badge>
+                                          )}
+                                          {user.stremioProfileId && (
+                                            <Badge variant="secondary" size="sm">Profile</Badge>
+                                          )}
+                                        </>
                                       )}
                                       {user.secondaryProviderType && (
                                         <Badge
@@ -1237,13 +1277,15 @@ export default function UsersPage() {
       {!isLoading && extrasReady && nuvioLogins.length > 0 && (
         <div className="mt-6 flex flex-col gap-4">
           {nuvioLogins.map((login) => (
-            <ProfilesCard
-              key={login.anchorId}
-              userId={login.anchorId}
-              loginLabel={nuvioLogins.length > 1 ? login.label : null}
-              onPeopleChanged={refreshUsersQuietly}
-              limits={limits}
-            />
+            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All.
+            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles">
+              <ProfilesCard
+                userId={login.anchorId}
+                loginLabel={nuvioLogins.length > 1 ? login.label : null}
+                onPeopleChanged={refreshUsersQuietly}
+                limits={limits}
+              />
+            </TVControlZone>
           ))}
         </div>
       )}
@@ -1253,13 +1295,15 @@ export default function UsersPage() {
       {!isLoading && extrasReady && stremioLogins.length > 0 && (
         <div className="mt-6 flex flex-col gap-4">
           {stremioLogins.map((login) => (
-            <ProfilesCard
-              key={login.anchorId}
-              userId={login.anchorId}
-              loginLabel={stremioLogins.length > 1 ? login.label : null}
-              onPeopleChanged={refreshUsersQuietly}
-              limits={limits}
-            />
+            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All.
+            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles">
+              <ProfilesCard
+                userId={login.anchorId}
+                loginLabel={stremioLogins.length > 1 ? login.label : null}
+                onPeopleChanged={refreshUsersQuietly}
+                limits={limits}
+              />
+            </TVControlZone>
           ))}
         </div>
       )}
@@ -1614,6 +1658,7 @@ function UserCard({
         onContextMenu={handleContextMenu}
         {...longPress}
       >
+        <WorkLine on={syncingUserIds.has(user.id)} />
         <div className="user-card-head">
           {dragHandleProps && (
             <div
@@ -1644,13 +1689,19 @@ function UserCard({
             >
               {providerLabel(user)}
             </Badge>
-            {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
-              <Badge variant="secondary" size="sm">
-                Profile {user.nuvioProfileId}
-              </Badge>
-            )}
-            {user.stremioProfileId && (
-              <Badge variant="secondary" size="sm">Profile</Badge>
+            {user.profileOwner ? (
+              <ProfileOwnerPill owner={user.profileOwner} name={user.name} />
+            ) : (
+              <>
+                {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
+                  <Badge variant="secondary" size="sm">
+                    Profile {user.nuvioProfileId}
+                  </Badge>
+                )}
+                {user.stremioProfileId && (
+                  <Badge variant="secondary" size="sm">Profile</Badge>
+                )}
+              </>
             )}
             {user.secondaryProviderType && (
               <Badge

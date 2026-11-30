@@ -1,5 +1,6 @@
 'use client';
 
+import { ArrowUturnLeftIcon } from '@heroicons/react/24/outline';
 import { toast } from '@/components/ui/Toast';
 import { api } from '@/lib/api';
 
@@ -112,5 +113,19 @@ export function showUndoable(
       },
     }],
     duration: 8000,
+  });
+}
+
+// "Effects reset - Undo": a Reset in Settings that has just put a group of
+// choices back to how they came, with an Undo that puts the previous values
+// back. Nothing is kept on a server: `restore` is the page's own way of
+// setting them again, so the message only has to say what was reset.
+export function showResetWithUndo(title: string, line: string, restore: () => void) {
+  toast(title, {
+    line,
+    icon: <ArrowUturnLeftIcon className="w-5 h-5" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />,
+    actions: [{ label: 'Undo', onClick: restore }],
+    // Long enough to read the line and still reach for Undo.
+    duration: 6000,
   });
 }

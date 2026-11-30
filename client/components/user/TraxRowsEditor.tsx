@@ -5,6 +5,7 @@ import { ChevronUpIcon, ChevronDownIcon, EyeIcon, EyeSlashIcon } from '@heroicon
 import { api, type TraxRow } from '@/lib/api';
 import { Button } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
+import { Glide } from '@/components/ui/Glide';
 
 /**
  * Which SlickTrax rows this person gets inside Stremio and Nuvio, and in
@@ -82,7 +83,7 @@ export function TraxRowsEditor({ userId }: { userId: string }) {
         <ChevronDownIcon className="w-4 h-4 transition-transform" style={{ transform: open ? 'rotate(180deg)' : 'none' }} />
       </button>
 
-      {open && (
+      <Glide open={open}>
         <div className="mt-3 rounded-xl border border-white/5 bg-white/[0.02] p-2">
           {!rows ? (
             <p className="text-sm text-muted px-2 py-2">Loading rows…</p>
@@ -120,7 +121,7 @@ export function TraxRowsEditor({ userId }: { userId: string }) {
             </>
           )}
         </div>
-      )}
+      </Glide>
     </div>
   );
 }

@@ -20,6 +20,7 @@ import { avatarThumbUrl } from '@/lib/posterUrl';
 import { copyToClipboard } from '@/lib/clipboard';
 import { Badge, Button, Card, ConfirmModal, Modal, PasswordToggleButton, ToggleSwitch } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
+import { Glide } from '@/components/ui/Glide';
 import { MENU_ITEM, POPOVER_WIDTH, placeUnder, type Placement } from '@/components/user/ProfilesCard';
 
 // A PIN or password field with the eye to show what was typed.
@@ -862,7 +863,7 @@ export function HouseholdsCard({ owners, onPeopleChanged, limits }: {
           </Link>
         )}
       </div>
-      {open && (
+      <Glide open={open}>
         <div className="mt-5 space-y-6">
           {withHousehold.map((o) => (
             <HouseholdCard
@@ -877,7 +878,7 @@ export function HouseholdsCard({ owners, onPeopleChanged, limits }: {
             />
           ))}
         </div>
-      )}
+      </Glide>
     </Card>
   );
 }

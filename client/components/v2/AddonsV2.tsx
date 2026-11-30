@@ -255,7 +255,7 @@ export function AddonsV2({ addons, arrange, addonArrange, view, reloading, onRel
     <V2Item key={a.id} {...itemProps(a, 'row')}>
       <Logo a={a} size={38} />
       <div className="flex-1 min-w-0">
-        <span className="flex items-center gap-1.5 min-w-0">{nameOf(a, 'font-bold text-default truncate')}{shield(a)}{pinMark(a)}</span>
+        <span className="flex items-center gap-1.5 min-w-0">{nameOf(a, 'fx-name font-bold text-default truncate')}{shield(a)}{pinMark(a)}</span>
         <div className="text-muted text-[12.5px] flex items-center gap-2 min-w-0"><span className="truncate">{kindLine(a)}</span>{tagChip(a)}</div>
       </div>
       <div className="v2-col w-[170px]"><Health a={a} /></div>

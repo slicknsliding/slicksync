@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { ChevronDownIcon } from '@heroicons/react/24/outline';
+import { Glide } from '@/components/ui/Glide';
 import type { SmartCatalogRule, SmartCatalogSort } from '@/lib/api';
 
 type Draft = Partial<SmartCatalogRule>;
@@ -119,7 +120,7 @@ export function SmartRuleForm({ draft, setDraft, lumiereReady }: {
           <ChevronDownIcon className={`w-3.5 h-3.5 transition-transform ${more ? 'rotate-180' : ''}`} />
           More rules
         </button>
-        {more && (
+        <Glide open={more}>
           <div className="grid grid-cols-2 gap-3 mt-3">
             <div>
               <Label>Not these genres</Label>
@@ -165,7 +166,7 @@ export function SmartRuleForm({ draft, setDraft, lumiereReady }: {
               </>
             )}
           </div>
-        )}
+        </Glide>
       </div>
     </div>
   );

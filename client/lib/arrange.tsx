@@ -15,7 +15,8 @@ import { api } from '@/lib/api';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { watchPosterTaps } from '@/lib/posterGrow';
 import { soundChoice, soundToSave, type SoundSaved, type SoundSetting } from '@/lib/notifySound';
-import { EFFECTS, applyEffects, effectChoice, watchDrags, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
+import { EFFECTS, applyEffects, applyHelpers, effectChoice, effectsChanged, watchDrags, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
+import { HELPERS, helperChoice, withHelper, type HelperChoices, type HelperId } from '@/lib/quickHelpers';
 import { VaultDragProvider, useVaultDrag } from '@/components/providers/VaultDragContext';
 import { useSortableSensors } from '@/components/ui/DragSortable';
 import {
@@ -173,10 +174,15 @@ export function ArrangeProvider({ children, store = ACCOUNT_STORE }: { children:
   // all of them while motion is reduced.
   const effects = arrangement.effects as EffectChoices | undefined;
   useEffect(() => applyEffects(effects, motion), [effects, motion]);
+  // The helpers under Pages and cards: the switched-off ones on <html> for what is not drawn by React.
+  const helpers = arrangement.helpers as HelperChoices | undefined;
+  useEffect(() => applyHelpers(helpers), [helpers]);
+  useEffect(() => watchRowTaps(), []);
   useEffect(() => watchSwitches(), []);
   useEffect(() => watchPosterTaps(), []);
   useEffect(() => watchTouches(), []);
   useEffect(() => watchDrags(), []);
+  useEffect(() => watchMotion(), []);
 
   const canUndo = history.length > 0;
   const value = useMemo(() => ({ arrangement, update, active: true, loaded, session, canUndo, undo, cancel }), [arrangement, update, loaded, session, canUndo, undo, cancel]);
@@ -566,8 +572,35 @@ export function useEffectChoices() {
   const reset = useCallback(() => {
     update((prev) => { const out: Arrangement = { ...prev }; delete out.effects; return out; });
   }, [update]);
+  /** Puts the choices back as they were (Undo after Reset). */
+  const restore = useCallback((was: EffectChoices | undefined) => {
+    update((prev) => { const out: Arrangement = { ...prev }; if (was && Object.keys(was).length) out.effects = was; else delete out.effects; return out; });
+  }, [update]);
   const choices = useMemo(() => EFFECTS.map((e) => ({ ...e, value: effectChoice(saved, e.id) })), [saved]);
-  return { choices, setEffect, reset, changed: !!saved && Object.keys(saved).length > 0 };
+  return { choices, setEffect, reset, restore, saved, changed: effectsChanged(saved) };
+}
+
+/** The helpers under Themes → Layout → Pages and cards: each on unless switched off. */
+export function useHelperChoices() {
+  const { arrangement, update } = useArrangement();
+  const saved = arrangement.helpers as HelperChoices | undefined;
+  const setHelper = useCallback((id: HelperId, on: boolean) => {
+    update((prev) => {
+      const out: Arrangement = { ...prev };
+      const next = withHelper(prev.helpers as HelperChoices | undefined, id, on);
+      if (next) out.helpers = next; else delete out.helpers;
+      return out;
+    });
+  }, [update]);
+  const choices = useMemo(() => HELPERS.map((h) => ({ ...h, value: helperChoice(saved, h.id) })), [saved]);
+  return { choices, setHelper };
+}
+
+/** Is this helper on? (Not on a TV: none of them is drawn there. Outside the admin pages nothing is saved, so every one is on.) */
+export function useHelperOn(id: HelperId): boolean {
+  const { arrangement } = useArrangement();
+  const isTV = useIsTV();
+  return !isTV && helperChoice(arrangement.helpers as HelperChoices | undefined, id);
 }
 
 /** The notification sound (Settings → Notifications): on or off, which one, how loud. */
@@ -740,13 +773,29 @@ export function useStartPage() {
   return { startPage, setStartPage };
 }
 
+/** Where the Vault opens (Themes → Layout → Vault opens on): 'all' (See all, the default), 'last', or a kind's id. */
+export function useVaultOpensOn() {
+  const { arrangement, update } = useArrangement();
+  const opensOn = arrangement.vaultOpensOn || 'all';
+  const setOpensOn = useCallback((v: string) => {
+    update((prev) => {
+      const out: Arrangement = { ...prev, vaultOpensOn: v };
+      if (v === 'all') delete out.vaultOpensOn;
+      return out;
+    });
+  }, [update]);
+  return { opensOn, setOpensOn };
+}
+
 /**
  * A page's filter. With "Keep each page's filter" on (Themes → Layout) the
  * choice is saved and comes back next visit; otherwise it's this visit only.
+ * `always` keeps it whatever that switch says (the Vault's own place, which
+ * Vault opens on → Where I left it reads).
  */
-export function useSavedFilter<T extends string>(pageId: string, fallback: T, allowed?: readonly T[]) {
+export function useSavedFilter<T extends string>(pageId: string, fallback: T, allowed?: readonly T[], always = false) {
   const { arrangement, update, active } = useArrangement();
-  const keep = active && arrangement.keepFilters !== false;
+  const keep = active && (always || arrangement.keepFilters !== false);
   const saved = keep ? arrangement.filters?.[pageId] : undefined;
   const [own, setOwn] = useState<T>(fallback);
   const [touched, setTouched] = useState(false);
@@ -809,7 +858,17 @@ export function usePinned(pageId: string) {
       return out;
     });
   }, [update, pageId]);
-  return { pinned, isPinned: (id: string) => pinned.includes(id), toggle, reset };
+  // Dragging among the pinned cards: `keys` in their new order (any pinned key
+  // left out keeps its turn after them).
+  const setOrder = useCallback((keys: string[]) => {
+    update((prev) => {
+      const list = prev.pinned?.[pageId] || [];
+      const next = [...keys.filter((k) => list.includes(k)), ...list.filter((k) => !keys.includes(k))];
+      if (next.join('\u0000') === list.join('\u0000')) return prev;
+      return { ...prev, pinned: { ...(prev.pinned || {}), [pageId]: next } };
+    });
+  }, [update, pageId]);
+  return { pinned, isPinned: (id: string) => pinned.includes(id), toggle, reset, setOrder };
 }
 
 /**

@@ -28,6 +28,7 @@ import { NebulaPageHeading, NebulaHeaderStats, NebulaCompactStatCard, NEBULA_GLA
 import { useIsMobile } from '@/lib/hooks/useIsMobile';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { toast } from '@/components/ui/Toast';
+import { PasteButton, usePasteButton } from '@/components/ui/PasteButton';
 import { api, Addon, type HouseholdServer, type ConfigServerLink } from '@/lib/api';
 import { useDefaultViewMode } from '@/lib/viewMode';
 import { useSortableDragState } from '@/components/ui/DragSortable';
@@ -2120,6 +2121,8 @@ function AddAddonModal({
   const [urlError, setUrlError] = useState('');
   const [showSuccess, setShowSuccess] = useState(false);
   const [selectedGroupIds, setSelectedGroupIds] = useState<Set<string>>(new Set());
+  // Helpers → Paste button: an empty link field offers to paste what was copied (it only fills the field).
+  const showPaste = usePasteButton(manifestUrl);
 
   // Reset state when modal closes
   useEffect(() => {
@@ -2340,12 +2343,13 @@ function AddAddonModal({
                                 placeholder="https://addon.example.com/manifest.json"
                                 value={manifestUrl}
                                 onChange={(e) => setManifestUrl(e.target.value)}
-                                className={`w-full pl-12 pr-4 py-3.5 rounded-xl transition-all duration-200 focus:outline-none ${error || urlError ? 'bd-err' : 'bd-ok'}`}
+                                className={`w-full pl-12 ${showPaste ? 'pr-24' : 'pr-4'} py-3.5 rounded-xl transition-all duration-200 focus:outline-none ${error || urlError ? 'bd-err' : 'bd-ok'}`}
                                 style={{
                                   background: 'var(--color-subtle)',
                                   color: 'var(--color-text)'
                                 }}
                               />
+                              {showPaste && <PasteButton />}
                             </div>
                             {(error || urlError) && (
                               <p className="mt-2 text-sm" style={{ color: 'var(--color-error)' }}>{error || urlError}</p>

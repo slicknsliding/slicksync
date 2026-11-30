@@ -66,7 +66,7 @@ export function useSortableDragState(id: string) {
   } = useSortable({ id });
 
   const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
+    transform: CSS.Translate.toString(transform),
     transition: isDragging ? 'none' : transition,
     zIndex: isDragging ? 100 : undefined,
     isolation: 'isolate',
@@ -133,7 +133,7 @@ function SortableItem({
   // item tracks the cursor via its own transform and stays visible the
   // whole time, same as Addons/Users/Groups' own reorder already does.
   const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
+    transform: CSS.Translate.toString(transform),
     transition: isDragging ? 'none' : transition,
     zIndex: isDragging ? 100 : undefined,
     isolation: 'isolate',

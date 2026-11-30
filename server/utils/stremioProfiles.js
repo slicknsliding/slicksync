@@ -270,6 +270,35 @@ function labelLibrary(library, label) {
   return library.map((item) => (item && typeof item === 'object' ? { ...item, state: { ...(item.state || {}), profileLabel: label } } : item))
 }
 
+/**
+ * The main profile's name for each Stremio sign-in whose account has more
+ * than one profile: Map userId -> name. Plays from the other profiles carry
+ * their own names already (labelLibrary); these are the plays to name with
+ * the main one. One profile alone has nothing to tell apart, so it is left out.
+ */
+async function mainProfileNames(prisma, accountId, userIds) {
+  const ids = [...new Set((userIds || []).filter(Boolean))]
+  if (!ids.length) return new Map()
+  const people = await prisma.user.findMany({
+    // By id alone: a private install leaves a person's accountId empty.
+    where: { id: { in: ids } },
+    select: { id: true, providerType: true, stremioAccountId: true, stremioProfileId: true },
+  })
+  const mains = people.filter((u) => (u.providerType || 'stremio') === 'stremio' && u.stremioAccountId && !u.stremioProfileId)
+  if (!mains.length) return new Map()
+  const rows = await prisma.stremioProfile.findMany({
+    where: { accountId, stremioAccountId: { in: [...new Set(mains.map((u) => u.stremioAccountId))] } },
+    select: { stremioAccountId: true, slot: true, name: true },
+  })
+  const out = new Map()
+  for (const u of mains) {
+    const mine = rows.filter((r) => r.stremioAccountId === u.stremioAccountId)
+    if (mine.length < 2) continue
+    out.set(u.id, mine.find((r) => r.slot === 1)?.name || 'Profile 1')
+  }
+  return out
+}
+
 /** How many profiles each Stremio account here has, for the Users page. */
 async function profileCounts(prisma, accountId) {
   const rows = await prisma.stremioProfile.groupBy({ by: ['stremioAccountId'], where: { accountId }, _count: { _all: true } })
@@ -291,6 +320,7 @@ module.exports = {
   discover,
   trackedLogins,
   labelLibrary,
+  mainProfileNames,
   profileCounts,
   isMainSignIn,
   freeSlot,

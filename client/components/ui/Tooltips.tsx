@@ -76,6 +76,8 @@ export function Tooltips() {
 
     const over = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
+      // A button held down is a drag: no tips over the cards it passes.
+      if (e.buttons) { window.clearTimeout(timer); if (on) hide(); return; }
       const el = owner(e.target);
       if (el === on) return;
       window.clearTimeout(timer);
