@@ -1111,9 +1111,10 @@ export default function UsersPage() {
                                   className="flex items-center gap-3 group"
                                   onClick={(e) => e.stopPropagation()}
                                 >
-                                  <UserAvatar userId={user.id} name={user.name} email={user.email} colorIndex={user.colorIndex} src={user.avatarUrl || undefined} useGravatar={user.useGravatar} size="sm" />
+                                  <UserAvatar userId={user.id} name={user.name} email={user.email} colorIndex={user.colorIndex} src={user.avatarUrl || undefined} useGravatar={user.useGravatar} size="sm" className="shrink-0" />
                                   <div>
-                                    <div className="flex items-center gap-2">
+                                    {/* A long "Sam's profile" pill moves under the name when the row is short of room, so Actions keeps its space. */}
+                                    <div className={user.profileOwner ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : 'flex items-center gap-2'}>
                                       <p className="font-medium transition-colors group-hover:text-primary text-default truncate">
                                         <Highlight text={user.name} />
                                       </p>
