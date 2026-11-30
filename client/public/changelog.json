@@ -1,5 +1,35 @@
 [
   {
+    "version": "1.111.0",
+    "date": "2026-11-30",
+    "title": "1.111.0 - New effects with a switch each, small helpers with Undo, the Vault opens on See all, and one person per AIOStreams configuration",
+    "features": [
+      "New effects under Settings → Themes → Effects and motion, each with its own switch and all following Reduced motion: folds glide open and shut, a list glides to its new order when a search, filter or sort changes it, a thin line runs along a card while it syncs or checks, the page glides to something you just added and rings it, a sync shows what it changed (new addons get a green edge, removed ones say Removed before they go), a new theme spreads out from the one you picked, a list slides in from the side of the tab you picked, and a wrong PIN or field shakes once.",
+      "Messages can be swiped aside to close them, or pressed and held to pause their timer. Long names cut short slide to show the rest, now with a switch of their own.",
+      "Things come into view: a tab you pick that sits under the edge of its row glides into view, and the menu shows the page you are on. Opening a section near the bottom of the screen glides the page up to show it. On a computer, a card that opens rises a little while the mouse rests on it. Each has its own switch under Effects and motion.",
+      "Small helpers under Settings → Themes → Layout → Pages and cards, each with its own switch: an × in search boxes that empties them (Esc does the same on a computer), pressing a setting’s name or line flips its switch, a Paste button in empty link and key fields, and the browser tab name showing how far Sync All has got.",
+      "When Sync All ends, the tab name says how it went for a moment: “All synced” when every one worked, “Synced 4 of 6” when some failed, and “Sync failed” when none did.",
+      "Undo after Reset: resetting Effects, Arrange the menu, Menu highlight or all settings shows a message with Undo for a few seconds.",
+      "The Vault opens on See all, every entry from every kind at once. Press See all to go to the tabs one kind at a time, and again to bring everything back. The search box is shorter, with See all and Needs a look beside it.",
+      "Vault opens on, under Pages and cards: See all, Where I left it, or one kind’s tab. A kind’s tab with nothing in it says so by name and points to the other tabs.",
+      "A separated Stremio or Nuvio profile’s pill says whose profile it is (“Sam’s profile”) on cards, rows and the person page. Pressing the pill opens that person.",
+      "Now Playing, Continue Watching and Activity name the Stremio profile a play came from, as they already do for Nuvio. The main profile is named only when the account has more than one.",
+      "AIOStreams: every Jellyfin address of one configuration counts as the same person, whether it is the plain address, the sign-in picker, an alias or a personal address. Someone added at one address who signs in later at another stays one person, and a household user’s PIN sign-in keeps working after the owner moves to another address.",
+      "Menu highlight is a row in Settings → Themes → Layout, folded when the page opens and saying what is picked. Press it to open it.",
+      "On long list pages the search and filter row stays right under the top bar once the bar shrinks.",
+      "A pop-up that opens beside a button puts the cursor in it once it is on screen, so a PIN box is ready to type into."
+    ],
+    "bugFixes": [
+      "Drag and drop on Users lands where the card is shown: a person moves together with the people separated from them, and pinned people move among the pinned ones. On a phone, Classic cards of different heights stack in their new order instead of overlapping.",
+      "Reordering people while searching, on a filter tab or inside one group keeps everyone out of view in their own place instead of moving them to the end of the list.",
+      "Cards slide without stretching while you drag, and the quick look card and tooltips stay away while a button is held for a drag.",
+      "On a phone, the bell and tour button sit at the right end of the Compact page heading, and the Classic bell list never runs past the edge of the screen.",
+      "“Streamed but not recorded” no longer flags a title whose name differs only by an apostrophe, such as A Dogs Perfect Christmas and A Dog’s Perfect Christmas.",
+      "In the Classic Users list, a long profile pill moves under the name so the Actions buttons stay inside the table.",
+      "A Paste button in a password or key field no longer covers the start of its placeholder, and on a phone tapping a setting no longer leaves its row lit."
+    ]
+  },
+  {
     "version": "1.110.0",
     "date": "2026-11-28",
     "title": "1.110.0 - Stremio profiles, a rebuilt Vault, Delete with Undo, and a preview before Sync All",
