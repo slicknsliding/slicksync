@@ -6,8 +6,10 @@
 // saved to the account; each has a plain default.
 
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
-import { useCardBackground, useCwFirst, useEffectChoices, useOutNow, useCwProgress, useCwTime, useCwWho, useDensity, useMotionChoice, useFoldArrows, useKeepFilters, usePeek, useSyncAllPreview, useNameFolds, useNowPlayingProgress, useNowPlayingWho, useStartPage, useVaultOpensOn } from '@/lib/arrange';
+import { useCardBackground, useCwFirst, useEffectChoices, useHelperChoices, useOutNow, useCwProgress, useCwTime, useCwWho, useDensity, useMotionChoice, useFoldArrows, useKeepFilters, usePeek, useSyncAllPreview, useNameFolds, useNowPlayingProgress, useNowPlayingWho, useStartPage, useVaultOpensOn } from '@/lib/arrange';
 import { KIND_LABELS } from '@/lib/vaultKinds';
+import { switchesBackOn } from '@/lib/quickHelpers';
+import { showResetWithUndo } from '@/components/ui/undoToast';
 import { ADMIN_MENU } from '@/lib/adminMenu';
 import { V2SetRow, V2Seg, V2Switch, V2_SELECT_CLASS } from '@/components/v2/SettingsV2';
 
@@ -56,7 +58,7 @@ export function MotionRow({ v2 = false }: { v2?: boolean }) {
 
 /** Themes → Layout → Effects: a switch for each small motion, and Reset. Saved to the account. */
 export function EffectsCard({ v2 = false }: { v2?: boolean }) {
-  const { choices, setEffect, reset, changed } = useEffectChoices();
+  const { choices, setEffect, reset, restore, saved, changed } = useEffectChoices();
   const { motion } = useMotionChoice();
   const still = motion === 'reduced';
   const head = (
@@ -67,7 +69,17 @@ export function EffectsCard({ v2 = false }: { v2?: boolean }) {
           {still ? 'Motion is set to Reduced, so every effect is off.' : 'Small motions when you press, remove, clear or switch something. They stay off on a TV, except Long names slide.'}
         </p>
       </div>
-      <button type="button" className="v2-btn" onClick={reset} disabled={!changed}>Reset</button>
+      <button
+        type="button"
+        className="v2-btn"
+        // Helpers → Undo after Reset: the message says what went back, and Undo sets the switches as they were.
+        onClick={() => {
+          const was = saved;
+          reset();
+          showResetWithUndo('Effects reset', switchesBackOn(was ? Object.keys(was).length : 0), () => restore(was));
+        }}
+        disabled={!changed}
+      >Reset</button>
     </div>
   );
   return (
@@ -75,7 +87,7 @@ export function EffectsCard({ v2 = false }: { v2?: boolean }) {
       {head}
       <div className={`mt-2 ${still ? 'opacity-50 pointer-events-none' : ''}`}>
         {choices.map((e) => (
-          <div key={e.id} className="flex items-center gap-3.5 py-2.5 border-t" style={{ borderColor: 'var(--color-surface-border)' }}>
+          <div key={e.id} data-fx-row="" className="flex items-center gap-3.5 py-2.5 border-t" style={{ borderColor: 'var(--color-surface-border)' }}>
             <div className="flex-1 min-w-0">
               <p className={v2 ? 'font-semibold text-[14px] text-default' : 'font-medium text-sm text-default'}>{e.title}</p>
               <p className={v2 ? 'text-muted text-[12.5px] mt-0.5' : 'text-xs text-muted'}>{e.line}</p>
@@ -109,6 +121,8 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
   const { where: npProgress, setWhere: setNpProgress } = useNowPlayingProgress();
   const { shown: arrows, setShown: setArrows } = useFoldArrows();
   const { on: nameTap, setOn: setNameTap } = useNameFolds();
+  // The small helpers (clear button, tap a setting, paste button, tab name): four more switches after Peek.
+  const { choices: helpers, setHelper } = useHelperChoices();
   // The v2 Settings draws these as rows.
   if (v2) {
     return (
@@ -233,6 +247,9 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
             control={<V2Switch on={peek} onChange={setPeek} label="Peek at a person" />}
           />
         )}
+        {show('pages') && helpers.map((h) => (
+          <V2SetRow key={h.id} title={h.title} line={h.line} control={<V2Switch on={h.value} onChange={(on) => setHelper(h.id, on)} label={h.title} />} />
+        ))}
       </>
     );
   }
@@ -438,7 +455,7 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
         </div>
       )}
       {show('pages') && (
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-4" data-fx-row="">
           <div className="flex-1 min-w-0">
             <p className="font-medium text-sm text-default">Keep each page&apos;s filter</p>
             <p className="text-xs text-muted">Users, Groups, Addons and Activity open on the filter and order you last picked. Reset beside the filters puts a page back</p>
@@ -464,6 +481,15 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
           <ToggleSwitch checked={peek} onChange={() => setPeek(!peek)} />
         </div>
       )}
+      {show('pages') && helpers.map((h) => (
+        <div key={h.id} className="flex items-center gap-4" data-setting={h.title}>
+          <div className="flex-1 min-w-0">
+            <p className="font-medium text-sm text-default">{h.title}</p>
+            <p className="text-xs text-muted">{h.line}</p>
+          </div>
+          <ToggleSwitch checked={h.value} onChange={() => setHelper(h.id, !h.value)} />
+        </div>
+      ))}
     </div>
   );
 }

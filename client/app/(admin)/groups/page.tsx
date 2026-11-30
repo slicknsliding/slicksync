@@ -12,6 +12,7 @@ import { StaggerContainer, StaggerItem } from '@/components/layout/PageContainer
 import { NebulaPageHeading, NebulaCompactStatCard, NEBULA_GLASS_CLASS, nebulaGlassStyle, NebulaGlassStripe } from '@/components/layout/NebulaTopbar';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { toast } from '@/components/ui/Toast';
+import { useSyncTitle } from '@/lib/tabTitle';
 import { api, Group, User } from '@/lib/api';
 import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { useDefaultViewMode } from '@/lib/viewMode';
@@ -382,6 +383,8 @@ export default function GroupsPage() {
 
   // Sync All counts as it goes.
   const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number } | null>(null);
+  // Helpers → Sync progress in the tab name.
+  useSyncTitle(syncAllAt);
   const syncAllPreview = useSyncAllPreview();
   const syncAllRef = useRef<HTMLButtonElement>(null);
   const [syncAllPreviewOpen, setSyncAllPreviewOpen] = useState(false);

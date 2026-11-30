@@ -3,8 +3,10 @@
 import { forwardRef, useRef, useState, InputHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { motion } from 'framer-motion';
 import clsx from 'clsx';
-import { MagnifyingGlassIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
+import { MagnifyingGlassIcon, EyeIcon, EyeSlashIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { useWrongEntry } from '@/lib/effects';
+import { useHelperOn } from '@/lib/arrange';
+import { PasteButton, usePasteButton } from '@/components/ui/PasteButton';
 
 interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> {
   label?: string;
@@ -22,10 +24,14 @@ interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'>
   // nothing because there was nothing typed to reveal). Optional; every
   // existing caller keeps the plain show/hide toggle unchanged.
   onRevealClick?: () => void;
+  // A link or key field: while it is empty it offers a Paste button (Helpers → Paste button in link and key fields).
+  pasteButton?: boolean;
+  // Gets the text the button is about to put in; return true when it dealt with it (the field is then left alone).
+  onPasteButton?: (text: string) => boolean | void;
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, hint, leftIcon, rightIcon, size = 'md', className, onRevealClick, ...props }, ref) => {
+  ({ label, error, hint, leftIcon, rightIcon, size = 'md', className, onRevealClick, pasteButton, onPasteButton, ...props }, ref) => {
     // Effects → Wrong entry shake: a field given an error shakes once and its message drops in.
     const fieldRef = useRef<HTMLInputElement | null>(null);
     const messageRef = useRef<HTMLParagraphElement>(null);
@@ -70,6 +76,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         {passwordVisible ? <EyeSlashIcon className={size === 'sm' ? 'w-4 h-4' : 'w-5 h-5'} /> : <EyeIcon className={size === 'sm' ? 'w-4 h-4' : 'w-5 h-5'} />}
       </button>
     ) : rightIcon;
+    const showPaste = usePasteButton(pasteButton ? String(props.value ?? '') : 'x');
 
     return (
       <div className="w-full">
@@ -101,7 +108,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
                 ? 'border-theme-error focus:border-theme-error'
                 : 'border-theme-surface-border focus:border-theme-primary-muted',
               leftIcon && (size === 'sm' ? 'pl-9' : 'pl-12'),
-              effectiveRightIcon && (size === 'sm' ? 'pr-9' : 'pr-12'),
+              showPaste ? (isPassword ? 'pr-32' : 'pr-24') : effectiveRightIcon && (size === 'sm' ? 'pr-9' : 'pr-12'),
               className
             )}
             style={{
@@ -113,6 +120,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             {...props}
             type={isPassword ? (passwordVisible ? 'text' : 'password') : props.type}
           />
+          {showPaste && <PasteButton right={isPassword ? 46 : 8} onText={onPasteButton} />}
           {effectiveRightIcon && (
             <div
               className="absolute right-4 top-1/2 -translate-y-1/2"
@@ -218,9 +226,22 @@ interface SearchInputProps extends Omit<InputProps, 'leftIcon'> {
   size?: 'sm' | 'md';
 }
 
-export function SearchInput({ onSearch, size = 'md', ...props }: SearchInputProps) {
+export function SearchInput({ onSearch, size = 'md', onKeyDown, ...props }: SearchInputProps) {
+  // Helpers → Clear button in search boxes: an × once there is text, and Esc does the same on a computer.
+  const field = useRef<HTMLInputElement | null>(null);
+  const helper = useHelperOn('clear');
+  const filled = typeof props.value === 'string' && props.value.length > 0;
+  // Empties the box the way typing would, so whatever listens to it hears an ordinary change.
+  const clear = () => {
+    const el = field.current;
+    if (!el) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, '');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.focus();
+  };
   return (
     <Input
+      ref={field}
       size={size}
       leftIcon={
         <MagnifyingGlassIcon 
@@ -235,6 +256,20 @@ export function SearchInput({ onSearch, size = 'md', ...props }: SearchInputProp
         color: 'var(--color-text)',
       }}
       {...props}
+      onKeyDown={(e) => {
+        onKeyDown?.(e);
+        if (helper && filled && e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); clear(); }
+      }}
+      rightIcon={props.rightIcon ?? (helper && filled ? (
+        <button
+          type="button"
+          onClick={clear}
+          aria-label="Clear search"
+          className="pointer-events-auto p-1 -m-1 rounded-md text-muted hover:text-default focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <XMarkIcon className="w-4 h-4" />
+        </button>
+      ) : undefined)}
     />
   );
 }

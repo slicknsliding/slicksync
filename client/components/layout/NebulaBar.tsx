@@ -14,6 +14,7 @@ import { ComponentType, Fragment, ReactNode, useEffect, useId, useLayoutEffect, 
 import { motion, AnimatePresence, useReducedMotionConfig } from 'framer-motion';
 import { Bars3Icon, XMarkIcon } from '@heroicons/react/24/outline';
 import { useIsTV } from '@/lib/hooks/useIsTV';
+import { fxMenuIntoView } from '@/lib/effects';
 import { AccountPlacementContext, useAccountPlacement } from '@/lib/layout-mode';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { SlickSyncLogo } from '@/components/ui/SlickSyncLogo';
@@ -112,6 +113,8 @@ export function NebulaBar({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // Effects → Picked tab comes into view: a page opens with the menu row slid to the link for it.
+  useEffect(() => { fxMenuIntoView(); }, [pathname, lookKey]);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   // Where the account button sits: 'float' (bottom-left pill, the default) or
   // 'bar' (right end of the logo row). TV is always 'bar'.

@@ -139,13 +139,17 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
   // The date on file came from the service only while the entry still uses the check it was saved with.
   const dateOnFile = editing && editing.expiresAt && editing.testType === testTypeOf(v) ? editing.expiresAt.split('T')[0] : '';
 
-  const paste = (f: FieldDef) => (e: ClipboardEvent<HTMLInputElement>) => {
-    if (f.key !== 'url') return;
-    const parts = splitPasted(v, e.clipboardData.getData('text'));
-    if (!parts) return;
-    e.preventDefault();
+  // A link with a key or a login in it is split into its boxes, whether it is pasted or comes from the Paste button.
+  const pasteText = (text: string): boolean => {
+    const parts = splitPasted(v, text);
+    if (!parts) return false;
     set(parts);
     setPastedNote(v.kind === 'usenet_indexer' ? 'Found a key in what you pasted and moved it to its own box.' : 'Found a login in what you pasted and moved it to its own boxes.');
+    return true;
+  };
+  const paste = (f: FieldDef) => (e: ClipboardEvent<HTMLInputElement>) => {
+    if (f.key !== 'url') return;
+    if (pasteText(e.clipboardData.getData('text'))) e.preventDefault();
   };
 
   const reveal = async () => {
@@ -198,6 +202,8 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
           value={String(value)}
           onChange={(e) => set({ [f.key]: e.target.value } as Partial<VaultFormValues>)}
           onPaste={paste(f)}
+          pasteButton={f.type === 'secret' || f.key === 'url'}
+          onPasteButton={f.key === 'url' ? pasteText : undefined}
           placeholder={editing && f.type === 'secret' ? '••••••••' : f.placeholder}
           aria-label={label}
           autoComplete="off"

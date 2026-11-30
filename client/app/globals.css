@@ -2356,6 +2356,36 @@ html:not([data-tv]):not([data-fx-off~="fields"]) [data-fx-bad] { box-shadow: 0 0
 html:not([data-tv]):not([data-fx-off~="toastswipe"]) .ss-toast { touch-action: pan-y; }
 html[data-toast-held] .ss-toast-bar { animation-play-state: paused; }
 
+/* Cards rise under the pointer: a card that opens rises a little, with a deeper
+   shadow, while a mouse rests on it. A computer only (a phone has no pointer and
+   a TV has the focus ring). A Classic interactive card already rises by itself
+   (.fx-rises), so it only gets the shadow. */
+@media (hover: hover) and (pointer: fine) {
+  html:not([data-tv]):not([data-fx-off~="lift"]) .v2-link .v2-card {
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2), box-shadow 0.18s ease-out;
+  }
+  html:not([data-tv]):not([data-fx-off~="lift"]) .v2-link:hover:not(:active) .v2-card {
+    transform: translateY(-3px);
+    box-shadow: 0 18px 32px -18px rgba(0, 0, 0, 0.95), 0 0 0 1px color-mix(in srgb, var(--color-primary) 28%, transparent);
+  }
+  html:not([data-tv]):not([data-fx-off~="lift"]) .ss-card.tap-card { transition: scale 0.14s cubic-bezier(0.2, 0.9, 0.3, 1.2), translate 0.18s ease-out, box-shadow 0.18s ease-out; }
+  html:not([data-tv]):not([data-fx-off~="lift"]) .ss-card.tap-card:not(.fx-rises):hover:not(:active) { translate: 0 -3px; }
+  html:not([data-tv]):not([data-fx-off~="lift"]) .ss-card.fx-rises { transition: box-shadow 0.18s ease-out; }
+  html:not([data-tv]):not([data-fx-off~="lift"]) :is(.ss-card.tap-card, .ss-card.fx-rises):hover:not(:active) {
+    box-shadow: 0 18px 32px -18px rgba(0, 0, 0, 0.95), 0 0 0 1px color-mix(in srgb, var(--color-primary) 28%, transparent) !important;
+  }
+}
+
+/* Tap anywhere on a setting: the row lights under the mouse (lib/effects.ts, watchRowTaps). */
+html:not([data-tv]):not([data-help-off~="rowtap"]) [data-row-lit] { background: color-mix(in srgb, var(--color-primary) 9%, transparent); border-radius: 10px; cursor: pointer; }
+
+/* Paste button in link and key fields (components/ui/PasteButton.tsx). */
+.paste-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border: 0; border-radius: 10px; font-size: 13px; font-weight: 600; line-height: 1; cursor: pointer; background: color-mix(in srgb, var(--color-primary) 20%, transparent); color: var(--color-primary); }
+.paste-btn:hover { background: color-mix(in srgb, var(--color-primary) 30%, transparent); }
+.paste-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+/* A plain input in a relative box makes room for the button while it shows. */
+:has(> .paste-btn) > input { padding-right: 6.75rem; }
+
 .set-fold { border-top: 1px solid var(--color-surface-border); }
 .set-fold-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 4px; text-align: left; border-radius: 12px; color: var(--color-text); }
 .set-fold-head:hover { background: color-mix(in srgb, var(--color-primary) 8%, transparent); }

@@ -20,6 +20,7 @@ import { HouseholdsCard } from '@/components/jellyfin/HouseholdCard';
 import { NebulaPageHeading, NebulaCompactStatCard, NEBULA_GLASS_CLASS, nebulaGlassStyle, NebulaGlassStripe } from '@/components/layout/NebulaTopbar';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { toast } from '@/components/ui/Toast';
+import { useSyncTitle } from '@/lib/tabTitle';
 import { api, User, Group, MetricsData, type LimitsSummary } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 import { useDefaultViewMode } from '@/lib/viewMode';
@@ -749,6 +750,8 @@ export default function UsersPage() {
   // Sync All counts as it goes, and only the person whose turn it is says
   // Syncing - their dot rings as it lands (the Sync result effect).
   const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number } | null>(null);
+  // Helpers → Sync progress in the tab name.
+  useSyncTitle(syncAllAt);
   const syncAllPreview = useSyncAllPreview();
   const syncAllRef = useRef<HTMLButtonElement>(null);
   const [syncAllPreviewOpen, setSyncAllPreviewOpen] = useState(false);

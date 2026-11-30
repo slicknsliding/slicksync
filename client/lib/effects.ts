@@ -13,6 +13,7 @@
 
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { isRecent, listChange, nameSlide, needsJump, slideDirection } from '@/lib/motionRules';
+import { HELPERS, fitScrollLeft, foldScroll, helperChoice, type HelperChoices, type HelperId } from '@/lib/quickHelpers';
 
 export const EFFECTS = [
   { id: 'press', title: 'Pressing things', line: 'Cards that open and buttons dip while you press them', on: true },
@@ -45,6 +46,9 @@ export const EFFECTS = [
   { id: 'fields', title: 'Wrong entry shake', line: 'A wrong PIN or field shakes once and its message drops in', on: true },
   { id: 'toastswipe', title: 'Swipe messages away', line: 'Swipe a message aside to close it, or press and hold it to pause its timer', on: true },
   { id: 'names', title: 'Long names slide', line: 'A name cut short slides to show the rest when you point at it, or once as it comes into view on a phone', on: true },
+  { id: 'tabview', title: 'Picked tab comes into view', line: 'A tab you pick that sits under the edge of its row glides into view, and the menu shows the page you are on', on: true },
+  { id: 'foldview', title: 'Opened sections come into view', line: 'Opening a section near the bottom of the screen glides the page up to show it', on: true },
+  { id: 'lift', title: 'Cards rise under the pointer', line: 'On a computer, a card that opens rises a little while the mouse rests on it', on: true },
 ] as const;
 
 export type EffectId = typeof EFFECTS[number]['id'];
@@ -200,6 +204,8 @@ let lastGesture = 0;
 let dragUntil = 0;
 let keyDrag = false;
 let tabSlideUntil = 0;
+// What the last press or key landed on, so a section can tell it was opened by its own name.
+let lastTarget: Element | null = null;
 const isDragging = () => keyDrag || performance.now() < dragUntil || !!document.querySelector('[aria-pressed="true"][aria-roledescription="sortable"]');
 
 /** A card that has just left, shrunk away from a holder that stands where it stood and dresses it as the grid did. */
@@ -609,6 +615,7 @@ export function watchMotion(): () => void {
   let down: { x: number; y: number; moved: boolean } | null = null;
   on('pointerdown', (e) => {
     lastGesture = performance.now();
+    lastTarget = e.target as Element | null;
     lastPoint = { x: e.clientX, y: e.clientY, at: lastGesture };
     down = { x: e.clientX, y: e.clientY, moved: false };
   });
@@ -622,9 +629,10 @@ export function watchMotion(): () => void {
   };
   on('pointerup', released);
   on('pointercancel', released);
-  on('click', () => { lastGesture = performance.now(); });
+  on('click', (e) => { lastGesture = performance.now(); lastTarget = e.target as Element | null; });
   on('keydown', (e) => {
     lastGesture = performance.now();
+    lastTarget = e.target as Element | null;
     if (!(e.target as Element | null)?.closest?.('[aria-roledescription="sortable"]')) return;
     // A keyboard drag: the first Space or Enter picks up, the next one drops; Escape lets go.
     if (DRAG_KEYS.has(e.key)) { keyDrag = !keyDrag; if (!keyDrag) dragUntil = performance.now() + 900; }
@@ -634,7 +642,7 @@ export function watchMotion(): () => void {
   // Tabs.
   on('click', (e) => {
     const tab = (e.target as Element | null)?.closest?.('[role="tab"]');
-    if (tab instanceof HTMLElement) slideTabList(tab);
+    if (tab instanceof HTMLElement) { slideTabList(tab); fxTabIntoView(tab); }
   });
 
   // Long names: a computer's pointer.
@@ -756,4 +764,133 @@ export function useWrongEntry(key: string | null | undefined | false, field: Ref
     if (key && key !== last.current) fxWrong(field.current, message.current);
     last.current = key;
   }, [key, field, message]);
+}
+
+// ---------------------------------------------------------------------------
+// Coming into view (a picked tab, an opened section), and the helpers under
+// Pages and cards that are done by watching the page rather than by a
+// component (tap anywhere on a setting).
+// ---------------------------------------------------------------------------
+
+/** Writes the helpers switched off onto <html>. Returns the undo. */
+export function applyHelpers(saved: HelperChoices | undefined): () => void {
+  const root = document.documentElement;
+  const off = HELPERS.filter((h) => !helperChoice(saved, h.id)).map((h) => h.id);
+  if (off.length) root.setAttribute('data-help-off', off.join(' ')); else root.removeAttribute('data-help-off');
+  return () => root.removeAttribute('data-help-off');
+}
+
+/** Is this helper on, here and now? Never on a TV. */
+export function helperOn(id: HelperId): boolean {
+  if (typeof document === 'undefined') return false;
+  const root = document.documentElement;
+  if (root.hasAttribute('data-tv')) return false;
+  return !(root.getAttribute('data-help-off') ?? '').split(' ').includes(id);
+}
+
+/** Scrolls a sideways row (no further than the row itself) so the whole of one tab shows. */
+function showInRow(row: HTMLElement, tab: HTMLElement): void {
+  if (!row.isConnected || !tab.isConnected || row.scrollWidth <= row.clientWidth + 2) return;
+  const r = row.getBoundingClientRect();
+  const b = tab.getBoundingClientRect();
+  // Clear of the row's own edge arrows, when it has them.
+  const pad = row.parentElement?.querySelector(':scope > button[aria-label="Scroll left"]') ? 30 : 12;
+  const left = fitScrollLeft({ left: r.left, right: r.right }, row.scrollLeft, { left: b.left, right: b.right }, pad);
+  if (Math.abs(left - row.scrollLeft) < 1) return;
+  row.scrollTo({ left, behavior: 'smooth' });
+}
+
+/**
+ * Effects → Picked tab comes into view: a tab picked in a sideways row that
+ * sits half under the edge glides until the whole of it shows. Read once the
+ * page has redrawn with the new choice.
+ */
+export function fxTabIntoView(tab: HTMLElement): void {
+  if (!fxOn('tabview')) return;
+  const row = tab.closest<HTMLElement>('.scroll-row');
+  if (!row) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const now = tab.isConnected ? tab : row.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (now) showInRow(row, now);
+  }));
+}
+
+/** The same, for the top menu: when a page opens, its row slides to the link for the page you are on. */
+export function fxMenuIntoView(): void {
+  if (!fxOn('tabview')) return;
+  requestAnimationFrame(() => {
+    for (const row of Array.from(document.querySelectorAll<HTMLElement>('.nebula-nav-row'))) {
+      const here = row.querySelector<HTMLElement>('[aria-current="page"]');
+      if (here) showInRow(row, here);
+    }
+  });
+}
+
+/**
+ * Effects → Opened sections come into view: a section the person has just
+ * opened (by pressing its name or arrow) that ends under the bottom of the
+ * screen glides the page up, only as far as shows it - keeping its name on
+ * screen. A section opened by something else (a search that jumped to a
+ * setting) is left to whatever scrolled there. Call once it has finished
+ * opening.
+ */
+export function fxRevealOpened(el: HTMLElement): void {
+  if (!fxOn('foldview') || document.visibilityState !== 'visible' || !el.isConnected) return;
+  const head = (el.previousElementSibling as HTMLElement | null) ?? el.parentElement;
+  if (!head || !lastTarget || !head.contains(lastTarget) || !isRecent(performance.now(), lastGesture, 2500)) return;
+  const h = head.getBoundingClientRect();
+  const b = el.getBoundingClientRect();
+  const by = foldScroll({ headTop: h.top, bodyBottom: b.bottom, viewHeight: window.innerHeight, inset: topInset() });
+  if (by > 0) window.scrollBy({ top: by, behavior: 'smooth' });
+}
+
+const ROW_SWITCH = '[role="switch"], [data-fx-tgl]';
+// What already does something when pressed: a press on it is its own.
+const ROW_OWN = 'a, button, input, select, textarea, label, summary, [role="switch"], [role="button"], [role="tab"], [role="radio"], [contenteditable="true"], [data-fx-tgl]';
+
+/** The row of a setting that has exactly one switch, and that switch. Only in Settings. */
+function switchRowOf(target: Element | null): { row: HTMLElement; sw: HTMLElement } | null {
+  if (!target?.closest || !helperOn('rowtap')) return null;
+  const row = target.closest<HTMLElement>('[data-setting], [data-fx-row]');
+  if (!row || !row.closest('[data-settings-pane], [data-fold-body]')) return null;
+  const found = Array.from(new Set(row.querySelectorAll<HTMLElement>(ROW_SWITCH)));
+  if (found.length !== 1 || row.querySelector('input, select, textarea')) return null;
+  const sw = found[0];
+  if (sw.hasAttribute('disabled') || sw.getAttribute('aria-disabled') === 'true') return null;
+  return { row, sw };
+}
+
+/**
+ * Helpers → Tap anywhere on a setting: in Settings, a press on a setting's
+ * name or its line flips its switch; on a computer the row lights under the
+ * mouse. Only rows with a single switch; anything else in the row (a button,
+ * a field, a link) keeps its own press, and so does picking text.
+ */
+export function watchRowTaps(): () => void {
+  if (typeof document === 'undefined') return () => {};
+  let lit: HTMLElement | null = null;
+  const unlight = () => { lit?.removeAttribute('data-row-lit'); lit = null; };
+  const onClick = (e: MouseEvent) => {
+    const target = e.target as Element | null;
+    if (!target?.closest || target.closest(ROW_OWN) || window.getSelection()?.toString()) return;
+    const hit = switchRowOf(target);
+    if (hit) hit.sw.click();
+  };
+  const onOver = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse') return;
+    const hit = switchRowOf(e.target as Element | null);
+    if (hit?.row === lit) return;
+    unlight();
+    if (hit) { lit = hit.row; lit.setAttribute('data-row-lit', ''); }
+  };
+  const onLeave = () => unlight();
+  document.addEventListener('click', onClick);
+  document.addEventListener('pointerover', onOver, { passive: true });
+  document.documentElement.addEventListener('pointerleave', onLeave);
+  return () => {
+    unlight();
+    document.removeEventListener('click', onClick);
+    document.removeEventListener('pointerover', onOver);
+    document.documentElement.removeEventListener('pointerleave', onLeave);
+  };
 }

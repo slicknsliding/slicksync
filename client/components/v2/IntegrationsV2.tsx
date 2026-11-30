@@ -16,6 +16,7 @@ import { ShortcutRecipes } from '@/components/settings/ShortcutRecipes';
 import { invalidatePersonalFeatures } from '@/lib/hooks/usePersonalFeatures';
 import { api, type SyncSettings } from '@/lib/api';
 import { toast } from '@/components/ui/Toast';
+import { PasteButton } from '@/components/ui/PasteButton';
 import type { PageArrange } from '@/lib/arrange';
 import { V2Tiles } from './V2Detail';
 import { V2Button } from './V2Bits';
@@ -135,17 +136,20 @@ export function IntegrationsV2(p: IntegrationsProps) {
         {value && (
           <div>{health ? <ProviderKeyHealthBadge result={health} /> : <ProviderKeyHealthUnchecked />}</div>
         )}
-        <input
-          type="text"
-          value={value}
-          onChange={(e) => setSync((prev) => ({ ...prev, [f.key]: e.target.value }))}
-          onBlur={async () => { await save(f.key, sync[f.key]); f.after?.(); p.checkSingleKey(id, value); }}
-          placeholder={f.label}
-          aria-label={f.label}
-          autoComplete="off"
-          spellCheck={false}
-          className={inputClass}
-        />
+        <div className="relative">
+          <input
+            type="text"
+            value={value}
+            onChange={(e) => setSync((prev) => ({ ...prev, [f.key]: e.target.value }))}
+            onBlur={async () => { await save(f.key, sync[f.key]); f.after?.(); p.checkSingleKey(id, value); }}
+            placeholder={f.label}
+            aria-label={f.label}
+            autoComplete="off"
+            spellCheck={false}
+            className={inputClass}
+          />
+          <PasteButton value={value} />
+        </div>
         <div>
           <BackupKeyField
             field={String(f.backup)}
@@ -204,6 +208,7 @@ export function IntegrationsV2(p: IntegrationsProps) {
           spellCheck={false}
           className="input-base w-full px-3 py-2 pr-10 text-sm"
         />
+        <PasteButton value={ai.apiKey} right={ai.configured ? 40 : 8} />
         {ai.configured && (
           <button
             type="button"

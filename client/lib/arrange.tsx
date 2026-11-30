@@ -15,7 +15,8 @@ import { api } from '@/lib/api';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { watchPosterTaps } from '@/lib/posterGrow';
 import { soundChoice, soundToSave, type SoundSaved, type SoundSetting } from '@/lib/notifySound';
-import { EFFECTS, applyEffects, effectChoice, watchDrags, watchMotion, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
+import { EFFECTS, applyEffects, applyHelpers, effectChoice, watchDrags, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
+import { HELPERS, helperChoice, withHelper, type HelperChoices, type HelperId } from '@/lib/quickHelpers';
 import { VaultDragProvider, useVaultDrag } from '@/components/providers/VaultDragContext';
 import { useSortableSensors } from '@/components/ui/DragSortable';
 import {
@@ -173,6 +174,10 @@ export function ArrangeProvider({ children, store = ACCOUNT_STORE }: { children:
   // all of them while motion is reduced.
   const effects = arrangement.effects as EffectChoices | undefined;
   useEffect(() => applyEffects(effects, motion), [effects, motion]);
+  // The helpers under Pages and cards: the switched-off ones on <html> for what is not drawn by React.
+  const helpers = arrangement.helpers as HelperChoices | undefined;
+  useEffect(() => applyHelpers(helpers), [helpers]);
+  useEffect(() => watchRowTaps(), []);
   useEffect(() => watchSwitches(), []);
   useEffect(() => watchPosterTaps(), []);
   useEffect(() => watchTouches(), []);
@@ -567,8 +572,35 @@ export function useEffectChoices() {
   const reset = useCallback(() => {
     update((prev) => { const out: Arrangement = { ...prev }; delete out.effects; return out; });
   }, [update]);
+  /** Puts the choices back as they were (Undo after Reset). */
+  const restore = useCallback((was: EffectChoices | undefined) => {
+    update((prev) => { const out: Arrangement = { ...prev }; if (was && Object.keys(was).length) out.effects = was; else delete out.effects; return out; });
+  }, [update]);
   const choices = useMemo(() => EFFECTS.map((e) => ({ ...e, value: effectChoice(saved, e.id) })), [saved]);
-  return { choices, setEffect, reset, changed: !!saved && Object.keys(saved).length > 0 };
+  return { choices, setEffect, reset, restore, saved, changed: !!saved && Object.keys(saved).length > 0 };
+}
+
+/** The helpers under Themes → Layout → Pages and cards: each on unless switched off. */
+export function useHelperChoices() {
+  const { arrangement, update } = useArrangement();
+  const saved = arrangement.helpers as HelperChoices | undefined;
+  const setHelper = useCallback((id: HelperId, on: boolean) => {
+    update((prev) => {
+      const out: Arrangement = { ...prev };
+      const next = withHelper(prev.helpers as HelperChoices | undefined, id, on);
+      if (next) out.helpers = next; else delete out.helpers;
+      return out;
+    });
+  }, [update]);
+  const choices = useMemo(() => HELPERS.map((h) => ({ ...h, value: helperChoice(saved, h.id) })), [saved]);
+  return { choices, setHelper };
+}
+
+/** Is this helper on? (Not on a TV: none of them is drawn there. Outside the admin pages nothing is saved, so every one is on.) */
+export function useHelperOn(id: HelperId): boolean {
+  const { arrangement } = useArrangement();
+  const isTV = useIsTV();
+  return !isTV && helperChoice(arrangement.helpers as HelperChoices | undefined, id);
 }
 
 /** The notification sound (Settings → Notifications): on or off, which one, how loud. */

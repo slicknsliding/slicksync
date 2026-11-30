@@ -1,7 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
-import { fxOn } from '@/lib/effects';
+import { fxOn, fxRevealOpened } from '@/lib/effects';
 
 type Props = Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
   open: boolean;
@@ -52,6 +52,8 @@ export function Glide({ open, keep = false, children, ...rest }: Props) {
     if (!el || typeof el.animate !== 'function' || !fxOn('fold')) {
       if (el) settle(el);
       setClosing(false);
+      // Opened without the glide: the page can still come to it.
+      if (open && el) requestAnimationFrame(() => fxRevealOpened(el));
       return;
     }
     // Where it is right now (a fold pressed twice reverses from the middle) and where it ends.
@@ -69,7 +71,7 @@ export function Glide({ open, keep = false, children, ...rest }: Props) {
     if (open) el.removeAttribute('inert'); else el.setAttribute('inert', '');
     const a = el.animate([start, open ? wide : shut], { duration: open ? 320 : 280, easing: open ? EASE_OPEN : EASE_SHUT, fill: open ? 'none' : 'forwards' });
     const clear = () => { if (!el.getAnimations().length) { el.style.overflow = ''; el.style.display = ''; } };
-    a.onfinish = () => { if (open) clear(); else setClosing(false); };
+    a.onfinish = () => { if (open) { clear(); fxRevealOpened(el); } else setClosing(false); };
     a.oncancel = clear;
   }, [open]);
 
