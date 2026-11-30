@@ -11,6 +11,7 @@ import { Button, Card, Avatar, Badge, StatusBadge, SearchInput, ConfirmModal, Sy
 import { Dialog, DialogPanel } from '@headlessui/react';
 import { StaggerContainer, StaggerItem } from '@/components/layout/PageContainer';
 import { ProfilesCard } from '@/components/user/ProfilesCard';
+import { ProfileOwnerPill, type ProfileOwner } from '@/components/user/ProfileOwnerPill';
 import { LimitsButton } from '@/components/user/LimitsButton';
 import { CatchUpButton } from '@/components/user/CatchUpButton';
 import { SyncHistoryButton, syncHistoryAccount } from '@/components/user/SyncHistoryButton';
@@ -83,6 +84,8 @@ interface UserDisplay {
   nuvioProfileId?: number;
   /** Set on a person made for a Stremio profile other than the main one. */
   stremioProfileId?: string | null;
+  /** On a separated profile: the main profile's person, whose profile it is. */
+  profileOwner?: ProfileOwner | null;
   secondaryProviderType?: 'stremio' | 'nuvio' | 'jellyfin' | null;
   providerConnectionError?: string | null;
   avatarUrl?: string | null;
@@ -265,6 +268,7 @@ export default function UsersPage() {
         jellyfinServer: user.jellyfinServer,
         nuvioProfileId: user.nuvioProfileId ?? 1,
         stremioProfileId: user.stremioProfileId || null,
+        profileOwner: user.profileOwner || null,
         secondaryProviderType: (user as any).secondaryProviderType || null,
         providerConnectionError: (user as any).providerConnectionError || null,
         avatarUrl: (user as any).avatarUrl,
@@ -333,6 +337,7 @@ export default function UsersPage() {
     colorIndex: u.colorIndex,
     appLabel: providerLabel(u),
     appColor: u.providerType === 'nuvio' ? '#8fb4f0' : u.providerType === 'jellyfin' ? (u.jellyfinServerKind && u.jellyfinServerKind !== 'jellyfin' ? '#b3aaff' : '#7dd3fc') : '#c4b5fd',
+    profileOwner: u.profileOwner || null,
     groups: u.groups,
     status: u.status,
     connectionError: u.providerConnectionError,
@@ -1118,13 +1123,19 @@ export default function UsersPage() {
                                       >
                                         {providerLabel(user)}
                                       </Badge>
-                                      {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
-                                        <Badge variant="secondary" size="sm">
-                                          Profile {user.nuvioProfileId}
-                                        </Badge>
-                                      )}
-                                      {user.stremioProfileId && (
-                                        <Badge variant="secondary" size="sm">Profile</Badge>
+                                      {user.profileOwner ? (
+                                        <ProfileOwnerPill owner={user.profileOwner} name={user.name} insideLink />
+                                      ) : (
+                                        <>
+                                          {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
+                                            <Badge variant="secondary" size="sm">
+                                              Profile {user.nuvioProfileId}
+                                            </Badge>
+                                          )}
+                                          {user.stremioProfileId && (
+                                            <Badge variant="secondary" size="sm">Profile</Badge>
+                                          )}
+                                        </>
                                       )}
                                       {user.secondaryProviderType && (
                                         <Badge
@@ -1662,13 +1673,19 @@ function UserCard({
             >
               {providerLabel(user)}
             </Badge>
-            {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
-              <Badge variant="secondary" size="sm">
-                Profile {user.nuvioProfileId}
-              </Badge>
-            )}
-            {user.stremioProfileId && (
-              <Badge variant="secondary" size="sm">Profile</Badge>
+            {user.profileOwner ? (
+              <ProfileOwnerPill owner={user.profileOwner} name={user.name} />
+            ) : (
+              <>
+                {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
+                  <Badge variant="secondary" size="sm">
+                    Profile {user.nuvioProfileId}
+                  </Badge>
+                )}
+                {user.stremioProfileId && (
+                  <Badge variant="secondary" size="sm">Profile</Badge>
+                )}
+              </>
             )}
             {user.secondaryProviderType && (
               <Badge

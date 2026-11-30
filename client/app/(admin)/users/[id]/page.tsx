@@ -41,6 +41,7 @@ import { HouseholdServersTile } from '@/components/jellyfin/HouseholdServersTile
 import { CopyHistoryTile } from '@/components/user/CopyHistoryTile';
 import { SignInOfferBanner } from '@/components/user/SignInOfferBanner';
 import { CatchUpButton } from '@/components/user/CatchUpButton';
+import { ProfileOwnerPill } from '@/components/user/ProfileOwnerPill';
 import { PageSection, StaggerContainer, StaggerItem } from '@/components/layout/PageContainer';
 import { toast } from '@/components/ui/Toast';
 import { WatchStateRow } from '@/components/user/WatchStateRow';
@@ -1760,8 +1761,14 @@ export default function UserDetailPage() {
     const pill = (
       <span className="inline-flex items-center gap-1.5">
         <Badge variant={providerBadgeVariant(user)} size="sm">{providerLabel(user)}</Badge>
-        {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && <Badge variant="secondary" size="sm">Profile {user.nuvioProfileId}</Badge>}
-        {user.stremioProfileId && <Badge variant="secondary" size="sm">Profile</Badge>}
+        {user.profileOwner ? (
+          <ProfileOwnerPill owner={user.profileOwner} name={user.username || user.name} />
+        ) : (
+          <>
+            {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && <Badge variant="secondary" size="sm">Profile {user.nuvioProfileId}</Badge>}
+            {user.stremioProfileId && <Badge variant="secondary" size="sm">Profile</Badge>}
+          </>
+        )}
       </span>
     );
 
@@ -2071,13 +2078,19 @@ export default function UserDetailPage() {
                           {/* Only worth saying when it is not the primary - a
                               Nuvio user that manages profile 1 is the ordinary
                               case and does not need labelling. */}
-                          {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
-                            <Badge variant="secondary" size="sm">
-                              Profile {user.nuvioProfileId}
-                            </Badge>
-                          )}
-                          {user.stremioProfileId && (
-                            <Badge variant="secondary" size="sm">Profile</Badge>
+                          {user.profileOwner ? (
+                            <ProfileOwnerPill owner={user.profileOwner} name={user.username || user.name} />
+                          ) : (
+                            <>
+                              {user.providerType === 'nuvio' && (user.nuvioProfileId ?? 1) !== 1 && (
+                                <Badge variant="secondary" size="sm">
+                                  Profile {user.nuvioProfileId}
+                                </Badge>
+                              )}
+                              {user.stremioProfileId && (
+                                <Badge variant="secondary" size="sm">Profile</Badge>
+                              )}
+                            </>
                           )}
                           <SyncBadge
                             userId={user.id}

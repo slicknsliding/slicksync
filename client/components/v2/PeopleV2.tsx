@@ -24,6 +24,7 @@ import { pinFirst } from '@/lib/arrange-core';
 import { V2AppPill, V2Button, V2Card, V2DragHint, V2Grid, V2Grip, V2Item, V2List, V2Status, type V2CardMenuItem, type V2Tone } from './V2Bits';
 import { syncWords, useV2Sync, type V2Sync } from './V2Sync';
 import { SyncHistoryPopup } from '@/components/user/SyncHistoryButton';
+import { ProfileOwnerPill, type ProfileOwner } from '@/components/user/ProfileOwnerPill';
 
 export type V2Person = {
   id: string;
@@ -34,6 +35,8 @@ export type V2Person = {
   colorIndex?: number;
   appLabel: string;
   appColor: string;
+  /** On a separated profile: whose profile it is. */
+  profileOwner?: ProfileOwner | null;
   groups: string[];
   status: 'active' | 'expired' | 'pending';
   connectionError?: string | null;
@@ -306,8 +309,9 @@ function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, o
           <UserAvatar userId={p.id} name={p.name} email={p.email} colorIndex={p.colorIndex} src={p.avatarUrl || undefined} useGravatar={p.useGravatar} size="lg" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0"><span className="text-[17px] font-semibold text-default break-words min-w-0"><Highlight text={p.name} /></span>{pinMark}</div>
-            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+            <div className="mt-1 flex items-center gap-1.5 flex-wrap min-w-0">
               <V2AppPill label={p.appLabel} color={p.appColor} />
+              {p.profileOwner && <ProfileOwnerPill owner={p.profileOwner} name={p.name} look="v2" insideLink linked={!itemProps.selecting} />}
               {p.connectionError && <SignInPill p={p} onFix={onFix} />}
             </div>
           </div>
@@ -336,6 +340,7 @@ function PersonRow({ p, watching, syncing, itemProps, action, pinMark, onFix }: 
           <b className="text-default truncate"><Highlight text={p.name} /></b>
           {pinMark}
           <V2AppPill label={p.appLabel} color={p.appColor} />
+          {p.profileOwner && <ProfileOwnerPill owner={p.profileOwner} name={p.name} look="v2" insideLink linked={!itemProps.selecting} />}
           {p.connectionError && <SignInPill p={p} onFix={onFix} />}
         </div>
         <div className="text-muted text-[12.5px] truncate" title={st.lineTitle}>{st.line}</div>

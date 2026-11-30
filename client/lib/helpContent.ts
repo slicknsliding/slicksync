@@ -576,7 +576,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     answer: 'A Nuvio account can hold several profiles, like Netflix. Out of the box every profile is merged into the account\'s person, so all of its viewing is one history. Users -> Nuvio profiles lets you separate a profile into its own person when someone else watches on it, merge it back whenever you like, or stop tracking it - a Kids or Guest profile, say.',
     steps: [
       'Open Users and scroll below the list to Nuvio profiles, then open it. It reads the profile list live from Nuvio, and each profile shows who it belongs to and how many titles were watched on it.',
-      'To separate a profile: pick it and press "Separate". It joins the Users list as its own person, named after the profile, and everything already watched on it moves there.',
+      'To separate a profile: pick it and press "Separate". It joins the Users list as its own person, named after the profile, and everything already watched on it moves there. Its card says whose profile it is, like "Sam\'s profile"; press that to open Sam.',
       'To merge it back: pick the separated profile and press "Merge back". Its history becomes part of the person again, and so does anything watched on it from then on.',
       'To leave a profile out: pick it and press "Stop tracking". Nothing watched on it is recorded for anyone until you press "Track it again".',
     ],
@@ -603,7 +603,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     answer: 'A Stremio account can hold several profiles, each with its own addons, library and watch history. SlickSync reads every profile on a connected account: out of the box each extra profile is merged into the account\'s person, so its viewing counts for them. Users -> Stremio profiles lets you separate a profile into its own person, merge it back, or stop tracking it.',
     steps: [
       'Open Users and scroll below the list to Stremio profiles, then open it. The card appears for a Stremio account that has more than its main profile. Each profile shows who it belongs to and how many titles were watched on it.',
-      'To separate a profile: pick it and press "Separate". It joins the Users list as its own person, named after the profile, and everything already watched on it moves there. Put that person in a group and sync to manage that profile\'s own addons.',
+      'To separate a profile: pick it and press "Separate". It joins the Users list as its own person, named after the profile, and everything already watched on it moves there. Its card says whose profile it is, like "Sam\'s profile"; press that to open Sam. Put that person in a group and sync to manage that profile\'s own addons.',
       'To merge it back: pick the separated profile and press "Merge back". Its history becomes part of the main person again, and so does anything watched on it from then on.',
       'To leave a profile out: pick it and press "Stop tracking". Nothing watched on it is recorded for anyone until you press "Track it again".',
       'A profile with a PIN shows a lock and is not tracked. Pick it, type its PIN and press "Unlock". The PIN is asked for once.',

@@ -1924,6 +1924,9 @@ html[data-motion="reduced"] .animate-spin {
 .v2-dot { width: 9px; height: 9px; border-radius: 999px; flex: none; }
 .v2-dot-live { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success, #22c55e) 25%, transparent); }
 .v2-chip { display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--color-surface-border); white-space: nowrap; }
+/* A separated profile's "Sam's profile" (components/user/ProfileOwnerPill). */
+.profile-owner-pill { color: var(--color-text-muted); border-color: color-mix(in srgb, var(--color-text-muted) 35%, transparent); max-width: 100%; min-width: 0; }
+a:hover > .profile-owner-pill, [role="link"]:hover > .profile-owner-pill { border-color: color-mix(in srgb, var(--color-primary) 60%, transparent); }
 .v2-card {
   display: flex; flex-direction: column; gap: 12px; height: 100%;
   padding: 18px; border-radius: 18px; background: var(--color-surface);

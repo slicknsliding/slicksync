@@ -408,9 +408,44 @@ async function tidyMisplaced(prisma, accountId, misplaced) {
   return total
 }
 
+/** Whether a person is one of a sign-in's other profiles rather than its main profile. */
+function isProfilePerson(user) {
+  if ((user?.providerType || 'stremio') === 'stremio') return !!user?.stremioProfileId
+  return user?.providerType === 'nuvio' && profileOf(user) !== 1
+}
+
+/**
+ * Whose profile a separated profile is: the main profile's own person on the
+ * same Nuvio login or Stremio account, picked out of `people`; null for anyone
+ * else, or when that person isn't here.
+ */
+function profileMainOf(user, people) {
+  const key = isProfilePerson(user) ? groupKeyOf(user) : null
+  if (!key) return null
+  return people
+    .filter((p) => p.id !== user.id && groupKeyOf(p) === key && !isProfilePerson(p))
+    .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0))[0] || null
+}
+
+/** profileMainOf for one person, read from the database. */
+async function loadProfileMain(prisma, accountId, user) {
+  const key = isProfilePerson(user) ? groupKeyOf(user) : null
+  if (!key) return null
+  const people = await prisma.user.findMany({
+    where: key.startsWith('stremio:')
+      ? { accountId, providerType: 'stremio', stremioAccountId: user.stremioAccountId }
+      : { accountId, providerType: 'nuvio', nuvioUserId: user.nuvioUserId },
+    select: { id: true, username: true, providerType: true, stremioProfileId: true, stremioAccountId: true, nuvioUserId: true, nuvioProfileId: true, createdAt: true },
+  })
+  return profileMainOf(user, people)
+}
+
 module.exports = {
   profileOf,
   groupKeyOf,
+  isProfilePerson,
+  profileMainOf,
+  loadProfileMain,
   loadSiblings,
   loadRoutes,
   ownerOf,

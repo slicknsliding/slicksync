@@ -4414,6 +4414,8 @@ export interface User {
   stremioProfileId?: string | null;
   /** On a Stremio account's main person: how many profiles the account has. */
   stremioProfiles?: number;
+  /** On a separated profile: the main person on the same sign-in. */
+  profileOwner?: { id: string; username: string } | null;
   /** For a Jellyfin login: which kind of server, where, and the name they sign in with there. */
   jellyfinServerKind?: 'jellyfin' | 'aiostreams' | 'aiometadata';
   jellyfinServerLabel?: string;
