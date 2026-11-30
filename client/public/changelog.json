@@ -1,8 +1,8 @@
 [
   {
-    "version": "1.111.0",
+    "version": "1.111.1",
     "date": "2026-11-30",
-    "title": "1.111.0 - New effects with a switch each, small helpers with Undo, the Vault opens on See all, and one person per AIOStreams configuration",
+    "title": "1.111.1 - New effects with a switch each, small helpers with Undo, the Vault opens on See all, one person per AIOStreams configuration, and Remux servers",
     "features": [
       "New effects under Settings → Themes → Effects and motion, each with its own switch and all following Reduced motion: folds glide open and shut, a list glides to its new order when a search, filter or sort changes it, a thin line runs along a card while it syncs or checks, the page glides to something you just added and rings it, a sync shows what it changed (new addons get a green edge, removed ones say Removed before they go), a new theme spreads out from the one you picked, a list slides in from the side of the tab you picked, and a wrong PIN or field shakes once.",
       "Messages can be swiped aside to close them, or pressed and held to pause their timer. Long names cut short slide to show the rest, now with a switch of their own.",
@@ -15,6 +15,8 @@
       "A separated Stremio or Nuvio profile’s pill says whose profile it is (“Sam’s profile”) on cards, rows and the person page. Pressing the pill opens that person.",
       "Now Playing, Continue Watching and Activity name the Stremio profile a play came from, as they already do for Nuvio. The main profile is named only when the account has more than one.",
       "AIOStreams: every Jellyfin address of one configuration counts as the same person, whether it is the plain address, the sign-in picker, an alias or a personal address. Someone added at one address who signs in later at another stays one person, and a household user’s PIN sign-in keeps working after the owner moves to another address.",
+      "Remux servers sign in the same way as a Jellyfin server. Watched titles copied into a Remux account with AIOSync keep the day they were really watched, instead of showing today.",
+      "Remux: a title the server hasn’t saved yet is found by its IMDb ID and Remux saves it, so it can be opened on the server, started on a device, or have watch history copied to it. Titles with only a TMDB ID are still skipped. Jellyfin, AIOStreams and AIOMetadata servers work as before.",
       "Menu highlight is a row in Settings → Themes → Layout, folded when the page opens and saying what is picked. Press it to open it.",
       "On long list pages the search and filter row stays right under the top bar once the bar shrinks.",
       "A pop-up that opens beside a button puts the cursor in it once it is on screen, so a PIN box is ready to type into."
