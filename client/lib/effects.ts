@@ -206,6 +206,8 @@ let keyDrag = false;
 let tabSlideUntil = 0;
 // What the last press or key landed on, so a section can tell it was opened by its own name.
 let lastTarget: Element | null = null;
+// When a page's search box last changed: a list section that appears right after is a search widening, not a first load.
+let searchAt = 0;
 const isDragging = () => keyDrag || performance.now() < dragUntil || !!document.querySelector('[aria-pressed="true"][aria-roledescription="sortable"]');
 
 /** A card that has just left, shrunk away from a holder that stands where it stood and dresses it as the grid did. */
@@ -309,6 +311,19 @@ export function useListEffect(ref: RefObject<HTMLElement | null>, every = false,
       spots = new Map(items().map((el) => { const r = el.getBoundingClientRect(); return [el, { left: r.left - b.left, top: r.top - b.top, width: r.width, height: r.height }]; }));
     };
     snap();
+
+    // A section that comes back as a search is cleared or widened (a group
+    // that had no match) is drawn afresh, so it has no "before" to glide
+    // from: its cards scale in, as the ones returning to a section that
+    // stayed do. A page that has just opened is left alone.
+    if (!every && kind === 'list' && fxOn('moves') && isRecent(performance.now(), searchAt, 1200)) {
+      let n = 0;
+      for (const el of spots.keys()) {
+        const r = el.getBoundingClientRect();
+        if (!canAnimate(el) || r.top + r.height < -NEAR || r.top > window.innerHeight + NEAR) continue;
+        glide(el as HTMLElement, [{ opacity: 0, transform: 'scale(0.92)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', delay: 140 + Math.min(n++, 8) * 40, fill: 'backwards' });
+      }
+    }
 
     const onChange = (records: MutationRecord[]) => {
       const before = spots;
@@ -613,6 +628,8 @@ export function watchMotion(): () => void {
 
   // Presses, keys and drags.
   let down: { x: number; y: number; moved: boolean } | null = null;
+  // A page's search box (typing, its ×, Esc): see searchAt.
+  on('input', (e) => { if ((e.target as Element | null)?.closest?.('[data-fx-search]')) searchAt = performance.now(); });
   on('pointerdown', (e) => {
     lastGesture = performance.now();
     lastTarget = e.target as Element | null;
@@ -876,8 +893,10 @@ export function watchRowTaps(): () => void {
     const hit = switchRowOf(target);
     if (hit) hit.sw.click();
   };
+  // A screen with a real mouse only: a phone's tap can arrive dressed as a mouse and would leave the row lit.
+  const mouse = window.matchMedia?.('(hover: hover) and (pointer: fine)');
   const onOver = (e: PointerEvent) => {
-    if (e.pointerType !== 'mouse') return;
+    if (e.pointerType !== 'mouse' || mouse?.matches === false) return;
     const hit = switchRowOf(e.target as Element | null);
     if (hit?.row === lit) return;
     unlight();

@@ -2384,7 +2384,7 @@ html:not([data-tv]):not([data-help-off~="rowtap"]) [data-row-lit] { background: 
 .paste-btn:hover { background: color-mix(in srgb, var(--color-primary) 30%, transparent); }
 .paste-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 /* A plain input in a relative box makes room for the button while it shows. */
-:has(> .paste-btn) > input { padding-right: 6.75rem; }
+:has(> .paste-btn) > input:not([data-paste-room]) { padding-right: 6.75rem; }
 
 .set-fold { border-top: 1px solid var(--color-surface-border); }
 .set-fold-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 4px; text-align: left; border-radius: 12px; color: var(--color-text); }

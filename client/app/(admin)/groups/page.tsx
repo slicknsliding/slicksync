@@ -666,7 +666,7 @@ export default function GroupsPage() {
                                     colorIndex={group.colorIndex ?? 0}
                                   />
                                   <div>
-                                    <p className="font-medium transition-colors group-hover:text-primary text-default truncate" style={{ maxWidth: '200px' }}>
+                                    <p className="fx-name font-medium transition-colors group-hover:text-primary text-default truncate" style={{ maxWidth: '200px' }}>
                                       {group.name}
                                     </p>
                                     <p className="text-sm text-muted truncate" style={{ maxWidth: '200px' }}>

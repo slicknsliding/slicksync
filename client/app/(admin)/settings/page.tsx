@@ -11,6 +11,7 @@ import { copyToClipboard } from '@/lib/clipboard';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { api, SyncSettings, AccountStats, PushDevice, PasskeyRow } from '@/lib/api';
 import { toast, showToast } from '@/components/ui/Toast';
+import { showResetWithUndo } from '@/components/ui/undoToast';
 import { PasteButton } from '@/components/ui/PasteButton';
 import { beginSave, SavedTick } from '@/lib/savedTick';
 import { VaultAlertSwitches } from '@/components/settings/VaultAlertSwitches';
@@ -1084,8 +1085,8 @@ export default function SettingsPage() {
 
   const handleReset = async () => {
     setIsResetModalOpen(false);
-    // Reset to defaults
-    setSyncSettings({
+    // Reset to defaults, with Undo for a few seconds (Undo after Reset).
+    const defaults: Partial<SyncSettings> = {
       mode: 'normal',
       safe: true,
       useCustomFields: false,
@@ -1104,29 +1105,20 @@ export default function SettingsPage() {
       notifyOnMosaic: false,
       notifyDigestEnabled: false,
       notifyDigestFrequency: 'daily',
-    });
+    };
+    // What Undo puts back: the same settings as they were a moment ago.
+    const was = Object.fromEntries(Object.keys(defaults).map((k) => [k, syncSettings[k as keyof SyncSettings]])) as Partial<SyncSettings>;
+    setSyncSettings((prev) => ({ ...prev, ...defaults }));
     try {
-      await api.updateSyncSettings({
-        mode: 'normal',
-        safe: true,
-        useCustomFields: false,
-        webhookUrl: '',
-        notifyOnActivity: false,
-        notifyOnSync: false,
-        notifyOnInvite: false,
-        notifyOnVault: false,
-        notifyOnAddonHealth: false,
-        notifyOnNewDevice: false,
-        notifyOnBackup: false,
-        notifyOnProxyHealth: false,
-        notifyOnConnectionHealth: true,
-        notifyOnUpdateAvailable: false,
-        notifyOnRecoveryKitStale: false,
-        notifyOnMosaic: false,
-        notifyDigestEnabled: false,
-        notifyDigestFrequency: 'daily',
+      await api.updateSyncSettings(defaults);
+      showResetWithUndo('Settings reset', 'Sync and notification settings are back to their defaults.', async () => {
+        setSyncSettings((prev) => ({ ...prev, ...was }));
+        try {
+          await api.updateSyncSettings(was);
+        } catch (e) {
+          toast.error(e instanceof Error && e.message ? e.message : 'Failed to put the settings back');
+        }
       });
-      toast.success('Settings reset to defaults');
     } catch (e: any) {
       toast.error(e.message || 'Failed to reset settings');
     }
@@ -2952,7 +2944,7 @@ export default function SettingsPage() {
         onClose={() => setIsResetModalOpen(false)}
         onConfirm={handleReset}
         title="Reset Settings"
-        description="Are you sure you want to reset all settings to their defaults? This cannot be undone."
+        description="Are you sure you want to reset all settings to their defaults? You can undo it for a few seconds afterwards."
         confirmText="Reset Settings"
         variant="danger"
       />

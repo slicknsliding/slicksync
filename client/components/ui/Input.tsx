@@ -118,6 +118,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
               ...props.style,
             }}
             {...props}
+            // Its own room for the Paste button (and the eye beside it), not the stylesheet's plain-field room.
+            data-paste-room={showPaste ? '' : undefined}
             type={isPassword ? (passwordVisible ? 'text' : 'password') : props.type}
           />
           {showPaste && <PasteButton right={isPassword ? 46 : 8} onText={onPasteButton} />}
@@ -256,6 +258,8 @@ export function SearchInput({ onSearch, size = 'md', onKeyDown, ...props }: Sear
         color: 'var(--color-text)',
       }}
       {...props}
+      // Effects → Lists rearrange: a section that comes back as this changes scales its cards in.
+      data-fx-search=""
       onKeyDown={(e) => {
         onKeyDown?.(e);
         if (helper && filled && e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); clear(); }

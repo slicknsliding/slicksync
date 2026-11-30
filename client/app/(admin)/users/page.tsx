@@ -1119,7 +1119,7 @@ export default function UsersPage() {
                                   <div>
                                     {/* A long "Sam's profile" pill moves under the name when the row is short of room, so Actions keeps its space. */}
                                     <div className={user.profileOwner ? 'flex flex-wrap items-center gap-x-2 gap-y-1' : 'flex items-center gap-2'}>
-                                      <p className="font-medium transition-colors group-hover:text-primary text-default truncate">
+                                      <p className="fx-name font-medium transition-colors group-hover:text-primary text-default truncate">
                                         <Highlight text={user.name} />
                                       </p>
                                       <Badge

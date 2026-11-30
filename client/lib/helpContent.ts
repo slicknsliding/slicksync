@@ -1774,7 +1774,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Search: type in the search box on Users, Groups, Addons or Activity, then press the × (or Esc on a computer) to empty it and bring the whole list back.',
       'Settings: press a setting’s name or its line; on a computer the row lights up under the mouse. Anything else in the row, such as a button or a field, works as before.',
       'Paste: copy a link or a key anywhere, open the Add Addon window, a Vault entry or Settings → External API Keys, and press Paste in the empty field. It only fills the field; nothing is checked or saved until you do it as usual. The first time, your browser may ask to let SlickSync read what you copied; on an iPhone, Safari shows its own small Paste right at the button, so it is two presses.',
-      'Undo after Reset: press Reset on Effects, Arrange the menu or Menu highlight, then press Undo in the message that appears. It stays for a few seconds and puts back exactly what was there.',
+      'Undo after Reset: press Reset on Effects, Arrange the menu, Menu highlight or Reset all settings, then press Undo in the message that appears. It stays for a few seconds and puts back exactly what was there.',
     ],
     details: [
       'The Paste button only shows where your browser lets a page read what you copied (a secure address, and a browser that allows it). Elsewhere you paste the usual way, with the keyboard or a right-click.',
