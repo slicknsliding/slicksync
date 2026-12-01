@@ -13,7 +13,7 @@ import { BuildWatcher } from "@/components/pwa/BuildWatcher";
 import { ScrollToTopOnNavigate } from "@/components/layout/ScrollToTopOnNavigate";
 import { MenuHighlightRoot } from "@/lib/menuHighlight";
 import { LoadingLine } from '@/components/ui/LoadingLine';
-import { BackToTop, PullRefresh } from '@/components/ui/PageGestures';
+import { BackToTop, EdgeSwipeBack, PullRefresh } from '@/components/ui/PageGestures';
 import { AllSetMoment, LongNames, OfflineStrip } from '@/components/ui/QuickTouches';
 import { Tooltips } from '@/components/ui/Tooltips';
 import { SplashScreen } from '@/components/ui/SplashScreen';
@@ -149,6 +149,7 @@ export default function RootLayout({
                 <MenuHighlightRoot />
                 <LoadingLine />
                 <PullRefresh />
+                <EdgeSwipeBack />
                 <BackToTop />
                 <OfflineStrip />
                 <LongNames />

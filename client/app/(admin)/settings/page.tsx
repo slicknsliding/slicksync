@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import { FieldNeed, useFieldNeed } from '@/components/ui/FieldNeed';
 import { useState, useEffect, useCallback, useRef, Fragment } from 'react';
 import { motion } from 'framer-motion';
 import { Header } from '@/components/layout/Header';
@@ -689,6 +690,8 @@ export default function SettingsPage() {
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [uuidCopied, setUuidCopied] = useState(false);
   const [nuvioDiscovering, setNuvioDiscovering] = useState(false);
+  // Pages and cards → Go to the field that needs fixing.
+  const need = useFieldNeed<'nuvioUrl'>();
   const [displayNameDraft, setDisplayNameDraft] = useState('');
   const [savingDisplayName, setSavingDisplayName] = useState(false);
 
@@ -1144,7 +1147,7 @@ export default function SettingsPage() {
   // Reads a self-hosted Nuvio backend's own /.well-known/nuvio to fill in its key.
   const handleDetectNuvio = async () => {
     const url = (syncSettings.nuvioServerUrl || '').trim();
-    if (!url) { toast.error('Enter the backend URL first'); return; }
+    if (!url) { if (!need.point('nuvioUrl', 'Enter the backend URL first')) toast.error('Enter the backend URL first'); return; }
     setNuvioDiscovering(true);
     try {
       const r = await api.discoverNuvioBackend(url);
@@ -2510,6 +2513,7 @@ export default function SettingsPage() {
                 </p>
                 <div className="flex gap-2">
                   <input
+                    ref={need.bind('nuvioUrl')}
                     type="text"
                     value={syncSettings.nuvioServerUrl || ''}
                     onChange={(e) => setSyncSettings(prev => ({ ...prev, nuvioServerUrl: e.target.value }))}
@@ -2528,6 +2532,7 @@ export default function SettingsPage() {
                     Detect
                   </Button>
                 </div>
+                <FieldNeed need={need} at="nuvioUrl" />
                 <input
                   type="text"
                   value={syncSettings.nuvioAnonKey || ''}

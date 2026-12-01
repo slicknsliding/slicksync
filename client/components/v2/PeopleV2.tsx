@@ -91,7 +91,7 @@ type Props = {
   /** Select mode: a tap picks a card instead of opening it. */
   selecting?: boolean;
   selectedIds?: Set<string>;
-  onToggleSelect?: (id: string) => void;
+  onToggleSelect?: (id: string, e?: { shiftKey?: boolean }) => void;
   /** Pinned people sit first in their group. */
   pins: { isPinned: (id: string) => boolean; toggle: (id: string) => void; pinned: string[] };
   /** How a drag list's cards slide while dragging, from its keys (lib/pinnedMove.ts), so they land where they were shown. */
@@ -195,7 +195,8 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
     sortData: { label: p.name },
     selecting,
     selected: !!selectedIds?.has(p.id),
-    onToggle: () => onToggleSelect?.(p.id),
+    onToggle: (e?: { shiftKey?: boolean }) => onToggleSelect?.(p.id, e),
+    pickId: p.id,
     arranging: arrange.arranging,
     className: arrange.arranging ? 'v2-arranging' : '',
   });

@@ -1,5 +1,7 @@
 'use client';
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
+import { usePickToggle } from '@/lib/hooks/usePickToggle';
 import { LoadError, EmptyState } from '@/components/ui/LoadState';
 import { useState, useCallback, useEffect, useMemo, useRef, Fragment } from 'react';
 import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
@@ -313,17 +315,8 @@ export default function InvitationsPage() {
     : v2 ? `${invitations.length} invite${invitations.length === 1 ? '' : 's'}${pendingRequests.length ? ` · ${pendingRequests.length} ${pendingRequests.length === 1 ? 'person' : 'people'} waiting` : ''}`
     : `${invitations.length} active invite${invitations.length !== 1 ? 's' : ''} • ${pendingRequests.length} pending request${pendingRequests.length !== 1 ? 's' : ''}`;
 
-  const toggleSelect = useCallback((id: string) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
+  // One card, or with Shift a run of them (Pages and cards → Shift-click picks a range).
+  const toggleSelect = usePickToggle(setSelectedIds);
 
   const selectAll = useCallback(() => {
     setSelectedIds(new Set(invitationsDisplay.map(i => i.id)));
@@ -413,7 +406,7 @@ export default function InvitationsPage() {
                               <InvitationCard
                                 invitation={invite}
                                 isSelected={selectedIds.has(invite.id)}
-                                onToggleSelect={() => toggleSelect(invite.id)}
+                                onToggleSelect={(e) => toggleSelect(invite.id, e)}
                                 onDelete={() => handleDeleteSingle(invite)}
                                 onEdit={() => setEditTarget(invite)}
                                 onDuplicate={() => setDuplicateTarget(invite)}
@@ -465,7 +458,8 @@ export default function InvitationsPage() {
                                   exit={{ opacity: 0 }}
                                   className={`transition-colors border-b border-default cursor-pointer ${selectedIds.has(invite.id) ? 'bg-primary-muted' : 'row-hover'
                                     }`}
-                                  onClick={() => toggleSelect(invite.id)}
+                                  onClick={(e) => toggleSelect(invite.id, e)}
+                                  data-pick-id={invite.id}
                                 >
                                   <td className="px-4 py-4">
                                     <div
@@ -886,7 +880,7 @@ function InvitationCard({
 }: {
   invitation: InvitationDisplay;
   isSelected: boolean;
-  onToggleSelect: () => void;
+  onToggleSelect: (e?: React.MouseEvent) => void;
   onDelete: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
@@ -906,9 +900,14 @@ function InvitationCard({
   // the invitation underneath.
   const longPressedRef = useRef(false);
 
+  // Where the finger went down: moving it (a scroll) drops the hold, as on every other card.
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
   const handleTouchStart = (e: React.TouchEvent) => {
     const touch = e.touches[0];
+    if (!touch) return;
     longPressedRef.current = false;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
     touchTimerRef.current = setTimeout(() => {
       longPressedRef.current = true;
       // Create a synthetic mouse event-like object for handleContextMenu
@@ -927,6 +926,13 @@ function InvitationCard({
       clearTimeout(touchTimerRef.current);
       touchTimerRef.current = null;
     }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    const from = touchStartRef.current;
+    if (!t || !from || !touchTimerRef.current) return;
+    if (Math.abs(t.clientX - from.x) > 10 || Math.abs(t.clientY - from.y) > 10) handleTouchEnd();
   };
 
   // QR onboarding: hand a phone the invite without typing anything - point
@@ -1000,8 +1006,11 @@ function InvitationCard({
       >
         <div
           onContextMenu={handleContextMenu}
+          data-hold=""
           onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
           className="h-full w-full"
         >
           {/* Selection indicator */}
@@ -1009,6 +1018,7 @@ function InvitationCard({
             <SelectionCheckbox
               checked={isSelected}
               onChange={onToggleSelect}
+              pickId={invitation.id}
             />
           </div>
 
@@ -1529,6 +1539,8 @@ function CreateInvitationModal({
   groups: Group[];
 }) {
   const [isLoading, setIsLoading] = useState(false);
+  // Pages and cards → Back closes the open window.
+  useBackCloses(isOpen, onClose);
   const [formData, setFormData] = useState({
     name: '',
     groupId: '',

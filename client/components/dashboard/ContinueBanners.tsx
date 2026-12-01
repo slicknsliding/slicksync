@@ -134,6 +134,7 @@ function useCardMenu(wasDraggedRef: RefObject<boolean>, onMore?: (anchor: HTMLEl
     /** Swallows the click that follows a long press. */
     justOpened: () => { const o = opened.current; opened.current = false; return o; },
     handlers: {
+      'data-hold': '',
       // A tap that opens the menu (a person's Home) opens it where it landed too.
       onPointerDown: (e: React.PointerEvent) => pointAnchor(anchorRef.current, e),
       onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); if (!wasDraggedRef.current) { pointAnchor(anchorRef.current, e); setOpen(true); } },

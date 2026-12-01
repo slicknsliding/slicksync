@@ -11,6 +11,7 @@
 // undone afterwards, and tapping a ticked episode offers to un-tick it.
 // Every opening starts again from the show picker.
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircleIcon, ChevronLeftIcon, MagnifyingGlassIcon, CheckIcon, TvIcon, ArrowUturnLeftIcon } from '@heroicons/react/24/outline';
@@ -71,6 +72,8 @@ export function CatchUpButton({ userId, name, hasServer, size = 'md' }: {
 
   const open = !!anchor;
   const close = () => setAnchor(null);
+  // Pages and cards → Back closes the open window.
+  useBackCloses(open, close);
   const place = () => {
     const r = button.current?.getBoundingClientRect();
     if (!r) return null;

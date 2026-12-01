@@ -7,6 +7,7 @@
 // uses the shared ContextMenu, so it always stays whole on screen. In TV mode
 // only "Play on a device" shows (TVPlayOnDevice).
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PlayIcon, ChevronDownIcon, TvIcon } from '@heroicons/react/24/outline';
@@ -48,6 +49,8 @@ function TVPlayOnDevice({ devices, onPlayOn }: { devices: Device[]; onPlayOn: (d
   const [at, setAt] = useState<OutsidePlacement | null>(null);
   const open = !!at;
   const close = useCallback(() => setAt(null), []);
+  // Pages and cards → Back closes the open window.
+  useBackCloses(open, close);
   const place = () => {
     const r = button.current?.getBoundingClientRect();
     return r ? placeAtPill(r, 340, panel.current?.scrollHeight) : null;

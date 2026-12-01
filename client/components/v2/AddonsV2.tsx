@@ -106,7 +106,7 @@ export function AddonsV2({ addons, arrange, addonArrange, view, reloading, onRel
   /** Select mode: a circle on each card and a tap picks. */
   selecting: boolean;
   selectedIds: Set<string>;
-  onToggleSelect: (id: string) => void;
+  onToggleSelect: (id: string, e?: { shiftKey?: boolean }) => void;
   arrange: PageArrange;
   addonArrange: PageArrange;
   view: 'grid' | 'list';
@@ -232,7 +232,8 @@ export function AddonsV2({ addons, arrange, addonArrange, view, reloading, onRel
     menuLabel: `${a.name} options`,
     selecting,
     selected: selectedIds.has(a.id),
-    onToggle: () => onToggleSelect(a.id),
+    onToggle: (e?: { shiftKey?: boolean }) => onToggleSelect(a.id, e),
+    pickId: a.id,
     sortId: a.id,
     arranging: arrange.arranging,
   });

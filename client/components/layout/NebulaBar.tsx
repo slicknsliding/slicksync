@@ -8,6 +8,7 @@
 // open/closed state for the collapsed nav, and account button - so the two
 // bars can't drift apart. Colors come from the active theme's CSS variables.
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ComponentType, Fragment, ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -15,6 +16,8 @@ import { motion, AnimatePresence, useReducedMotionConfig } from 'framer-motion';
 import { Bars3Icon, XMarkIcon } from '@heroicons/react/24/outline';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { fxMenuIntoView } from '@/lib/effects';
+import { useHelperOn } from '@/lib/arrange';
+import { TOPBAR_TUCK_EVENT, topbarBottom, tuckStep } from '@/lib/topbarTuck';
 import { AccountPlacementContext, useAccountPlacement } from '@/lib/layout-mode';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { SlickSyncLogo } from '@/components/ui/SlickSyncLogo';
@@ -70,6 +73,60 @@ function useStepAsideOnScroll() {
   return away;
 }
 
+/**
+ * Pages and cards → Top bar tucks away on phones: while `on`, the bar slides
+ * up out of sight as the page scrolls down and comes straight back on the way
+ * up (lib/topbarTuck.ts has the rule and what else follows it). Back in place
+ * when it is switched off, when the menu opens and on every new page.
+ */
+function useTuckOnScroll(barRef: React.RefObject<HTMLDivElement | null>, on: boolean, pathname: string) {
+  useEffect(() => {
+    const root = document.documentElement;
+    let glide = 0;
+    const set = (tuck: boolean) => {
+      if (tuck === root.hasAttribute('data-topbar-tucked')) return;
+      const bar = barRef.current;
+      if (tuck) {
+        if (!bar) return;
+        // All the way up, past the status bar on a phone with a notch.
+        root.style.setProperty('--topbar-tuck', `${-(Math.ceil(topbarBottom(bar)) + 4)}px`);
+        root.setAttribute('data-topbar-tucked', '');
+      } else {
+        root.removeAttribute('data-topbar-tucked');
+      }
+      // The page's toolbar glides with the bar while it moves, and only then.
+      root.setAttribute('data-topbar-gliding', '');
+      window.clearTimeout(glide);
+      glide = window.setTimeout(() => root.removeAttribute('data-topbar-gliding'), 320);
+      window.dispatchEvent(new Event(TOPBAR_TUCK_EVENT));
+    };
+    if (!on) { set(false); return () => window.clearTimeout(glide); }
+    let last = window.scrollY;
+    let down = 0;
+    let up = 0;
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const y = window.scrollY;
+        const step = tuckStep({ y, last, down, up, barHeight: barRef.current?.offsetHeight ?? 96, maxY: document.documentElement.scrollHeight - window.innerHeight });
+        last = y;
+        down = step.down;
+        up = step.up;
+        if (step.tuck !== null) set(step.tuck);
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', onScroll);
+      set(false);
+      window.clearTimeout(glide);
+      root.removeAttribute('data-topbar-gliding');
+    };
+  }, [barRef, on, pathname]);
+}
+
 export function NebulaBar({
   sections,
   more = [],
@@ -115,6 +172,7 @@ export function NebulaBar({
   }, []);
   // Effects → Picked tab comes into view: a page opens with the menu row slid to the link for it.
   useEffect(() => { fxMenuIntoView(); }, [pathname, lookKey]);
+  const tuckHelper = useHelperOn('topbar');
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   // Where the account button sits: 'float' (bottom-left pill, the default) or
   // 'bar' (right end of the logo row). TV is always 'bar'.
@@ -129,6 +187,8 @@ export function NebulaBar({
   // once the topbar went sticky - now collapsed behind the hamburger on
   // mobile, same pattern Original layout already uses.
   const { isOpen: mobileNavOpen, onOpen: openMobileNav, onClose: closeMobileNav } = menu;
+  // Pages and cards → Back closes the open window: the menu too.
+  useBackCloses(mobileNavOpen, closeMobileNav);
   // Desktop: nav shows inline at the top of the page same as always, but
   // collapses behind the same hamburger mobile uses once you scroll down -
   // a permanently-pinned full nav row the whole time you scroll read as
@@ -212,6 +272,9 @@ export function NebulaBar({
       document.removeEventListener('pointerdown', onPointerDown);
     };
   }, [mobileNavOpen, isTV, closeMobileNav]);
+
+  // Pages and cards → Top bar tucks away on phones (never on a TV, nor while the menu is open).
+  useTuckOnScroll(barRef, tuckHelper && !isTV && !isWide && !mobileNavOpen, pathname);
 
   // The person's own bar (TV keeps the default: it has no D-pad wiring for
   // More or a one-row bar). Inline: one row with the logo on the left and the

@@ -8,6 +8,7 @@
 // its button on scroll and resize rather than closing - on a phone, the
 // keyboard opening for the code box is a resize.
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { TvIcon } from '@heroicons/react/24/outline';
@@ -30,6 +31,8 @@ export function SignInTvButton({ userId, name }: { userId: string; name: string 
 
   const open = !!anchor;
   const close = () => { setAnchor(null); setCode(''); };
+  // Pages and cards → Back closes the open window.
+  useBackCloses(open, close);
 
   const place = () => {
     const r = button.current?.getBoundingClientRect();

@@ -1,5 +1,6 @@
 'use client';
 
+import { usePickToggle } from '@/lib/hooks/usePickToggle';
 import { LoadError, EmptyState } from '@/components/ui/LoadState';
 import Head from 'next/head';
 import { useState, useCallback, useEffect, useMemo, useRef, Fragment } from 'react';
@@ -442,17 +443,8 @@ export default function UsersPage() {
   })();
   const expiredCount = usersDisplay.filter(u => u.status === 'expired').length;
 
-  const toggleSelect = useCallback((id: string) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
+  // One card, or with Shift a run of them (Pages and cards → Shift-click picks a range).
+  const toggleSelect = usePickToggle(setSelectedIds);
 
   const selectAll = useCallback(() => {
     setSelectedIds(new Set(filteredUsers.map(u => u.id)));
@@ -903,6 +895,7 @@ export default function UsersPage() {
             value: searchQuery,
             onChange: (value) => setSearchQuery(value),
             placeholder: 'Search users...',
+            recentKey: 'users',
           }}
           filterTabs={v2 ? {
             options: [
@@ -1033,7 +1026,7 @@ export default function UsersPage() {
                           <UserCard
                             user={user}
                             isSelected={selectedIds.has(user.id)}
-                            onToggleSelect={() => toggleSelect(user.id)}
+                            onToggleSelect={(e) => toggleSelect(user.id, e)}
                             onDelete={() => setDeleteTarget(user)}
                             onReconnect={openReconnect}
                             onToggleStatus={(userId, newStatus) => {
@@ -1099,7 +1092,7 @@ export default function UsersPage() {
                             <SortableUserRow
                               key={user.id}
                               id={user.id}
-                              onClick={() => toggleSelect(user.id)}
+                              onClick={(e) => toggleSelect(user.id, e)}
                               className={`transition-colors border-b border-default cursor-pointer ${selectedIds.has(user.id) ? 'bg-primary-muted' : 'row-hover'
                                 }`}
                             >
@@ -1494,7 +1487,7 @@ function SortableUserWrapper({ id, children }: { id: string; children: (dragHand
 // List-view counterpart - renders its own dedicated handle cell rather than
 // threading dragHandleProps through every existing <td>. Same pattern as
 // Addons' SortableAddonRow.
-function SortableUserRow({ id, onClick, className, children }: { id: string; onClick?: () => void; className?: string; children: React.ReactNode }) {
+function SortableUserRow({ id, onClick, className, children }: { id: string; onClick?: (e: React.MouseEvent) => void; className?: string; children: React.ReactNode }) {
   const { dragHandleProps, itemProps } = useSortableDragState(id);
   return (
     <motion.tr
@@ -1505,6 +1498,7 @@ function SortableUserRow({ id, onClick, className, children }: { id: string; onC
       style={itemProps.style}
       className={`${className || ''} ${itemProps.className}`}
       onClick={onClick}
+      data-pick-id={id}
     >
       <td className="pl-4 py-4 w-8" onClick={(e) => e.stopPropagation()}>
         <div {...dragHandleProps} className="p-1 rounded hover:bg-surface-hover cursor-grab active:cursor-grabbing inline-flex text-subtle hover:text-default" title="Drag to reorder">
@@ -1551,7 +1545,7 @@ function UserCard({
 }: {
   user: UserDisplay;
   isSelected: boolean;
-  onToggleSelect: () => void;
+  onToggleSelect: (e?: React.MouseEvent) => void;
   onDelete: () => void;
   onReconnect?: (userId: string, userName: string) => void;
   onToggleStatus?: (userId: string, newStatus: boolean) => void;
@@ -1815,6 +1809,7 @@ function UserCard({
             <SelectionCheckbox
               checked={isSelected}
               onChange={onToggleSelect}
+              pickId={user.id}
             />
           </span>
         </div>

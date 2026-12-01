@@ -7,6 +7,7 @@ import { MagnifyingGlassIcon, EyeIcon, EyeSlashIcon, XMarkIcon } from '@heroicon
 import { useWrongEntry } from '@/lib/effects';
 import { useHelperOn } from '@/lib/arrange';
 import { PasteButton, usePasteButton } from '@/components/ui/PasteButton';
+import { RecentSearches } from '@/components/ui/RecentSearches';
 
 interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> {
   label?: string;
@@ -226,9 +227,11 @@ Textarea.displayName = 'Textarea';
 interface SearchInputProps extends Omit<InputProps, 'leftIcon'> {
   onSearch?: (value: string) => void;
   size?: 'sm' | 'md';
+  /** Which page's recent searches show under the box while it is empty (Pages and cards → Recent searches). */
+  recentKey?: string;
 }
 
-export function SearchInput({ onSearch, size = 'md', onKeyDown, ...props }: SearchInputProps) {
+export function SearchInput({ onSearch, size = 'md', onKeyDown, recentKey, ...props }: SearchInputProps) {
   // Helpers → Clear button in search boxes: an × once there is text, and Esc does the same on a computer.
   const field = useRef<HTMLInputElement | null>(null);
   const helper = useHelperOn('clear');
@@ -242,6 +245,7 @@ export function SearchInput({ onSearch, size = 'md', onKeyDown, ...props }: Sear
     el.focus();
   };
   return (
+    <>
     <Input
       ref={field}
       size={size}
@@ -275,6 +279,8 @@ export function SearchInput({ onSearch, size = 'md', onKeyDown, ...props }: Sear
         </button>
       ) : undefined)}
     />
+    {recentKey && <RecentSearches inputRef={field} page={recentKey} value={typeof props.value === 'string' ? props.value : ''} />}
+    </>
   );
 }
 

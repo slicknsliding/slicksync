@@ -10,6 +10,7 @@ import {
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { ScrollRow } from './ScrollRow';
+import { FxNumber } from './FxNumber';
 
 // One tab stop per group (the selected tab); arrows, Home and End move
 // between tabs, and landing on one selects it. Focus scrolls the tab into view.
@@ -232,7 +233,7 @@ export function FilterTabs({
               {/* Count (inline, muted) */}
               {option.count !== undefined && (
                 <span className={`shrink-0 text-xs tabular-nums ${isActive ? 'text-primary/60' : 'text-subtle'}`}>
-                  ({option.count})
+                  (<FxNumber value={option.count} changesOnly />)
                 </span>
               )}
 
@@ -320,7 +321,7 @@ export function FilterTabsSimple({
             {option.label}
             {option.count !== undefined && (
               <span className={`ml-1.5 text-xs ${isActive ? 'text-primary/60' : 'text-subtle'}`}>
-                ({option.count})
+                (<FxNumber value={option.count} changesOnly />)
               </span>
             )}
           </button>
@@ -433,7 +434,7 @@ export function FilterTabsResponsive({
           )}
           <span className="truncate">{activeOption?.label || 'Select'}</span>
           {activeOption?.count !== undefined && (
-            <span className="text-xs text-muted">({activeOption.count})</span>
+            <span className="text-xs text-muted">(<FxNumber value={activeOption.count} changesOnly />)</span>
           )}
         </span>
         <ChevronDownIcon className={`w-4 h-4 text-muted shrink-0 ml-1 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
@@ -491,7 +492,7 @@ export function FilterTabsResponsive({
                         <span>{option.label}</span>
                         {option.count !== undefined && (
                           <span className={`text-xs ${isActive ? 'text-primary/60' : 'text-muted'}`}>
-                            ({option.count})
+                            (<FxNumber value={option.count} changesOnly />)
                           </span>
                         )}
                       </span>

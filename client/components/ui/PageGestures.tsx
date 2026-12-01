@@ -1,9 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpIcon } from '@heroicons/react/24/outline';
+import { ArrowUpIcon, ChevronLeftIcon } from '@heroicons/react/24/outline';
+import { usePathname } from 'next/navigation';
 import { useIsTV } from '@/lib/hooks/useIsTV';
-import { fxBuzz } from '@/lib/effects';
+import { fxBuzz, helperOn, stillPlease } from '@/lib/effects';
+import { swipeBackGoes } from '@/lib/quickHelpers';
 
 /**
  * Back to top: a round button that slides in at the bottom corner once a page
@@ -130,6 +132,143 @@ export function PullRefresh() {
           </g>
         </svg>
       </span>
+    </div>
+  );
+}
+
+// How close to the left edge a swipe back has to start.
+const EDGE = 20;
+
+/**
+ * Pages and cards → Swipe from the edge to go back. Only in the installed app
+ * on iPhone, which has no Back of its own: Safari and Android phones have the
+ * phone's own back swipe, so this stays out of their way. It starts only at
+ * the very left edge (swiping a card left for its actions is untouched). The
+ * page follows the finger - the top bar stays, the way an iPhone app's does -
+ * and a back arrow fills in at the edge; let go past a third of the way, or
+ * flick, and it goes back, sooner and it settles. With a window open the swipe
+ * is Back for that window (Back closes the open window), so nothing slides.
+ * Asked for less motion, nothing follows the finger: letting go past a third
+ * goes back at once.
+ */
+export function EdgeSwipeBack() {
+  const isTV = useIsTV();
+  const pathname = usePathname();
+  const arrowRef = useRef<HTMLDivElement>(null);
+  // The page that slid away to go back, until the page before is in.
+  const leaving = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const el = leaving.current;
+    if (!el) return;
+    leaving.current = null;
+    el.style.transition = 'none';
+    el.style.translate = '';
+    el.style.willChange = '';
+  }, [pathname]);
+
+  useEffect(() => {
+    if (isTV || typeof window === 'undefined') return;
+    const nav = navigator as Navigator & { standalone?: boolean };
+    const installed = nav.standalone === true || !!window.matchMedia?.('(display-mode: standalone)').matches;
+    if (!/iPhone|iPod/.test(nav.userAgent) || !installed) return;
+    const arrow = arrowRef.current;
+    if (!arrow) return;
+    let mode: '' | 'maybe' | 'drag' = '';
+    let x0 = 0, y0 = 0, dx = 0, lastX = 0, lastT = 0, speed = 0, armed = false;
+    let page: HTMLElement | null = null;
+    let follow = false;
+    const home = (el: HTMLElement | null, glide: boolean) => {
+      if (!el) return;
+      el.style.transition = glide ? 'translate 0.22s ease-out' : 'none';
+      el.style.translate = '';
+      el.style.willChange = '';
+    };
+    const showArrow = (p: number) => {
+      arrow.style.opacity = String(Math.min(1, p * 1.5));
+      arrow.style.scale = String(0.6 + Math.min(1, p) * 0.4);
+      arrow.classList.toggle('armed', p >= 1);
+    };
+    const start = (e: TouchEvent) => {
+      mode = '';
+      if (e.touches.length !== 1 || !helperOn('swipe')) return;
+      const t = e.touches[0];
+      if (t.clientX > EDGE) return;
+      const target = e.target as Element | null;
+      if (target?.closest?.('input, textarea, select, [data-no-edge-swipe]')) return;
+      if (document.querySelector('[aria-roledescription="sortable"][aria-pressed="true"]')) return;
+      mode = 'maybe';
+      x0 = t.clientX; y0 = t.clientY; dx = 0; speed = 0; armed = false;
+      lastX = x0; lastT = e.timeStamp;
+    };
+    const move = (e: TouchEvent) => {
+      if (!mode) return;
+      const t = e.touches[0];
+      const ddx = t.clientX - x0;
+      const ddy = t.clientY - y0;
+      if (mode === 'maybe') {
+        // Up or down first: the page scrolls as usual.
+        if (Math.abs(ddy) > 10 && Math.abs(ddy) >= ddx) { mode = ''; return; }
+        if (ddx < 10) return;
+        mode = 'drag';
+        const windowOpen = !!document.querySelector('[role="dialog"], [aria-modal="true"]');
+        page = windowOpen ? null : document.querySelector<HTMLElement>('[data-page-content]');
+        follow = !!page && !stillPlease();
+        if (follow && page) { page.style.transition = 'none'; page.style.willChange = 'translate'; }
+        arrow.style.transition = 'none';
+      }
+      // The swipe has the finger now: the page doesn't scroll under it.
+      if (e.cancelable) e.preventDefault();
+      dx = Math.max(0, ddx);
+      const dt = e.timeStamp - lastT;
+      if (dt > 0) { speed = (t.clientX - lastX) / dt; lastX = t.clientX; lastT = e.timeStamp; }
+      const p = dx / (window.innerWidth / 3);
+      // Effects → Vibrate: a tiny buzz the moment letting go would go back.
+      if (!armed && p >= 1) fxBuzz();
+      armed = p >= 1;
+      if (follow && page) page.style.translate = `${dx}px 0`;
+      showArrow(p);
+    };
+    const finish = (cancelled: boolean) => {
+      if (mode !== 'drag') { mode = ''; return; }
+      mode = '';
+      arrow.style.transition = '';
+      showArrow(0);
+      arrow.style.opacity = '0';
+      const el = page;
+      page = null;
+      if (cancelled || !swipeBackGoes(dx, window.innerWidth, speed) || window.history.length < 2) { home(el, follow); return; }
+      if (!follow || !el) { window.history.back(); return; }
+      // Off it goes to the right, then Back; the page before comes in where it was.
+      el.style.transition = 'translate 0.2s ease-in';
+      el.style.translate = `${window.innerWidth + 30}px 0`;
+      leaving.current = el;
+      window.setTimeout(() => {
+        window.history.back();
+        // A Back that changes no page (a closed window's leftover) still brings it home.
+        window.setTimeout(() => { if (leaving.current === el) { leaving.current = null; home(el, false); } }, 700);
+      }, 200);
+    };
+    const end = () => finish(false);
+    const cancel = () => finish(true);
+    const opts = { passive: true, capture: true } as const;
+    const moveOpts = { passive: false, capture: true } as const;
+    window.addEventListener('touchstart', start, opts);
+    window.addEventListener('touchmove', move, moveOpts);
+    window.addEventListener('touchend', end, opts);
+    window.addEventListener('touchcancel', cancel, opts);
+    return () => {
+      window.removeEventListener('touchstart', start, opts);
+      window.removeEventListener('touchmove', move, moveOpts);
+      window.removeEventListener('touchend', end, opts);
+      window.removeEventListener('touchcancel', cancel, opts);
+      home(page, false);
+    };
+  }, [isTV]);
+  if (isTV) return null;
+  return (
+    <div ref={arrowRef} className="edge-back" aria-hidden="true">
+      <ChevronLeftIcon className="w-5 h-5" />
     </div>
   );
 }

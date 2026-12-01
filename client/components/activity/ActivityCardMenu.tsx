@@ -33,6 +33,7 @@ export function useCardMenuPress(open: (x: number, y: number) => void) {
   const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
   return {
     handlers: {
+      'data-hold': '',
       onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); open(e.clientX, e.clientY); },
       onTouchStart: (e: React.TouchEvent) => {
         const t = e.touches[0];

@@ -5,6 +5,7 @@
 // first paint, then from the account, which wins; every change is saved back
 // to the account so it follows the person to every device.
 
+import { watchBackCloses } from '@/lib/backCloses';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { DndContext, closestCenter } from '@dnd-kit/core';
@@ -15,7 +16,7 @@ import { api } from '@/lib/api';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { watchPosterTaps } from '@/lib/posterGrow';
 import { soundChoice, soundToSave, type SoundSaved, type SoundSetting } from '@/lib/notifySound';
-import { EFFECTS, applyEffects, applyHelpers, effectChoice, effectsChanged, watchDrags, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
+import { EFFECTS, applyEffects, applyHelpers, effectChoice, effectsChanged, watchDrags, watchHoldRing, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
 import { HELPERS, helperChoice, withHelper, type HelperChoices, type HelperId } from '@/lib/quickHelpers';
 import { VaultDragProvider, useVaultDrag } from '@/components/providers/VaultDragContext';
 import { useSortableSensors } from '@/components/ui/DragSortable';
@@ -182,6 +183,8 @@ export function ArrangeProvider({ children, store = ACCOUNT_STORE }: { children:
   useEffect(() => watchPosterTaps(), []);
   useEffect(() => watchTouches(), []);
   useEffect(() => watchDrags(), []);
+  useEffect(() => watchHoldRing(), []);
+  useEffect(() => watchBackCloses(), []);
   useEffect(() => watchMotion(), []);
 
   const canUndo = history.length > 0;
@@ -601,6 +604,12 @@ export function useHelperOn(id: HelperId): boolean {
   const { arrangement } = useArrangement();
   const isTV = useIsTV();
   return !isTV && helperChoice(arrangement.helpers as HelperChoices | undefined, id);
+}
+
+/** Pages and cards → Go to the field that needs fixing. Unlike the other helpers, on a TV too. */
+export function useFirstFieldOn(): boolean {
+  const { arrangement } = useArrangement();
+  return helperChoice(arrangement.helpers as HelperChoices | undefined, 'firstfield');
 }
 
 /** The notification sound (Settings → Notifications): on or off, which one, how loud. */

@@ -1,5 +1,7 @@
 'use client';
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
+import { usePickToggle } from '@/lib/hooks/usePickToggle';
 import { LoadError, EmptyState } from '@/components/ui/LoadState';
 import Head from 'next/head';
 import { useState, useCallback, useEffect, useMemo, useRef, Fragment } from 'react';
@@ -444,17 +446,8 @@ export default function AddonsPage() {
   const offlineCount = addonsDisplay.filter((a) => a.isOnline === false).length;
   const v2Subtitle = `${addons.length} addon${addons.length === 1 ? '' : 's'}${offlineCount ? ` · ${offlineCount} not answering` : ''}`;
 
-  const toggleSelect = useCallback((id: string) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
+  // One card, or with Shift a run of them (Pages and cards → Shift-click picks a range).
+  const toggleSelect = usePickToggle(setSelectedIds);
 
   const selectAll = useCallback(() => {
     setSelectedIds(new Set(filteredAddons.map(a => a.id)));
@@ -840,6 +833,7 @@ export default function AddonsPage() {
             value: searchQuery,
             onChange: setSearchQuery,
             placeholder: 'Search addons...',
+            recentKey: 'addons',
           }}
           filterTabs={{
             options: [
@@ -1030,7 +1024,7 @@ export default function AddonsPage() {
                               <AddonCard
                                 addon={addon}
                                 isSelected={selectedIds.has(addon.id)}
-                                onToggleSelect={() => toggleSelect(addon.id)}
+                                onToggleSelect={(e) => toggleSelect(addon.id, e)}
                                 onDelete={() => setDeleteTarget(addon)}
                                 onClone={() => setCloneTarget(addon)}
                                 onMoveToVault={() => setMoveToVaultTarget(addon)}
@@ -1077,7 +1071,7 @@ export default function AddonsPage() {
                                 layout="row"
                                 addon={addon}
                                 isSelected={selectedIds.has(addon.id)}
-                                onToggleSelect={() => toggleSelect(addon.id)}
+                                onToggleSelect={(e) => toggleSelect(addon.id, e)}
                                 onDelete={() => setDeleteTarget(addon)}
                                 onClone={() => setCloneTarget(addon)}
                                 onMoveToVault={() => setMoveToVaultTarget(addon)}
@@ -1455,7 +1449,7 @@ function AddonCard({
 }: {
   addon: AddonDisplay;
   isSelected: boolean;
-  onToggleSelect: () => void;
+  onToggleSelect: (e?: React.MouseEvent) => void;
   onDelete: () => void;
   onClone: () => void;
   onMoveToVault: () => void;
@@ -1616,7 +1610,7 @@ function AddonCard({
   );
   const selectBox = (
     <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
-      <SelectionCheckbox checked={isSelected} onChange={onToggleSelect} />
+      <SelectionCheckbox checked={isSelected} onChange={onToggleSelect} pickId={addon.id} />
     </div>
   );
 
@@ -1839,7 +1833,7 @@ function AddonCard({
                 (confirmed live: same line as the version tag, not under it). */}
             <span className="basis-full h-0" aria-hidden="true" />
             <span className="shrink-0 ml-auto" onClick={(e) => e.stopPropagation()}>
-              <SelectionCheckbox checked={isSelected} onChange={onToggleSelect} />
+              <SelectionCheckbox checked={isSelected} onChange={onToggleSelect} pickId={addon.id} />
             </span>
           </div>
           {addon.description && (
@@ -2113,6 +2107,8 @@ function AddAddonModal({
   onClose: () => void;
   groups: any[];
 }) {
+  // Pages and cards → Back closes the open window.
+  useBackCloses(isOpen, onClose);
   const [isLoading, setIsLoading] = useState(false);
   const [manifestUrl, setManifestUrl] = useState('');
   const [error, setError] = useState('');

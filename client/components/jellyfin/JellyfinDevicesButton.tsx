@@ -6,6 +6,7 @@
 // administrator's sign-in on that server (server/utils/jellyfinDevices.js).
 // The same anchored popup as SignInTvButton beside it.
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { LoadErrorInline } from '@/components/ui/LoadState';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -36,6 +37,8 @@ export function JellyfinDevicesButton({ userId, name }: { userId: string; name: 
 
   const open = !!anchor;
   const close = () => setAnchor(null);
+  // Pages and cards → Back closes the open window.
+  useBackCloses(open, close);
 
   const place = () => {
     const r = button.current?.getBoundingClientRect();

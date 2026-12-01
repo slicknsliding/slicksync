@@ -60,6 +60,8 @@ export function useLongPress({ onLongPress, delay = 500, moveThreshold = 10 }: U
   }, [clear, moveThreshold]);
 
   return {
+    // Effects → Press-and-hold ring (watchHoldRing) draws its ring on what carries this.
+    'data-hold': '',
     onTouchStart,
     onTouchMove,
     onTouchEnd: clear,

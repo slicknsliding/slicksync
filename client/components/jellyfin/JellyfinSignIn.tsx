@@ -10,6 +10,7 @@
 // secret comes back to the browser: the server signs in when onSubmit is
 // called with what the person typed.
 
+import { FieldNeed, useFieldNeed } from '@/components/ui/FieldNeed';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowPathIcon, CheckCircleIcon, EyeIcon, EyeSlashIcon, ServerStackIcon } from '@heroicons/react/24/outline';
 import { TVFocusable } from '@/components/tv/TVFocusable';
@@ -71,6 +72,8 @@ export default function JellyfinSignIn({ api, onSubmit, submitLabel = 'Sign in',
   const [server, setServer] = useState<JellyfinServerInfo | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Pages and cards → Go to the field that needs fixing.
+  const need = useFieldNeed<'address' | 'user'>();
   const [method, setMethod] = useState<'password' | 'quick'>('password');
   const [loginName, setLoginName] = useState('');
   const [typingName, setTypingName] = useState(false);
@@ -99,7 +102,8 @@ export default function JellyfinSignIn({ api, onSubmit, submitLabel = 'Sign in',
 
   const checkAddress = async (value = address) => {
     if (!value.trim()) {
-      setError('Enter the server address');
+      setError(null);
+      if (!need.point('address', 'Enter the server address')) setError('Enter the server address');
       return;
     }
     setChecking(true);
@@ -132,7 +136,9 @@ export default function JellyfinSignIn({ api, onSubmit, submitLabel = 'Sign in',
     e?.preventDefault();
     if (!server) return;
     if (!loginName.trim()) {
-      setError('Pick or type the user to sign in as');
+      setError(null);
+      // A typed name gets the cursor; picking from the list keeps its message where it was.
+      if (!need.point('user', 'Pick or type the user to sign in as')) setError('Pick or type the user to sign in as');
       return;
     }
     setSubmitting(true);
@@ -209,6 +215,7 @@ export default function JellyfinSignIn({ api, onSubmit, submitLabel = 'Sign in',
             </label>
             <Stop on={tv} onEnter={focusField('jellyfin-address')}>
             <input
+              ref={need.bind('address')}
               id="jellyfin-address"
               type="text"
               inputMode="url"
@@ -220,6 +227,7 @@ export default function JellyfinSignIn({ api, onSubmit, submitLabel = 'Sign in',
               style={inputStyle}
             />
             </Stop>
+            <FieldNeed need={need} at="address" />
             <p className="text-xs mt-2" style={{ color: 'var(--color-text-muted)' }}>
               The address you open Jellyfin at. For AIOStreams or AIOMetadata, the address shown under Jellyfin apps on its configure page.
             </p>
@@ -320,6 +328,7 @@ export default function JellyfinSignIn({ api, onSubmit, submitLabel = 'Sign in',
                   </label>
                   <Stop on={tv} onEnter={focusField('jellyfin-user')}>
                   <input
+                    ref={need.bind('user')}
                     id="jellyfin-user"
                     type="text"
                     autoComplete="username"
@@ -330,6 +339,7 @@ export default function JellyfinSignIn({ api, onSubmit, submitLabel = 'Sign in',
                     style={inputStyle}
                   />
                   </Stop>
+                  <FieldNeed need={need} at="user" />
                   {isAio && (
                     <p className="text-xs mt-2" style={{ color: 'var(--color-text-muted)' }}>
                       On this address, sign in with the configuration UUID (or its alias). For someone else in the household, add a slash and their name: UUID/Sam.

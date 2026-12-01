@@ -6,6 +6,7 @@
 // device lands in their Nuvio account and asks which profile. Same anchored
 // popup as the Jellyfin "Sign in a TV" (components/jellyfin/SignInTvButton).
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { TvIcon } from '@heroicons/react/24/outline';
@@ -35,6 +36,8 @@ export function SignInNuvioTvButton({ userId, name }: { userId: string; name: st
 
   const open = !!anchor;
   const close = () => { setAnchor(null); setCode(''); setFound(null); };
+  // Pages and cards → Back closes the open window.
+  useBackCloses(open, close);
 
   const place = () => {
     const r = button.current?.getBoundingClientRect();

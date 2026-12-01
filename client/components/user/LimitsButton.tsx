@@ -11,6 +11,7 @@
 // once, not once per card; on a person's page it reads its own. Opening it
 // reads the rest.
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AdjustmentsHorizontalIcon } from '@heroicons/react/24/outline';
@@ -46,6 +47,8 @@ export function LimitsButton({ id, name, summary, size = 'sm', onPickGroup, onRe
 
   const open = !!anchor;
   const close = () => setAnchor(null);
+  // Pages and cards → Back closes the open window.
+  useBackCloses(open, close);
   const place = () => {
     const r = button.current?.getBoundingClientRect();
     if (!r) return null;

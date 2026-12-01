@@ -16,6 +16,7 @@
 // more card in the list. If neither side has room when it opens, the page
 // scrolls just enough to make room below.
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { usePopEffect } from '@/lib/effects';
@@ -88,6 +89,8 @@ export function HistoryPopup({ open, anchor, around, pointer, onClose, title, li
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useFitPopup(panel, open && !!at, replace, onClose);
+  // Pages and cards → Back closes the open window.
+  useBackCloses(open, onClose);
   // It grows out of its pointer (Effects → Pop-ups).
   usePopEffect(panel, open && !!at, at && at.tipX != null && typeof at.left === 'number' ? `${at.tipX - at.left}px ${at.side === 'above' ? '100%' : '0%'}` : undefined);
   useFollowAnchor(open, () => [anchor(), around?.()?.getBoundingClientRect() ?? null], replace);

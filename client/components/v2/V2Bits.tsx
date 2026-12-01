@@ -339,7 +339,10 @@ export type V2ItemProps = {
   /** Select mode: the circle takes the ⋯ place and a tap picks instead of opening. */
   selecting?: boolean;
   selected?: boolean;
-  onToggle?: () => void;
+  /** The click comes along, so Shift-click can pick a range. */
+  onToggle?: (e?: { shiftKey?: boolean }) => void;
+  /** The card's id while picking, for Shift-click to read the page's order. */
+  pickId?: string;
   /** Makes the card draggable (the id dnd-kit knows it by). */
   sortId?: string;
   /** The card's own work in progress (a rename): no navigating, no menu, no drag. */
@@ -382,7 +385,7 @@ function ItemInner(p: V2ItemProps & { sort?: ReturnType<typeof useSortable> }) {
     const t = e.target as HTMLElement;
     if (t.closest('input, textarea')) { e.preventDefault(); return; }
     if (suppress.current) { e.preventDefault(); return; }
-    if (selecting) { e.preventDefault(); onToggle?.(); return; }
+    if (selecting) { e.preventDefault(); onToggle?.(e); return; }
     if (p.onOpen && !arranging && !busy) { e.preventDefault(); p.onOpen(); }
   };
 
@@ -398,8 +401,8 @@ function ItemInner(p: V2ItemProps & { sort?: ReturnType<typeof useSortable> }) {
 
   const menuButton = selecting
     ? (
-      <span className="shrink-0" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggle?.(); }}>
-        <SelectionCheckbox checked={!!selected} onChange={onToggle} />
+      <span className="shrink-0" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggle?.(e); }}>
+        <SelectionCheckbox checked={!!selected} onChange={onToggle} pickId={p.pickId} />
       </span>
     )
     : hasMenu

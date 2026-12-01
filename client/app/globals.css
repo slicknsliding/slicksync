@@ -2273,6 +2273,24 @@ html[data-splash] .ss-splash { display: grid; }
 .fx-digit { position: relative; display: inline-block; }
 .fx-digit > span { display: block; animation: fx-tick-in 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
 .fx-digit::before { content: attr(data-old); position: absolute; left: 0; top: 0; animation: fx-tick-out 0.26s ease-in both; }
+/* Effects → Press-and-hold ring (watchHoldRing): fills around the finger while a card is held. */
+.fx-hold-ring { position: fixed; z-index: 9999; width: 64px; height: 64px; margin: -32px 0 0 -32px; pointer-events: none; }
+.fx-hold-ring circle { fill: none; stroke-width: 3.5; stroke-linecap: round; }
+.fx-hold-ring .track { stroke: color-mix(in srgb, var(--color-text) 18%, transparent); }
+.fx-hold-ring .fill { stroke: var(--color-primary); transform: rotate(-90deg); transform-origin: 32px 32px; }
+/* Pages and cards → Recent searches: the pills under an empty search box (RecentSearches). */
+.recent-pill {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 6px 12px; border-radius: 9999px;
+  font-size: 13px; font-weight: 500; line-height: 1.25;
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+  border: 1px solid var(--color-surface-border);
+  transition: border-color 0.12s, background-color 0.12s;
+}
+.recent-pill svg { opacity: 0.6; }
+.recent-pill[data-hot] { border-color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 18%, var(--color-surface)); }
+@media (hover: hover) { .recent-pill:hover { border-color: var(--color-primary); } }
 @keyframes fx-tick-in { from { transform: translateY(100%); } }
 @keyframes fx-tick-out { to { transform: translateY(-100%); } }
 /* Now Playing: the progress bar moves to its new place instead of jumping. */
@@ -2424,6 +2442,9 @@ html[data-pull] { overscroll-behavior-y: contain; }
 .pull-badge { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: linear-gradient(135deg, var(--color-primary), var(--color-secondary)); box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.7); scale: 0.8; transition: scale 0.15s; }
 .pull-badge svg { width: 70%; height: 70%; }
 .pull-mark.armed .pull-badge { scale: 1; }
+/* Pages and cards → Swipe from the edge to go back (installed iPhone app): the arrow that fills in at the edge. */
+.edge-back { position: fixed; left: 12px; top: 50%; z-index: 60; width: 38px; height: 38px; margin-top: -19px; border-radius: 9999px; display: grid; place-items: center; color: var(--color-text); background: color-mix(in srgb, var(--color-text) 12%, var(--color-bg)); opacity: 0; scale: 0.6; pointer-events: none; transition: opacity 0.2s, scale 0.15s, background-color 0.15s; }
+.edge-back.armed { background: color-mix(in srgb, var(--color-primary) 35%, var(--color-bg)); }
 .pull-mark.spin .pull-badge { animation: pull-spin 0.7s linear infinite; }
 @keyframes pull-spin { to { rotate: 360deg; } }
 /* ---- Sync All while it runs: fills from the left as people finish. ---- */
@@ -2475,6 +2496,17 @@ html:not([data-tv]) .page-toolbar-stick { position: sticky; z-index: 20; transit
 /* Its backing is drawn without changing how much room it takes, so nothing below jumps as it sticks. */
 html:not([data-tv]) .page-toolbar-stick.stuck { margin: -8px -10px calc(2rem - 8px); padding: 8px 10px; border-radius: 14px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-surface-border), 0 12px 24px -14px rgba(0, 0, 0, 0.85); }
 html:not([data-tv]) .page-toolbar-stick.tucked { translate: 0 calc(-100% - 140px); }
+/* Pages and cards → Top bar tucks away on phones (lib/topbarTuck.ts): the bar
+   and the buttons floating on it slide up together, and the stuck toolbar
+   glides up into the space while they move. Without motion they just go. */
+[data-nebula-topbar], [data-topbar-pinned] { transition: translate 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+html[data-topbar-tucked] [data-nebula-topbar], html[data-topbar-tucked] [data-topbar-pinned] { translate: 0 var(--topbar-tuck, -140px); }
+html[data-topbar-gliding]:not([data-tv]):not([data-motion="reduced"]) .page-toolbar-stick { transition: translate 0.2s ease, box-shadow 0.2s, top 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+html[data-motion="reduced"] [data-nebula-topbar], html[data-motion="reduced"] [data-topbar-pinned] { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) [data-nebula-topbar], html:not([data-motion="full"]) [data-topbar-pinned] { transition: none; }
+  html[data-topbar-gliding]:not([data-tv]):not([data-motion="full"]) .page-toolbar-stick { transition: translate 0.2s ease, box-shadow 0.2s; }
+}
 /* ---- Swipe a card for actions (components/ui/SwipeActions), touch screens. ---- */
 .swipe-wrap { position: relative; height: 100%; }
 .swipe-wrap > :last-child { position: relative; z-index: 1; touch-action: pan-y; }

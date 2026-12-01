@@ -1,5 +1,6 @@
 'use client';
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useState, useEffect, useRef, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Badge, Avatar, UserAvatar } from '@/components/ui';
@@ -33,6 +34,8 @@ interface TopItemsSectionProps {
 
 export const TopItemsSection = memo(function TopItemsSection({ movies, series }: TopItemsSectionProps) {
   const [selectedItem, setSelectedItem] = useState<TopItem | null>(null);
+  // Pages and cards → Back closes the open window.
+  useBackCloses(!!selectedItem, () => setSelectedItem(null));
   const dialogRef = useRef<HTMLDivElement>(null);
   const isDialogOpen = selectedItem !== null;
 

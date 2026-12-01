@@ -215,6 +215,7 @@ const UpcomingBannerTile = memo(function UpcomingBannerTile({ item, onOpen, onDi
       }}
       onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } }}
       onContextMenu={(e) => { e.preventDefault(); if (!isTV) pointAnchor(anchor.current, e); setMenuOpen(true); }}
+      data-hold=""
       onTouchStart={(e) => {
         const t = e.touches[0];
         if (!t) return;
@@ -396,6 +397,7 @@ const UpcomingRow = memo(function UpcomingRow({
         onOpen(item);
       }}
       onContextMenu={handleContextMenu}
+      data-hold=""
       onTouchStart={handleTouchStart}
       onTouchEnd={clearPress}
       onTouchCancel={clearPress}

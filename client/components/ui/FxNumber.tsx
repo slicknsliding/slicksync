@@ -30,8 +30,10 @@ const TICK_MS = 320;
  * A big figure (Effects → Counting numbers): it rolls up from 0 the first
  * time it has a value, and when the value changes later, only the digits
  * that changed roll over. With the effect off it is plain text.
+ * `changesOnly`: no roll up the first time, only the roll over on a change
+ * (a tab's count, which is there every time a page opens).
  */
-export function FxNumber({ value }: { value: string | number }) {
+export function FxNumber({ value, changesOnly = false }: { value: string | number; changesOnly?: boolean }) {
   const text = typeof value === 'number' ? value.toLocaleString('en-US') : value;
   const plain = useRef<HTMLSpanElement>(null);
   const rolled = useRef(false);
@@ -55,6 +57,7 @@ export function FxNumber({ value }: { value: string | number }) {
     const now = parse(text);
     if (rolled.current || !now) return;
     rolled.current = true;
+    if (changesOnly) return;
     const node = plain.current?.firstChild;
     if (!node || now.n <= 0 || !fxOn('numbers')) return;
     let frame = 0;

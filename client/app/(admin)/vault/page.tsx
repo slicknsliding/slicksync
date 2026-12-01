@@ -1,5 +1,6 @@
 'use client';
 
+import { RecentSearches } from '@/components/ui/RecentSearches';
 import { usePageArrangement, usePageDesign, useSavedFilter, useVaultOpensOn } from '@/lib/arrange';
 import { ArrangeBar, ArrangeButton, ArrangePanel, HiddenTray } from '@/components/ui/Arrange';
 import { VaultV2, VAULT_SECTIONS } from '@/components/v2/VaultV2';
@@ -405,6 +406,7 @@ function VaultPageContent() {
   const [formKey, setFormKey] = useState(0);
   // Search across every kind at once, and only what needs a look.
   const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
   const [needOnly, setNeedOnly] = useState(false);
   // See all: every entry from every tab at once, the tabs stepping aside the
   // way they do for a search. The Vault opens on it unless Vault opens on says otherwise.
@@ -1213,7 +1215,8 @@ function VaultPageContent() {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <label className="vault-search">
           <MagnifyingGlassIcon className="w-4 h-4 shrink-0" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search the Vault" aria-label="Search the Vault" />
+          <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search the Vault" aria-label="Search the Vault" />
+          <RecentSearches inputRef={searchRef} page="vault" value={query} />
           {query && (
             <button type="button" onClick={() => setQuery('')} aria-label="Clear the search" className="shrink-0">
               <XMarkIcon className="w-4 h-4" />
