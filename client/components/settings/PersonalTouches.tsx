@@ -6,9 +6,9 @@
 // saved to the account; each has a plain default.
 
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
-import { useCardBackground, useCwFirst, useEffectChoices, useHelperChoices, useOutNow, useCwProgress, useCwTime, useCwWho, useDensity, useMotionChoice, useFoldArrows, useKeepFilters, usePeek, useSyncAllPreview, useNameFolds, useNowPlayingProgress, useNowPlayingWho, useStartPage, useVaultOpensOn } from '@/lib/arrange';
+import { useCardBackground, useCwFirst, useEffectChoices, useHelperChoices, useTopbarWhere, useOutNow, useCwProgress, useCwTime, useCwWho, useDensity, useMotionChoice, useFoldArrows, useKeepFilters, usePeek, useSyncAllPreview, useNameFolds, useNowPlayingProgress, useNowPlayingWho, useStartPage, useVaultOpensOn } from '@/lib/arrange';
 import { KIND_LABELS } from '@/lib/vaultKinds';
-import { switchesBackOn } from '@/lib/quickHelpers';
+import { switchesBackOn, type TopbarWhere } from '@/lib/quickHelpers';
 import { showResetWithUndo } from '@/components/ui/undoToast';
 import { ADMIN_MENU } from '@/lib/adminMenu';
 import { V2SetRow, V2Seg, V2Switch, V2_SELECT_CLASS } from '@/components/v2/SettingsV2';
@@ -18,6 +18,12 @@ const START_PAGES = [...ADMIN_MENU.map((i) => ({ href: i.href, label: i.label })
 const VAULT_OPENS_ON = [{ id: 'all', label: 'See all' }, { id: 'last', label: 'Where I left it' }, ...Object.entries(KIND_LABELS).map(([id, label]) => ({ id, label }))];
 const VAULT_OPENS_ON_LINE = 'See all shows every entry at once. Where I left it opens the Vault the way you left it';
 
+// Pages and cards → Top bar tucks away when you scroll.
+const TOPBAR_OPTIONS: { id: TopbarWhere; label: string }[] = [
+  { id: 'both', label: 'Phones and computers' },
+  { id: 'phones', label: 'Phones only' },
+  { id: 'off', label: 'Off' },
+];
 const MOTION_OPTIONS = [
   { id: 'device' as const, label: 'Device' },
   { id: 'reduced' as const, label: 'Reduced' },
@@ -123,6 +129,8 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
   const { on: nameTap, setOn: setNameTap } = useNameFolds();
   // The small helpers (clear button, tap a setting, paste button, tab name): four more switches after Peek.
   const { choices: helpers, setHelper } = useHelperChoices();
+  // Top bar tucks away when you scroll: a three-way choice rather than a switch.
+  const { where: barWhere, setWhere: setBarWhere } = useTopbarWhere();
   // The v2 Settings draws these as rows.
   if (v2) {
     return (
@@ -248,7 +256,14 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
           />
         )}
         {show('pages') && helpers.map((h) => (
-          <V2SetRow key={h.id} title={h.title} line={h.line} control={<V2Switch on={h.value} onChange={(on) => setHelper(h.id, on)} label={h.title} />} />
+          <V2SetRow
+            key={h.id}
+            title={h.title}
+            line={h.line}
+            control={h.id === 'topbar'
+              ? <V2Seg<TopbarWhere> label={h.title} value={barWhere} options={TOPBAR_OPTIONS} onChange={setBarWhere} />
+              : <V2Switch on={h.value} onChange={(on) => setHelper(h.id, on)} label={h.title} />}
+          />
         ))}
       </>
     );
@@ -482,12 +497,22 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
         </div>
       )}
       {show('pages') && helpers.map((h) => (
-        <div key={h.id} className="flex items-center gap-4" data-setting={h.title}>
-          <div className="flex-1 min-w-0">
+        <div key={h.id} className={h.id === 'topbar' ? 'flex flex-wrap items-center gap-x-4 gap-y-2' : 'flex items-center gap-4'} data-setting={h.title}>
+          <div className={h.id === 'topbar' ? 'flex-1 min-w-[12rem]' : 'flex-1 min-w-0'}>
             <p className="font-medium text-sm text-default">{h.title}</p>
             <p className="text-xs text-muted">{h.line}</p>
           </div>
-          <ToggleSwitch checked={h.value} onChange={() => setHelper(h.id, !h.value)} />
+          {h.id === 'topbar' ? (
+            <div className="menu-seg" role="radiogroup" aria-label={h.title}>
+              {TOPBAR_OPTIONS.map((o) => (
+                <button key={o.id} type="button" role="radio" aria-checked={barWhere === o.id} className={barWhere === o.id ? 'on' : ''} onClick={() => setBarWhere(o.id)}>
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <ToggleSwitch checked={h.value} onChange={() => setHelper(h.id, !h.value)} />
+          )}
         </div>
       ))}
     </div>

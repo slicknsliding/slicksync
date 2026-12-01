@@ -71,6 +71,8 @@ export type Arrangement = {
   foldArrows?: 'show' | 'hide';
   /** Tapping a section's name folds and unfolds it ('on'); off by default. */
   nameFolds?: 'on';
+  /** Top bar tucks away when you scroll: on phones only ('phones'); on phones and computers otherwise (the default). Off is `helpers.topbar: false`. */
+  topbarWhere?: 'phones';
   /** Where SlickSync opens: a page's address, e.g. '/activity'. */
   startPage?: string;
   /** Where the Vault opens: 'last' (the way it was left) or a kind's id ('debrid'); See all when unset. */

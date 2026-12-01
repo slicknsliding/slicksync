@@ -16,7 +16,8 @@ import { motion, AnimatePresence, useReducedMotionConfig } from 'framer-motion';
 import { Bars3Icon, XMarkIcon } from '@heroicons/react/24/outline';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { fxMenuIntoView } from '@/lib/effects';
-import { useHelperOn } from '@/lib/arrange';
+import { useTopbarWhere } from '@/lib/arrange';
+import { topbarTucksHere } from '@/lib/quickHelpers';
 import { TOPBAR_TUCK_EVENT, topbarBottom, tuckStep } from '@/lib/topbarTuck';
 import { AccountPlacementContext, useAccountPlacement } from '@/lib/layout-mode';
 import { TVFocusable } from '@/components/tv/TVFocusable';
@@ -74,12 +75,16 @@ function useStepAsideOnScroll() {
 }
 
 /**
- * Pages and cards → Top bar tucks away on phones: while `on`, the bar slides
- * up out of sight as the page scrolls down and comes straight back on the way
- * up (lib/topbarTuck.ts has the rule and what else follows it). Back in place
+ * Pages and cards → Top bar tucks away when you scroll: while `on`, the bar
+ * slides up out of sight as the page scrolls down and comes straight back on
+ * the way up (lib/topbarTuck.ts has the rule and what else follows it). With
+ * `peek` (a computer's mouse) the pointer at the window's top edge brings it
+ * back too, and moving off down into the page tucks it again. Back in place
  * when it is switched off, when the menu opens and on every new page.
  */
-function useTuckOnScroll(barRef: React.RefObject<HTMLDivElement | null>, on: boolean, pathname: string) {
+// Pop-ups the bar's own buttons open: the bar stays while one is open.
+const BAR_POPUPS = '[role="menu"], [role="dialog"], [data-anchored-popup], [data-nebula-topbar] [aria-expanded="true"], [data-topbar-pinned] [aria-expanded="true"]';
+function useTuckOnScroll(barRef: React.RefObject<HTMLDivElement | null>, on: boolean, pathname: string, peek: boolean) {
   useEffect(() => {
     const root = document.documentElement;
     let glide = 0;
@@ -105,6 +110,22 @@ function useTuckOnScroll(barRef: React.RefObject<HTMLDivElement | null>, on: boo
     let down = 0;
     let up = 0;
     let frame = 0;
+    // Brought back by the pointer at the top edge, not by scrolling up.
+    let peeking = false;
+    const reveal = () => { if (root.hasAttribute('data-topbar-tucked')) { peeking = true; set(false); } };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      if (e.clientY <= 6) { reveal(); return; }
+      const bar = barRef.current;
+      if (!peeking || !bar || root.hasAttribute('data-topbar-tucked')) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (e.clientY < topbarBottom(bar) + 24 || target?.closest('[data-nebula-topbar], [data-topbar-pinned]')) return;
+      if (document.querySelector(BAR_POPUPS) || window.scrollY <= bar.offsetHeight) return;
+      peeking = false;
+      set(true);
+    };
+    // Out through the top of the window (to the tabs or the address bar) in one quick move.
+    const onLeave = (e: MouseEvent) => { if (!e.relatedTarget && e.clientY <= 0) reveal(); };
     const onScroll = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -113,18 +134,21 @@ function useTuckOnScroll(barRef: React.RefObject<HTMLDivElement | null>, on: boo
         last = y;
         down = step.down;
         up = step.up;
-        if (step.tuck !== null) set(step.tuck);
+        if (step.tuck !== null) { peeking = false; set(step.tuck); }
       });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
+    if (peek) { document.addEventListener('pointermove', onMove, { passive: true }); document.addEventListener('mouseout', onLeave); }
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('mouseout', onLeave);
       set(false);
       window.clearTimeout(glide);
       root.removeAttribute('data-topbar-gliding');
     };
-  }, [barRef, on, pathname]);
+  }, [barRef, on, pathname, peek]);
 }
 
 export function NebulaBar({
@@ -172,7 +196,7 @@ export function NebulaBar({
   }, []);
   // Effects → Picked tab comes into view: a page opens with the menu row slid to the link for it.
   useEffect(() => { fxMenuIntoView(); }, [pathname, lookKey]);
-  const tuckHelper = useHelperOn('topbar');
+  const { where: tuckWhere } = useTopbarWhere();
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   // Where the account button sits: 'float' (bottom-left pill, the default) or
   // 'bar' (right end of the logo row). TV is always 'bar'.
@@ -273,8 +297,8 @@ export function NebulaBar({
     };
   }, [mobileNavOpen, isTV, closeMobileNav]);
 
-  // Pages and cards → Top bar tucks away on phones (never on a TV, nor while the menu is open).
-  useTuckOnScroll(barRef, tuckHelper && !isTV && !isWide && !mobileNavOpen, pathname);
+  // Pages and cards → Top bar tucks away when you scroll (never on a TV, nor while the menu is open).
+  useTuckOnScroll(barRef, !isTV && !mobileNavOpen && topbarTucksHere(tuckWhere, isWide), pathname, isWide);
 
   // The person's own bar (TV keeps the default: it has no D-pad wiring for
   // More or a one-row bar). Inline: one row with the logo on the left and the

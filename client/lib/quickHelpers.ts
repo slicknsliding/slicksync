@@ -14,7 +14,7 @@ export const HELPERS = [
   { id: 'back', title: 'Back closes the open window', line: 'With a window open, Back closes it and leaves you on the page. Back again goes to the page before', on: true },
   { id: 'swipe', title: 'Swipe from the edge to go back', line: 'In the installed app on iPhone, swipe in from the left edge to go back. The page follows your finger', on: true },
   { id: 'shiftrange', title: 'Shift-click picks a range', line: 'On a computer, click one card to pick it, then hold Shift and click another: every card between them is picked too', on: true },
-  { id: 'topbar', title: 'Top bar tucks away on phones', line: 'On a phone, the top bar slides up out of sight when you scroll down a page and comes back as soon as you scroll up', on: true },
+  { id: 'topbar', title: 'Top bar tucks away when you scroll', line: 'The top bar slides up out of sight when you scroll down a page and comes back as soon as you scroll up. On a computer, the pointer at the top edge brings it back too', on: true },
   { id: 'firstfield', title: 'Go to the field that needs fixing', line: 'When something can’t be saved because a box is empty, the cursor goes to that box and the message shows right under it', on: true },
   { id: 'recent', title: 'Recent searches', line: 'Tap into an empty search box and your last few searches on that page show under it. Tap one to search it again. Kept in this browser only', on: true },
 ] as const;
@@ -22,6 +22,18 @@ export const HELPERS = [
 export type HelperId = typeof HELPERS[number]['id'];
 /** Only the helpers switched off are saved: `false`. */
 export type HelperChoices = Partial<Record<HelperId, false>>;
+
+/** Pages and cards → Top bar tucks away when you scroll: on phones and computers (the default), on phones only, or off. */
+export type TopbarWhere = 'both' | 'phones' | 'off';
+export function topbarWhere(saved: HelperChoices | undefined, where: 'phones' | undefined): TopbarWhere {
+  if (saved?.topbar === false) return 'off';
+  return where === 'phones' ? 'phones' : 'both';
+}
+
+/** Does the bar tuck on this screen? Wide screens only with Phones and computers. */
+export function topbarTucksHere(where: TopbarWhere, wide: boolean): boolean {
+  return where === 'both' || (where === 'phones' && !wide);
+}
 
 /** A saved choice, or the default (on). */
 export function helperChoice(saved: HelperChoices | undefined, id: HelperId): boolean {

@@ -17,7 +17,7 @@ import { useIsTV } from '@/lib/hooks/useIsTV';
 import { watchPosterTaps } from '@/lib/posterGrow';
 import { soundChoice, soundToSave, type SoundSaved, type SoundSetting } from '@/lib/notifySound';
 import { EFFECTS, applyEffects, applyHelpers, effectChoice, effectsChanged, watchDrags, watchHoldRing, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
-import { HELPERS, helperChoice, withHelper, type HelperChoices, type HelperId } from '@/lib/quickHelpers';
+import { HELPERS, helperChoice, topbarWhere, withHelper, type HelperChoices, type HelperId, type TopbarWhere } from '@/lib/quickHelpers';
 import { VaultDragProvider, useVaultDrag } from '@/components/providers/VaultDragContext';
 import { useSortableSensors } from '@/components/ui/DragSortable';
 import {
@@ -597,6 +597,22 @@ export function useHelperChoices() {
   }, [update]);
   const choices = useMemo(() => HELPERS.map((h) => ({ ...h, value: helperChoice(saved, h.id) })), [saved]);
   return { choices, setHelper };
+}
+
+/** Pages and cards → Top bar tucks away when you scroll: Phones and computers (the default), Phones only, or Off. */
+export function useTopbarWhere() {
+  const { arrangement, update } = useArrangement();
+  const where = topbarWhere(arrangement.helpers as HelperChoices | undefined, arrangement.topbarWhere);
+  const setWhere = useCallback((w: TopbarWhere) => {
+    update((prev) => {
+      const out: Arrangement = { ...prev };
+      const next = withHelper(prev.helpers as HelperChoices | undefined, 'topbar', w !== 'off');
+      if (next) out.helpers = next; else delete out.helpers;
+      if (w === 'phones') out.topbarWhere = 'phones'; else delete out.topbarWhere;
+      return out;
+    });
+  }, [update]);
+  return { where, setWhere };
 }
 
 /** Is this helper on? (Not on a TV: none of them is drawn there. Outside the admin pages nothing is saved, so every one is on.) */

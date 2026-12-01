@@ -55,6 +55,20 @@ test('the top bar tucks away on a run down, comes back on a short run up, and al
   assert.equal(tuck.tuckStep({ ...base, y: 4990, last: 5000 }).tuck, null)
 })
 
+test('the top bar tucks on phones and computers by default, on phones only, or not at all', opts, () => {
+  assert.equal(q.topbarWhere(undefined, undefined), 'both')
+  assert.equal(q.topbarWhere({}, 'phones'), 'phones')
+  assert.equal(q.topbarWhere({ topbar: false }, undefined), 'off')
+  // Off wins over a leftover Phones only.
+  assert.equal(q.topbarWhere({ topbar: false }, 'phones'), 'off')
+  assert.equal(q.topbarTucksHere('both', true), true)
+  assert.equal(q.topbarTucksHere('both', false), true)
+  assert.equal(q.topbarTucksHere('phones', true), false)
+  assert.equal(q.topbarTucksHere('phones', false), true)
+  assert.equal(q.topbarTucksHere('off', false), false)
+  assert.equal(q.topbarTucksHere('off', true), false)
+})
+
 test('recent searches keep the last five, newest first, without repeats or half-typed words', opts, () => {
   let list = []
   list = recent.withRecent(list, 'Maya')
