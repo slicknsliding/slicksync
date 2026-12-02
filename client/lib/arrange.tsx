@@ -5,6 +5,7 @@
 // first paint, then from the account, which wins; every change is saved back
 // to the account so it follows the person to every device.
 
+import { watchBackCloses } from '@/lib/backCloses';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { DndContext, closestCenter } from '@dnd-kit/core';
@@ -15,8 +16,8 @@ import { api } from '@/lib/api';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { watchPosterTaps } from '@/lib/posterGrow';
 import { soundChoice, soundToSave, type SoundSaved, type SoundSetting } from '@/lib/notifySound';
-import { EFFECTS, applyEffects, applyHelpers, effectChoice, effectsChanged, watchDrags, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
-import { HELPERS, helperChoice, withHelper, type HelperChoices, type HelperId } from '@/lib/quickHelpers';
+import { EFFECTS, applyEffects, applyHelpers, effectChoice, effectsChanged, watchDrags, watchHoldRing, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
+import { HELPERS, helperChoice, topbarWhere, withHelper, type HelperChoices, type HelperId, type TopbarWhere } from '@/lib/quickHelpers';
 import { VaultDragProvider, useVaultDrag } from '@/components/providers/VaultDragContext';
 import { useSortableSensors } from '@/components/ui/DragSortable';
 import {
@@ -182,6 +183,8 @@ export function ArrangeProvider({ children, store = ACCOUNT_STORE }: { children:
   useEffect(() => watchPosterTaps(), []);
   useEffect(() => watchTouches(), []);
   useEffect(() => watchDrags(), []);
+  useEffect(() => watchHoldRing(), []);
+  useEffect(() => watchBackCloses(), []);
   useEffect(() => watchMotion(), []);
 
   const canUndo = history.length > 0;
@@ -596,11 +599,33 @@ export function useHelperChoices() {
   return { choices, setHelper };
 }
 
+/** Pages and cards → Top bar tucks away when you scroll: Phones and computers (the default), Phones only, or Off. */
+export function useTopbarWhere() {
+  const { arrangement, update } = useArrangement();
+  const where = topbarWhere(arrangement.helpers as HelperChoices | undefined, arrangement.topbarWhere);
+  const setWhere = useCallback((w: TopbarWhere) => {
+    update((prev) => {
+      const out: Arrangement = { ...prev };
+      const next = withHelper(prev.helpers as HelperChoices | undefined, 'topbar', w !== 'off');
+      if (next) out.helpers = next; else delete out.helpers;
+      if (w === 'phones') out.topbarWhere = 'phones'; else delete out.topbarWhere;
+      return out;
+    });
+  }, [update]);
+  return { where, setWhere };
+}
+
 /** Is this helper on? (Not on a TV: none of them is drawn there. Outside the admin pages nothing is saved, so every one is on.) */
 export function useHelperOn(id: HelperId): boolean {
   const { arrangement } = useArrangement();
   const isTV = useIsTV();
   return !isTV && helperChoice(arrangement.helpers as HelperChoices | undefined, id);
+}
+
+/** Pages and cards → Go to the field that needs fixing. Unlike the other helpers, on a TV too. */
+export function useFirstFieldOn(): boolean {
+  const { arrangement } = useArrangement();
+  return helperChoice(arrangement.helpers as HelperChoices | undefined, 'firstfield');
 }
 
 /** The notification sound (Settings → Notifications): on or off, which one, how loud. */
@@ -617,6 +642,20 @@ export function useNotifySound() {
     });
   }, [update]);
   return { sound, setSound };
+}
+
+/** Settings → Notifications → One row per show: a person's rows for one show fold into one. On unless switched off. */
+export function useBellFold() {
+  const { arrangement, update } = useArrangement();
+  const on = arrangement.bellFold !== false;
+  const setOn = useCallback((v: boolean) => {
+    update((prev) => {
+      const out: Arrangement = { ...prev };
+      if (v) delete out.bellFold; else out.bellFold = false;
+      return out;
+    });
+  }, [update]);
+  return { on, setOn };
 }
 
 /** Now Playing: who is watching under the picture (the default) or on it. */

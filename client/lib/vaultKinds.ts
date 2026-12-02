@@ -377,8 +377,15 @@ const serviceLabel = (v: VaultFormValues) => (v.service === OTHER ? text(v.servi
  * editing, the secret may stay blank (it keeps the one on file), and a box
  * that was empty on an older entry may stay empty.
  */
-export function missing(v: VaultFormValues, opts: { editing: boolean; wasEmpty?: Partial<Record<FieldKey, boolean>> } = { editing: false }): string | null {
-  if (!text(v.name)) return 'Give it a name';
+/** Which box a problem is about: a form field, or one of the boxes every form has. */
+export type ProblemAt = FieldKey | 'name' | 'checkUrl' | 'checkHost' | 'checkPort' | 'cost';
+
+/**
+ * What stops the form being saved, and the box it is about (so the form can
+ * put the cursor there and the message under it), or null when it can be saved.
+ */
+export function problemOf(v: VaultFormValues, opts: { editing: boolean; wasEmpty?: Partial<Record<FieldKey, boolean>> } = { editing: false }): { text: string; at: ProblemAt } | null {
+  if (!text(v.name)) return { text: 'Give it a name', at: 'name' };
   const form = formOf(v);
   for (const f of form.fields) {
     if (!f.required || f.type === 'switch') continue;
@@ -390,19 +397,24 @@ export function missing(v: VaultFormValues, opts: { editing: boolean; wasEmpty?:
     if (opts.editing && v.kind === 'usenet_provider' && f.key === 'username') continue;
     if (opts.editing && opts.wasEmpty?.[f.key]) continue;
     const label = typeof f.label === 'function' ? f.label(v) : f.label;
-    return `${label} is needed`;
+    return { text: `${label} is needed`, at: f.key };
   }
   if (v.kind === 'usenet_provider') {
-    if (!/^\d{1,5}$/.test(text(v.port)) || Number(v.port) < 1 || Number(v.port) > 65535) return 'Port is a number, like 563';
+    if (!/^\d{1,5}$/.test(text(v.port)) || Number(v.port) < 1 || Number(v.port) > 65535) return { text: 'Port is a number, like 563', at: 'port' };
     // Its username and password are saved as one piece, so changing one means typing both.
-    if (opts.editing && (text(v.username) !== '') !== (v.secret !== '')) return 'To change the login, type both the username and the password';
+    if (opts.editing && (text(v.username) !== '') !== (v.secret !== '')) return { text: 'To change the login, type both the username and the password', at: text(v.username) ? 'secret' : 'username' };
   }
   if (form.pickCheck) {
-    if (v.check === 'generic_http' && !text(v.checkUrl)) return 'The address to open is needed';
-    if (v.check === 'tcp_reachability' && (!text(v.checkHost) || !text(v.checkPort))) return 'The server and its port are needed';
+    if (v.check === 'generic_http' && !text(v.checkUrl)) return { text: 'The address to open is needed', at: 'checkUrl' };
+    if (v.check === 'tcp_reachability' && (!text(v.checkHost) || !text(v.checkPort))) return { text: 'The server and its port are needed', at: text(v.checkHost) ? 'checkPort' : 'checkHost' };
   }
-  if ((v.billing === 'monthly' || v.billing === 'yearly' || v.billing === 'once') && text(v.cost) && !(Number(v.cost) >= 0)) return 'Cost is a number, like 5.00';
+  if ((v.billing === 'monthly' || v.billing === 'yearly' || v.billing === 'once') && text(v.cost) && !(Number(v.cost) >= 0)) return { text: 'Cost is a number, like 5.00', at: 'cost' };
   return null;
+}
+
+/** What stops the form being saved, or null. */
+export function missing(v: VaultFormValues, opts: { editing: boolean; wasEmpty?: Partial<Record<FieldKey, boolean>> } = { editing: false }): string | null {
+  return problemOf(v, opts)?.text ?? null;
 }
 
 export interface VaultPayload {

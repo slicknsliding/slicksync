@@ -1,5 +1,6 @@
 'use client';
 
+import { usePickToggle } from '@/lib/hooks/usePickToggle';
 import { LoadError, EmptyState } from '@/components/ui/LoadState';
 import Head from 'next/head';
 import { useState, useCallback, useEffect, useMemo, useRef, Fragment } from 'react';
@@ -54,6 +55,7 @@ import { useArriveOnce, useWarmOnRest } from '@/lib/hooks/useListTouches';
 import { V2SelectButton } from '@/components/v2/V2Bits';
 import { ArrangeBar, ArrangeButton, HiddenTray } from '@/components/ui/Arrange';
 import { PeopleV2, NO_GROUP_KEY, type V2Group, type V2Person } from '@/components/v2/PeopleV2';
+import { peopleInOrder, rememberPeopleOrder } from '@/lib/peopleOrder';
 import { PersonPeek, type PeekPerson, type PeekPlaying } from '@/components/user/PersonPeek';
 import { SwipeActions } from '@/components/ui/SwipeActions';
 import { WorkLine } from '@/components/ui/WorkLine';
@@ -442,17 +444,8 @@ export default function UsersPage() {
   })();
   const expiredCount = usersDisplay.filter(u => u.status === 'expired').length;
 
-  const toggleSelect = useCallback((id: string) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
+  // One card, or with Shift a run of them (Pages and cards → Shift-click picks a range).
+  const toggleSelect = usePickToggle(setSelectedIds);
 
   const selectAll = useCallback(() => {
     setSelectedIds(new Set(filteredUsers.map(u => u.id)));
@@ -730,6 +723,12 @@ export default function UsersPage() {
 
   // Peek at a person (components/user/PersonPeek): what its small card shows.
   const peekPeople = useMemo(() => new Map<string, PeekPerson>(filteredUsers.map((u) => [u.id, { id: u.id, name: u.name || '', app: providerLabel(u), lastSeen: u.lastSeen, watched: formatWatchTime(u.watchTime), canSync: hasAddonList(u) && !u.providerConnectionError }])), [filteredUsers]);
+  // Pages and cards → Next and previous person: pressing anywhere on the list
+  // notes the order it shows its people in, for the arrows on a person's page.
+  const notePeopleOrder = useCallback((e: React.PointerEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
+    if ('key' in e && e.key !== 'Enter' && e.key !== ' ') return;
+    rememberPeopleOrder(peopleInOrder(e.currentTarget), Object.fromEntries(filteredUsers.map((u) => [u.id, u.name || ''])));
+  }, [filteredUsers]);
   const peekPlaying = useMemo(() => {
     const m = new Map<string, PeekPlaying>();
     for (const np of nowPlaying) {
@@ -903,6 +902,7 @@ export default function UsersPage() {
             value: searchQuery,
             onChange: (value) => setSearchQuery(value),
             placeholder: 'Search users...',
+            recentKey: 'users',
           }}
           filterTabs={v2 ? {
             options: [
@@ -948,7 +948,7 @@ export default function UsersPage() {
         ) : error ? (
           <LoadError what="your users" error={error} />
         ) : (
-          <>
+          <div className="contents" data-people-list="" onPointerDownCapture={notePeopleOrder} onKeyDownCapture={notePeopleOrder}>
             {/* Users grid/list - v2 groups people by their group instead. */}
             <PersonPeek people={peekPeople} playing={peekPlaying} onSync={peekSync} />
             {v2 ? (
@@ -1033,7 +1033,7 @@ export default function UsersPage() {
                           <UserCard
                             user={user}
                             isSelected={selectedIds.has(user.id)}
-                            onToggleSelect={() => toggleSelect(user.id)}
+                            onToggleSelect={(e) => toggleSelect(user.id, e)}
                             onDelete={() => setDeleteTarget(user)}
                             onReconnect={openReconnect}
                             onToggleStatus={(userId, newStatus) => {
@@ -1099,7 +1099,7 @@ export default function UsersPage() {
                             <SortableUserRow
                               key={user.id}
                               id={user.id}
-                              onClick={() => toggleSelect(user.id)}
+                              onClick={(e) => toggleSelect(user.id, e)}
                               className={`transition-colors border-b border-default cursor-pointer ${selectedIds.has(user.id) ? 'bg-primary-muted' : 'row-hover'
                                 }`}
                             >
@@ -1265,7 +1265,7 @@ export default function UsersPage() {
                 />
               </motion.div>
             )}
-          </>
+          </div>
         )}
         </HighlightQuery>
         </div>
@@ -1494,7 +1494,7 @@ function SortableUserWrapper({ id, children }: { id: string; children: (dragHand
 // List-view counterpart - renders its own dedicated handle cell rather than
 // threading dragHandleProps through every existing <td>. Same pattern as
 // Addons' SortableAddonRow.
-function SortableUserRow({ id, onClick, className, children }: { id: string; onClick?: () => void; className?: string; children: React.ReactNode }) {
+function SortableUserRow({ id, onClick, className, children }: { id: string; onClick?: (e: React.MouseEvent) => void; className?: string; children: React.ReactNode }) {
   const { dragHandleProps, itemProps } = useSortableDragState(id);
   return (
     <motion.tr
@@ -1505,6 +1505,7 @@ function SortableUserRow({ id, onClick, className, children }: { id: string; onC
       style={itemProps.style}
       className={`${className || ''} ${itemProps.className}`}
       onClick={onClick}
+      data-pick-id={id}
     >
       <td className="pl-4 py-4 w-8" onClick={(e) => e.stopPropagation()}>
         <div {...dragHandleProps} className="p-1 rounded hover:bg-surface-hover cursor-grab active:cursor-grabbing inline-flex text-subtle hover:text-default" title="Drag to reorder">
@@ -1551,7 +1552,7 @@ function UserCard({
 }: {
   user: UserDisplay;
   isSelected: boolean;
-  onToggleSelect: () => void;
+  onToggleSelect: (e?: React.MouseEvent) => void;
   onDelete: () => void;
   onReconnect?: (userId: string, userName: string) => void;
   onToggleStatus?: (userId: string, newStatus: boolean) => void;
@@ -1815,6 +1816,7 @@ function UserCard({
             <SelectionCheckbox
               checked={isSelected}
               onChange={onToggleSelect}
+              pickId={user.id}
             />
           </span>
         </div>

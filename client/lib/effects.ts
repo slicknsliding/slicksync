@@ -24,8 +24,9 @@ export const EFFECTS = [
   { id: 'switches', title: 'Sliding switches', line: 'The highlight slides to your choice', on: true },
   { id: 'loading', title: 'Opening a page', line: 'The new page glides up into place, and a thin line shows across the top when it is slow. Nothing fades or dims', on: true },
   { id: 'vibrate', title: 'Vibrate on Android phones', line: 'A tiny buzz on press-and-hold and on deleting. iPhones don’t allow it', on: true },
+  { id: 'holdring', title: 'Press-and-hold ring', line: 'On a phone, a small ring fills around your finger while you hold a card, and its menu opens when the ring is full', on: true },
   { id: 'splash', title: 'Opening the app', line: 'The SlickSync mark comes together, then moves into its place on the page. Once each time the app starts', on: true },
-  { id: 'numbers', title: 'Counting numbers', line: 'Big figures roll up when a page opens and roll over when they change', on: true },
+  { id: 'numbers', title: 'Counting numbers', line: 'Big figures roll up when a page opens and roll over when they change, and the counts on tabs roll over too', on: true },
   { id: 'poster', title: 'Poster to detail', line: 'A details window opened from a poster grows out of that poster and goes back into it', on: true },
   { id: 'drag', title: 'Drag and drop', line: 'What you pick up lifts a little, and lands with a small settle', on: true },
   { id: 'toggles', title: 'On/off switches', line: 'The knob slides with a slight overshoot and a tiny stretch', on: true },
@@ -49,6 +50,7 @@ export const EFFECTS = [
   { id: 'tabview', title: 'Picked tab comes into view', line: 'A tab you pick that sits under the edge of its row glides into view, and the menu shows the page you are on', on: true },
   { id: 'foldview', title: 'Opened sections come into view', line: 'Opening a section near the bottom of the screen glides the page up to show it', on: true },
   { id: 'lift', title: 'Cards rise under the pointer', line: 'On a computer, a card that opens rises a little while the mouse rests on it', on: true },
+  { id: 'barfill', title: 'Progress bars fill in', line: 'On Continue Watching, each bar grows to where they stopped the first time it comes into view', on: true },
 ] as const;
 
 export type EffectId = typeof EFFECTS[number]['id'];
@@ -158,6 +160,39 @@ export async function fxCollapseRow(el: HTMLElement | null | undefined): Promise
     ],
     { duration: 300, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' },
   ));
+}
+
+// Progress bars fill in: the bars that have already filled this visit, by
+// card, so scrolling away and back, a background refresh (even one that moves
+// the bar) or coming back to the page leaves them be.
+const filledBars = new Set<string>();
+let fillRun = { at: 0, n: 0 };
+
+/**
+ * Effects and motion → Progress bars fill in: a Continue Watching bar grows
+ * from nothing to where they stopped the first time it comes into view. Bars
+ * that come into view together follow one another a little. Only the bar
+ * moves (a transform); with the effect off, reduced motion or on a TV it is
+ * simply there.
+ */
+export function useBarFill(ref: RefObject<HTMLElement | null>, key: string) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!canAnimate(el) || filledBars.has(key) || !fxOn('barfill') || typeof IntersectionObserver === 'undefined') return;
+    el.style.transformOrigin = 'left center';
+    el.style.transform = 'scaleX(0)';
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      filledBars.add(key);
+      const now = performance.now();
+      fillRun = now - fillRun.at < 80 ? { at: fillRun.at, n: fillRun.n + 1 } : { at: now, n: 0 };
+      el.style.transform = '';
+      el.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 900, delay: 120 + Math.min(fillRun.n, 3) * 90, easing: 'cubic-bezier(0.25, 0.8, 0.25, 1)', fill: 'backwards' });
+    }, { threshold: 0.9 });
+    io.observe(el);
+    return () => { io.disconnect(); if (!filledBars.has(key)) el.style.transform = ''; };
+  }, [ref, key]);
 }
 
 /**
@@ -444,6 +479,81 @@ export function watchTouches(): () => void {
   };
   document.addEventListener('click', onClick, true);
   return () => document.removeEventListener('click', onClick, true);
+}
+
+/** How long a card is held before its menu opens: the same half second as useLongPress and the cards with their own hold. */
+const HOLD_MS = 500;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * Effects → Press-and-hold ring: on a touch screen, a small ring fills around
+ * the finger while a card that opens a menu on a hold ([data-hold]) is held,
+ * full at the moment the menu opens. Lifting the finger or moving it (a
+ * scroll) before then takes the ring away, as the hold itself is dropped. It
+ * shows a moment in, so a tap or the start of a scroll draws nothing.
+ */
+export function watchHoldRing(): () => void {
+  if (typeof document === 'undefined') return () => {};
+  const C = 2 * Math.PI * 26;
+  let ring: SVGSVGElement | null = null;
+  let from: { x: number; y: number } | null = null;
+  let showTimer = 0;
+  let fullTimer = 0;
+  const drop = (full: boolean) => {
+    window.clearTimeout(showTimer);
+    window.clearTimeout(fullTimer);
+    from = null;
+    const r = ring;
+    ring = null;
+    if (!r) return;
+    const a = r.animate(full ? [{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(1.3)', opacity: 0 }] : [{ opacity: 1 }, { opacity: 0 }], { duration: full ? 160 : 120, easing: 'ease-out', fill: 'forwards' });
+    a.onfinish = () => r.remove();
+    a.oncancel = () => r.remove();
+  };
+  const onStart = (e: TouchEvent) => {
+    drop(false);
+    if (e.touches.length !== 1 || !fxOn('holdring')) return;
+    const held = (e.target as Element | null)?.closest?.('[data-hold]');
+    if (!held) return;
+    // A card with a shorter hold says how long (data-hold="450").
+    const holdMs = Number(held.getAttribute('data-hold')) || HOLD_MS;
+    const t = e.touches[0];
+    const at = { x: t.clientX, y: t.clientY };
+    from = at;
+    const t0 = performance.now();
+    showTimer = window.setTimeout(() => {
+      if (from !== at) return;
+      const left = Math.max(0, holdMs - (performance.now() - t0));
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('class', 'fx-hold-ring');
+      svg.setAttribute('viewBox', '0 0 64 64');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.style.left = `${at.x}px`;
+      svg.style.top = `${at.y}px`;
+      svg.innerHTML = `<circle class="track" cx="32" cy="32" r="26"/><circle class="fill" cx="32" cy="32" r="26" stroke-dasharray="${C}" stroke-dashoffset="${(C * left) / holdMs}"/>`;
+      document.body.append(svg);
+      svg.querySelector('.fill')?.animate([{ strokeDashoffset: String((C * left) / holdMs) }, { strokeDashoffset: '0' }], { duration: left, easing: 'linear', fill: 'forwards' });
+      ring = svg;
+    }, 120);
+    fullTimer = window.setTimeout(() => { if (from === at) drop(true); }, holdMs);
+  };
+  const onMove = (e: TouchEvent) => {
+    if (!from) return;
+    const t = e.touches[0];
+    if (!t || Math.abs(t.clientX - from.x) > 10 || Math.abs(t.clientY - from.y) > 10) drop(false);
+  };
+  const onEnd = () => { if (from || ring) drop(false); };
+  document.addEventListener('touchstart', onStart, { capture: true, passive: true });
+  document.addEventListener('touchmove', onMove, { capture: true, passive: true });
+  document.addEventListener('touchend', onEnd, true);
+  document.addEventListener('touchcancel', onEnd, true);
+  return () => {
+    drop(false);
+    document.removeEventListener('touchstart', onStart, true);
+    document.removeEventListener('touchmove', onMove, true);
+    document.removeEventListener('touchend', onEnd, true);
+    document.removeEventListener('touchcancel', onEnd, true);
+  };
 }
 
 /**
@@ -808,6 +918,47 @@ export function helperOn(id: HelperId): boolean {
   const root = document.documentElement;
   if (root.hasAttribute('data-tv')) return false;
   return !(root.getAttribute('data-help-off') ?? '').split(' ').includes(id);
+}
+
+/** Asked for less motion: in Settings, or by the device when Settings leaves it to the device. */
+export function stillPlease(): boolean {
+  const m = document.documentElement.dataset.motion;
+  return m === 'reduced' || (m !== 'full' && deviceReduces());
+}
+
+/**
+ * Pages and cards → Go to the field that needs fixing: something that can't be
+ * saved brings the field it needs into view, scrolling the box it sits in (a
+ * window's own body, never the page behind the window), and puts the cursor in
+ * it. Unlike the other helpers, on a TV too, where the remote lands on it.
+ * Asked for less motion, it jumps instead of gliding. False when it is off or
+ * there is no field, so the caller keeps its message where it always was.
+ */
+export function goToField(field: Element | null | undefined): boolean {
+  if (!(field instanceof HTMLElement) || typeof document === 'undefined') return false;
+  if ((document.documentElement.getAttribute('data-help-off') ?? '').split(' ').includes('firstfield')) return false;
+  const behavior: ScrollBehavior = stillPlease() ? 'auto' : 'smooth';
+  let box: HTMLElement | null = field.parentElement;
+  while (box && box !== document.body) {
+    const { overflowY } = getComputedStyle(box);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && box.scrollHeight > box.clientHeight + 1) break;
+    box = box.parentElement;
+  }
+  const f = field.getBoundingClientRect();
+  if (box && box !== document.body) {
+    const b = box.getBoundingClientRect();
+    // Already in full view: it stays put.
+    if (f.top < b.top + 12 || f.bottom > b.bottom - 12) {
+      box.scrollTo({ top: Math.max(0, box.scrollTop + (f.top - b.top) - (b.height - f.height) / 2), behavior });
+    }
+  } else if (!field.closest('[role="dialog"], [aria-modal="true"]')) {
+    // A page: clear of the bars across the top.
+    if (f.top < 96 || f.bottom > window.innerHeight - 12) {
+      window.scrollTo({ top: Math.max(0, window.scrollY + f.top - (window.innerHeight - f.height) / 2), behavior });
+    }
+  }
+  field.focus({ preventScroll: true });
+  return true;
 }
 
 /** Scrolls a sideways row (no further than the row itself) so the whole of one tab shows. */

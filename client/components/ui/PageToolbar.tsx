@@ -9,6 +9,7 @@ import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { Card } from './Card';
 import { useIsMobile } from '@/lib/hooks/useIsMobile';
+import { TOPBAR_TUCK_EVENT, topbarBottom, topbarTucked } from '@/lib/topbarTuck';
 
 /**
  * Sticky filters: the toolbar stays under the top bar as the page scrolls,
@@ -41,8 +42,11 @@ function useStickyToolbar(ref: React.RefObject<HTMLDivElement | null>, off: bool
         if (bar) resized.observe(bar);
         watched = bar;
       }
-      // Snug under the bar's own panel: its outer padding is empty space.
-      const top = bar ? Math.max(0, Math.round(bar.getBoundingClientRect().bottom) - 10) : 8;
+      // Snug under the bar's own panel: its outer padding is empty space. With
+      // the bar tucked away on a phone, up into its place, clear of the status bar.
+      const top = bar && topbarTucked()
+        ? Math.round(parseFloat(getComputedStyle(bar).top) || 0) + 8
+        : bar ? Math.max(0, Math.round(topbarBottom(bar)) - 10) : 8;
       el.style.top = `${top}px`;
       const y = window.scrollY;
       const stuck = y > 0 && el.getBoundingClientRect().top <= top + 1;
@@ -67,7 +71,8 @@ function useStickyToolbar(ref: React.RefObject<HTMLDivElement | null>, off: bool
     update();
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize);
-    return () => { cancelAnimationFrame(frame); resized?.disconnect(); window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onResize); el.classList.remove('stuck', 'tucked'); el.style.top = ''; };
+    window.addEventListener(TOPBAR_TUCK_EVENT, onResize);
+    return () => { cancelAnimationFrame(frame); resized?.disconnect(); window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onResize); window.removeEventListener(TOPBAR_TUCK_EVENT, onResize); el.classList.remove('stuck', 'tucked'); el.style.top = ''; };
   }, [ref, off]);
 }
 
@@ -85,6 +90,8 @@ export interface PageToolbarSearchConfig {
   /** Fired on Enter. For searches too expensive to run per keystroke - an
    *  AI-backed lookup, say - where typing must not fire the request. */
   onSubmit?: () => void;
+  /** This page's recent searches show under the empty box (Pages and cards → Recent searches). */
+  recentKey?: string;
 }
 
 export interface PageToolbarFilterConfig {
@@ -295,6 +302,7 @@ export function PageToolbar({
                   onChange={(e) => searchConfig.onChange(e.target.value)}
                   placeholder={searchConfig.placeholder || 'Search...'}
                   onKeyDown={(e) => { if (e.key === 'Enter' && searchConfig.onSubmit) { e.preventDefault(); searchConfig.onSubmit(); } }}
+                  recentKey={searchConfig.recentKey}
                 />
               </div>
               );
@@ -464,6 +472,7 @@ export function PageToolbarCompact({
             onChange={(e) => searchConfig.onChange(e.target.value)}
             placeholder={searchConfig.placeholder || 'Search...'}
             onKeyDown={(e) => { if (e.key === 'Enter' && searchConfig.onSubmit) { e.preventDefault(); searchConfig.onSubmit(); } }}
+            recentKey={searchConfig.recentKey}
           />
         </div>
       )}

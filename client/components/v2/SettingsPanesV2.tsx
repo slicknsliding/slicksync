@@ -13,6 +13,7 @@ import {
 import { Avatar } from '@/components/ui';
 import { ArrangeSection, HiddenTray } from '@/components/ui/Arrange';
 import { PushNotificationToggle } from '@/components/ui/PushNotificationToggle';
+import { BellFoldSetting } from '@/components/settings/BellFoldSetting';
 import { NotificationSound } from '@/components/settings/NotificationSound';
 import { VaultAlertSwitches } from '@/components/settings/VaultAlertSwitches';
 import { WatchTrackingSettings } from '@/components/settings/WatchTrackingSettings';
@@ -302,6 +303,9 @@ export function NotificationsV2({ arrange, sync, setSync, save, saveMany, webhoo
           />
           <div className="py-3">
             <NotificationSound />
+          </div>
+          <div className="py-3">
+            <BellFoldSetting />
           </div>
           <V2SetRow
             title="Discord"

@@ -17,6 +17,7 @@
 // caret pointing at the trigger, no X (the popup's own Cancel closes it), and
 // which control takes focus first.
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { XMarkIcon } from '@heroicons/react/24/outline';
@@ -46,6 +47,8 @@ export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 
   // The latest close, so the listeners below are set up once.
   const closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; });
+  // Pages and cards → Back closes the open window.
+  useBackCloses(true, () => closeRef.current());
 
   const fit = useCallback(() => {
     const panel = panelRef.current;

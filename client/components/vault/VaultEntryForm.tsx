@@ -9,13 +9,19 @@
 //
 // What each kind asks for, and how it is stored, lives in lib/vaultKinds.
 
-import { useMemo, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { ChevronLeftIcon, ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline';
 import { Button, Input, ToggleSwitch } from '@/components/ui';
 import { Glide } from '@/components/ui/Glide';
+import { useFirstFieldOn, useHelperOn } from '@/lib/arrange';
+import { goToField, helperOn } from '@/lib/effects';
+import { dropDraft, readDraft, useDraftSaver } from '@/lib/drafts';
+import { DraftBar } from '@/components/ui/DraftBar';
 import type { VaultEntry, VaultTestType } from '@/lib/api';
+import type { ProblemAt } from '@/lib/vaultKinds';
 import {
-  AUTO_DATE_SOURCES, KINDS, datedByService, formOf, fromEntry, kindOf, missing, splitPasted, startValues, testTypeOf, toPayload,
+  AUTO_DATE_SOURCES, EMPTY_VALUES, KINDS, datedByService, formOf, fromEntry, kindOf, problemOf, splitPasted, startValues, testTypeOf, toPayload,
   type Billing, type FieldDef, type FieldKey, type KindDef, type VaultFormValues, type VaultPayload,
 } from '@/lib/vaultKinds';
 
@@ -73,6 +79,27 @@ function Fold({ title, summary, open, onToggle, children }: { title: string; sum
   );
 }
 
+const VAULT_DRAFT = 'vault-add';
+
+// An address with a login or a key in it (user:pass@host, ?apikey=…).
+const HOLDS_SECRET = /\/\/[^/?#]*@|[?&#][^=]*(key|token|pass|secret|auth|uuid)[^=]*=/i;
+
+const ADDRESS_KEYS = ['url', 'checkUrl', 'aiBaseUrl', 'dashboardUrl'] as const;
+type AddressKey = (typeof ADDRESS_KEYS)[number];
+// A kept draft also says which addresses it left out, so their boxes can say why they are empty.
+type VaultDraft = VaultFormValues & { dropped?: AddressKey[] };
+
+/** What a Vault draft may keep: never the password, key or note, the UUID, or an address with a login or key in it. */
+function keepable(v: VaultFormValues): VaultDraft {
+  const out: VaultDraft = { ...v, secret: '', uuid: '' };
+  const dropped = ADDRESS_KEYS.filter((k) => HOLDS_SECRET.test(out[k]));
+  for (const k of dropped) out[k] = '';
+  if (dropped.length) out.dropped = dropped;
+  return out;
+}
+
+const ADDRESS_HINT = 'Addresses with a key or login in them are never kept: paste it again.';
+
 export function VaultEntryForm({ editing, startWith, currency, planOffer, arrivedViaAlert, saving, onCancel, onSubmit, onRevealSecret }: {
   /** The entry being edited, with its details (api.getVaultEntry); null when adding. */
   editing: VaultEntry | null;
@@ -90,9 +117,30 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
   /** Editing: fetch the secret on file, for the eye in the box. */
   onRevealSecret?: () => Promise<string | null>;
 }) {
-  const [v, setV] = useState<VaultFormValues | null>(() => (editing ? fromEntry(editing) : startWith ?? null));
+  // Pages and cards → Half-filled windows come back: adding opens with what was typed last time, if it was closed by accident.
+  const adding = !editing && !startWith;
+  const [kept] = useState<VaultDraft | null>(() => (adding && helperOn('drafts') ? readDraft<VaultDraft>(VAULT_DRAFT) : null));
+  const [restored, setRestored] = useState(!!kept);
+  const draftsOn = useHelperOn('drafts');
+  const [v, setV] = useState<VaultFormValues | null>(() => {
+    if (editing) return fromEntry(editing);
+    if (startWith) return startWith;
+    if (!kept) return null;
+    const values: VaultDraft = { ...EMPTY_VALUES, ...kept };
+    delete values.dropped;
+    return values;
+  });
+  // An address the draft left out, still empty: its box says why.
+  const addressLeftOut = (k: AddressKey) => restored && !!kept?.dropped?.includes(k) && !!v && !v[k];
+  const draft = useMemo(() => (v ? keepable(v) : null), [v]);
+  useDraftSaver(VAULT_DRAFT, adding, draft, (d) => !d || JSON.stringify(d) === JSON.stringify(keepable(startValues(d.kind, d.form))), draftsOn);
+  const startOver = () => { dropDraft(VAULT_DRAFT); setRestored(false); setProblem(null); setPastedNote(null); setV(null); };
+  const cancel = () => { if (adding) dropDraft(VAULT_DRAFT); onCancel(); };
   const [open, setOpen] = useState<{ billing: boolean; more: boolean }>({ billing: false, more: false });
-  const [problem, setProblem] = useState<string | null>(null);
+  // What stops it being saved, and the box it is about: null there when the message goes down by the buttons.
+  const [problem, setProblem] = useState<{ text: string; at: ProblemAt | null } | null>(null);
+  const atField = useFirstFieldOn();
+  const rootRef = useRef<HTMLDivElement>(null);
   const [pastedNote, setPastedNote] = useState<string | null>(null);
   // Boxes an older entry never filled may stay empty when it is edited.
   const wasEmpty = useMemo(() => {
@@ -208,14 +256,18 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
           aria-label={label}
           autoComplete="off"
           onRevealClick={editing && f.type === 'secret' && f.key === 'secret' ? () => { void reveal(); } : undefined}
+          error={errorAt(f.key)}
         />
       );
     }
     return (
-      <div key={f.key} className="min-w-0">
+      <div key={f.key} className="min-w-0" data-field={f.key}>
         <Label required={f.required}>{label}{keepNote}</Label>
         {box}
+        {(f.type === 'pick' || f.type === 'note') && errorAt(f.key) && <p className="mt-2 text-sm text-error" role="alert">{errorAt(f.key)}</p>}
         {f.hint && <p className="text-xs mt-1.5" style={{ color: 'var(--color-text-muted)' }}>{f.hint}</p>}
+        {restored && (f.type === 'secret' || f.type === 'note') && !String(value) && <span className="draft-hint">Passwords and keys are never kept: type it again.</span>}
+        {(ADDRESS_KEYS as readonly string[]).includes(f.key) && addressLeftOut(f.key as AddressKey) && <span className="draft-hint">{ADDRESS_HINT}</span>}
         {f.key === 'url' && pastedNote && <p className="text-xs mt-1.5" style={{ color: 'var(--color-secondary)' }}>{pastedNote}</p>}
       </div>
     );
@@ -241,13 +293,24 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
   })();
 
   const submit = () => {
-    const what = missing(v, { editing: !!editing, wasEmpty });
-    if (what) { setProblem(what); return; }
-    onSubmit(toPayload(v), { test: !editing && willCheck });
+    const what = problemOf(v, { editing: !!editing, wasEmpty });
+    if (!what) { if (adding) dropDraft(VAULT_DRAFT); onSubmit(toPayload(v), { test: !editing && willCheck }); return; }
+    // Pages and cards → Go to the field that needs fixing: drawn at once (a
+    // folded Billing opens), so the cursor goes in while the press that asked
+    // still counts - a phone only opens its keyboard then.
+    flushSync(() => {
+      setProblem({ text: what.text, at: atField ? what.at : null });
+      if (atField && what.at === 'cost') setOpen((o) => ({ ...o, billing: true }));
+    });
+    if (!atField) return;
+    const box = rootRef.current?.querySelector(`[data-field="${what.at}"] :is(input, textarea, select)`);
+    if (!goToField(box)) setProblem({ text: what.text, at: null });
   };
+  /** The message under a box, when it is the one that needs fixing. */
+  const errorAt = (at: ProblemAt) => (problem && problem.at === at ? problem.text : undefined);
 
   return (
-    <div className="space-y-4">
+    <div ref={rootRef} className="space-y-4">
       <div className="flex items-center gap-3 pr-10">
         {!editing && !startWith && (
           <button type="button" onClick={() => { setV(null); setProblem(null); }} aria-label="Back to the kinds" className="p-2 rounded-lg shrink-0" style={{ background: 'var(--color-surface-hover)', color: 'var(--color-text)' }}>
@@ -257,6 +320,8 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
         <KindMark kind={kind} />
         <h2 className="text-xl font-semibold font-display text-default min-w-0 break-words">{kind.title}</h2>
       </div>
+
+      {restored && <DraftBar onStartOver={startOver} />}
 
       {arrivedViaAlert && v.dashboardUrl && (
         <button
@@ -282,9 +347,9 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
       )}
       {form.intro && <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>{form.intro}</p>}
 
-      <div>
+      <div data-field="name">
         <Label required>Name</Label>
-        <Input value={v.name} onChange={(e) => set({ name: e.target.value })} placeholder="What you call it" aria-label="Name" autoComplete="off" />
+        <Input value={v.name} onChange={(e) => set({ name: e.target.value })} placeholder="What you call it" aria-label="Name" autoComplete="off" error={errorAt('name')} />
       </div>
       {fields(form.fields)}
 
@@ -299,12 +364,12 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
             </select>
           </div>
           {v.check === 'generic_http' && (
-            <div><Label required>Address to open</Label><Input value={v.checkUrl} onChange={(e) => set({ checkUrl: e.target.value })} placeholder="https://…" aria-label="Address to open" /></div>
+            <div data-field="checkUrl"><Label required>Address to open</Label><Input value={v.checkUrl} onChange={(e) => set({ checkUrl: e.target.value })} placeholder="https://…" aria-label="Address to open" error={errorAt('checkUrl')} />{addressLeftOut('checkUrl') && <span className="draft-hint">{ADDRESS_HINT}</span>}</div>
           )}
           {v.check === 'tcp_reachability' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div><Label required>Server</Label><Input value={v.checkHost} onChange={(e) => set({ checkHost: e.target.value })} placeholder="server.example.com" aria-label="Server" /></div>
-              <div><Label required>Port</Label><Input value={v.checkPort} onChange={(e) => set({ checkPort: e.target.value })} placeholder="443" aria-label="Port" /></div>
+              <div data-field="checkHost"><Label required>Server</Label><Input value={v.checkHost} onChange={(e) => set({ checkHost: e.target.value })} placeholder="server.example.com" aria-label="Server" error={errorAt('checkHost')} /></div>
+              <div data-field="checkPort"><Label required>Port</Label><Input value={v.checkPort} onChange={(e) => set({ checkPort: e.target.value })} placeholder="443" aria-label="Port" error={errorAt('checkPort')} /></div>
             </div>
           )}
         </>
@@ -325,9 +390,9 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
           {tracked && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div data-field="cost">
                   <Label>Cost per {per}</Label>
-                  <Input type="number" value={v.cost} onChange={(e) => set({ cost: e.target.value })} placeholder="e.g. 5.00" aria-label={`Cost per ${per}`} />
+                  <Input type="number" value={v.cost} onChange={(e) => set({ cost: e.target.value })} placeholder="e.g. 5.00" aria-label={`Cost per ${per}`} error={errorAt('cost')} />
                 </div>
                 <div>
                   <Label>Next renewal</Label>
@@ -369,9 +434,9 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
           )}
           {v.billing === 'once' && (
             <>
-              <div>
+              <div data-field="cost">
                 <Label>What you paid (optional)</Label>
-                <Input type="number" value={v.cost} onChange={(e) => set({ cost: e.target.value })} placeholder="e.g. 30.00" aria-label="What you paid" />
+                <Input type="number" value={v.cost} onChange={(e) => set({ cost: e.target.value })} placeholder="e.g. 30.00" aria-label="What you paid" error={errorAt('cost')} />
               </div>
               <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>A lifetime plan: it never expires, never warns, and is left out of the monthly and yearly totals. Its card says Lifetime.</p>
             </>
@@ -392,14 +457,15 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
           <div>
             <Label>Dashboard link</Label>
             <Input value={v.dashboardUrl} onChange={(e) => set({ dashboardUrl: e.target.value })} placeholder="Where you manage it, https://…" aria-label="Dashboard link" />
+            {addressLeftOut('dashboardUrl') && <span className="draft-hint">{ADDRESS_HINT}</span>}
           </div>
         </Fold>
       )}
 
-      {problem && <p className="text-sm" role="alert" style={{ color: 'var(--color-error)' }}>{problem}</p>}
+      {problem && !problem.at && <p className="text-sm" role="alert" style={{ color: 'var(--color-error)' }}>{problem.text}</p>}
 
       <div className="flex gap-3 pt-1">
-        <button type="button" onClick={onCancel} className="flex-1 py-3 text-sm font-medium rounded-xl transition-colors" style={{ background: 'var(--color-surface-hover)', color: 'var(--color-text)' }}>Cancel</button>
+        <button type="button" onClick={cancel} className="flex-1 py-3 text-sm font-medium rounded-xl transition-colors" style={{ background: 'var(--color-surface-hover)', color: 'var(--color-text)' }}>Cancel</button>
         <Button variant="primary" className="flex-1" onClick={submit} isLoading={saving}>{editing ? 'Save changes' : willCheck ? 'Add and test' : 'Add'}</Button>
       </div>
     </div>

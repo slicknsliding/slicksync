@@ -13,6 +13,7 @@
 // The v2 design shows the same pill in its AIOStreams tool tile; the Users
 // card keeps its History pill (AioHistoryPill).
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { HeartIcon } from '@heroicons/react/24/outline';
@@ -42,6 +43,8 @@ export function AioStreamsButton({ userId, name }: { userId: string; name: strin
   const history = useAioHistory(userId, seen.history);
 
   const close = () => { setAnchor(null); setSeen(NONE_SEEN); };
+  // Pages and cards → Back closes the open window.
+  useBackCloses(open, close);
   const place = () => {
     const r = button.current?.getBoundingClientRect();
     if (!r) return null;

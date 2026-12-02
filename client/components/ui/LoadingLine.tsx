@@ -8,6 +8,7 @@
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { fxOn } from '@/lib/effects';
+import { personSlidePending } from '@/lib/peopleOrder';
 
 const WAIT_MS = 500;
 const GIVE_UP_MS = 12000;
@@ -27,7 +28,8 @@ export function LoadingLine() {
     timers.current.forEach((t) => window.clearTimeout(t));
     timers.current = [];
     if (first.current) { first.current = false; return; }
-    if (!fxOn('loading')) return;
+    // Next and previous person slides the page across itself.
+    if (!fxOn('loading') || personSlidePending()) return;
     // Movement only: the page is fully there from its first frame.
     document.querySelector<HTMLElement>('[data-page-content]')?.animate?.(
       [{ transform: 'translateY(10px)' }, { transform: 'none' }],

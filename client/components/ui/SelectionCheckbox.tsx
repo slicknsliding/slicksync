@@ -6,9 +6,12 @@ import clsx from 'clsx';
 
 interface SelectionCheckboxProps {
   checked: boolean;
-  onChange?: () => void;
+  /** The click comes along, so Shift-click can pick a range. */
+  onChange?: (e: React.MouseEvent) => void;
   className?: string;
   visible?: boolean;
+  /** The card's id, for Shift-click to read the page's order (usePickToggle). */
+  pickId?: string;
 }
 
 export function SelectionCheckbox({
@@ -16,12 +19,14 @@ export function SelectionCheckbox({
   onChange,
   className = '',
   visible = true,
+  pickId,
 }: SelectionCheckboxProps) {
   return (
     <motion.button
+      data-pick-id={pickId}
       onClick={(e) => {
         e.stopPropagation();
-        onChange?.();
+        onChange?.(e);
       }}
       className={clsx(
         'relative w-6 h-6 rounded-lg flex items-center justify-center',

@@ -11,6 +11,7 @@
 // is remembered per address (this tab only) and gone back to once the page
 // has grown long enough, and the card that was opened is marked for a moment.
 
+import { windowStep } from '@/lib/backCloses';
 import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { noteCardClick, noteLeavingPerson, settleIntoCard } from '@/lib/cardGrow';
@@ -59,7 +60,8 @@ export function ScrollToTopOnNavigate() {
   useEffect(() => {
     try { window.history.scrollRestoration = 'manual'; } catch { /* old browser: its own attempt stays */ }
     // Leaving a person's page this way: where its top stood, for the trip back into their card.
-    const onPop = () => { fromHistory.current = true; noteLeavingPerson(); };
+    // A window closing on Back (or its entry passed over) is no trip between pages.
+    const onPop = (e: PopStateEvent) => { if (windowStep(e)) return; fromHistory.current = true; noteLeavingPerson(); };
     // Where the page is, remembered as it settles and at the click that leaves it.
     let timer = 0;
     const onScroll = () => {

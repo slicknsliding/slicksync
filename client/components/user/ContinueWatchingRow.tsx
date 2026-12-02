@@ -29,6 +29,7 @@ import { useCwFirst } from '@/lib/arrange';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { providerBadgeVariant, providerTypeLabel } from '@/lib/providers';
 import { cachedImageUrl } from '@/lib/posterUrl';
+import { useBarFill } from '@/lib/effects';
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
 import { availableApps, linksFor, rememberApp, resumeAppName, safeOpenUrl, type OpenTargets, type OpenWithAppId } from '@/lib/openWith';
 import { userContinueWatching, userOpenTargets, type ContinueWatchingCardData } from '@/lib/user-api';
@@ -112,6 +113,13 @@ function asBannerItem(c: ContinueWatchingCardData, userId: string): ContinueWatc
 }
 
 // List view: one row per title - picture, title, what's next, time left, app and the ... menu.
+/** The bar along the bottom of a List view picture (Effects and motion → Progress bars fill in). */
+function ListFill({ card, percent }: { card: ContinueWatchingCardData; percent: number }) {
+  const fill = useRef<HTMLSpanElement>(null);
+  useBarFill(fill, `cw-own:${card.showId}`);
+  return <span ref={fill} className="absolute left-0 bottom-0 h-1" style={{ width: `${Math.min(100, Math.max(3, percent))}%`, background: 'var(--color-progress, linear-gradient(90deg, var(--color-primary), var(--color-secondary)))' }} />;
+}
+
 const ListRow = memo(function ListRow({ card, menuOpen, onToggleMenu }: {
   card: ContinueWatchingCardData;
   menuOpen: boolean;
@@ -129,9 +137,7 @@ const ListRow = memo(function ListRow({ card, menuOpen, onToggleMenu }: {
           // eslint-disable-next-line @next/next/no-img-element
           <img src={cachedImageUrl(image, 185) || image} onError={onImageError} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
         )}
-        {card.resume && card.progressPercent != null && (
-          <span className="absolute left-0 bottom-0 h-1" style={{ width: `${Math.min(100, Math.max(3, card.progressPercent))}%`, background: 'var(--color-progress, linear-gradient(90deg, var(--color-primary), var(--color-secondary)))' }} />
-        )}
+        {card.resume && card.progressPercent != null && <ListFill card={card} percent={card.progressPercent} />}
       </span>
       <span className="flex-1 min-w-0">
         <span className="block text-sm font-semibold break-words" style={{ color: 'var(--color-text)' }}>{card.name}</span>

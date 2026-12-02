@@ -16,6 +16,7 @@
  * their own at the top: who they are, and everything they've been in.
  */
 
+import { RecentSearches } from '@/components/ui/RecentSearches';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, Fragment } from 'react';
 import { Header } from '@/components/layout/Header';
 import { useLayoutMode } from '@/lib/layout-mode';
@@ -993,6 +994,7 @@ export default function DiscoverPage() {
                   aria-label="Search"
                   className="flex-1 min-w-0 bg-transparent outline-none text-default text-base"
                 />
+                <RecentSearches inputRef={searchRef} page="discover" value={searchQuery} />
                 {searchQuery ? (
                   <button type="button" onClick={() => setSearchQuery('')} aria-label="Clear search" className="p-1 rounded-md text-muted hover:text-default">
                     <XMarkIcon className="w-4 h-4" />

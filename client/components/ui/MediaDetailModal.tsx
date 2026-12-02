@@ -1956,6 +1956,7 @@ export function MediaDetailModal({
                           castHoldStart(e, () => openCastMenu(member, el));
                         }}
                         onPointerMove={castHoldMove}
+                        data-hold={clickable ? '450' : undefined}
                         onPointerUp={castHoldEnd}
                         onPointerCancel={castHoldEnd}
                         onContextMenu={(e) => {

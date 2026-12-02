@@ -36,6 +36,7 @@ import { formatClock } from '@/components/ui/NowPlayingPosition';
 import { useArtworkFallback } from '@/lib/hooks/useArtworkFallback';
 import { useCardBackground, useCwProgress, useCwTime, useCwWho } from '@/lib/arrange';
 import { cachedImageUrl } from '@/lib/posterUrl';
+import { useBarFill } from '@/lib/effects';
 import { providerTypeLabel } from '@/lib/providers';
 import { ResumeMenuRows, ResumePicker, useResumeWithApp, type ResumeApps, type ResumeWithApp } from './ResumeWithApp';
 
@@ -134,6 +135,7 @@ function useCardMenu(wasDraggedRef: RefObject<boolean>, onMore?: (anchor: HTMLEl
     /** Swallows the click that follows a long press. */
     justOpened: () => { const o = opened.current; opened.current = false; return o; },
     handlers: {
+      'data-hold': '',
       // A tap that opens the menu (a person's Home) opens it where it landed too.
       onPointerDown: (e: React.PointerEvent) => pointAnchor(anchorRef.current, e),
       onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); if (!wasDraggedRef.current) { pointAnchor(anchorRef.current, e); setOpen(true); } },
@@ -171,9 +173,16 @@ function Who({ item, extra, onPicture, self, under }: { item: ContinueWatchingIt
 
 function ProgressBar({ item, onPicture, under }: { item: ContinueWatchingItem; onPicture: boolean; under?: boolean }) {
   if (!item.resume || item.progressPercent == null) return null;
+  return <ProgressFill item={item} onPicture={onPicture} under={under} />;
+}
+
+function ProgressFill({ item, onPicture, under }: { item: ContinueWatchingItem; onPicture: boolean; under?: boolean }) {
+  // Effects and motion → Progress bars fill in.
+  const fill = useRef<HTMLDivElement>(null);
+  useBarFill(fill, `cw:${item.userId}:${item.profileLabel ?? ''}:${item.showId}`);
   return (
     <div className={`h-1.5 rounded-full ${under ? '' : 'mt-1.5'}`} style={{ background: onPicture ? 'rgba(255,255,255,.18)' : 'var(--color-surface-hover)' }}>
-      <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(3, item.progressPercent))}%`, background: 'var(--color-progress, linear-gradient(90deg, var(--color-primary), var(--color-secondary)))' }} />
+      <div ref={fill} className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(3, item.progressPercent ?? 0))}%`, background: 'var(--color-progress, linear-gradient(90deg, var(--color-primary), var(--color-secondary)))' }} />
     </div>
   );
 }

@@ -34,7 +34,7 @@ test('the ten newer effects are in the list, each on by default and each once', 
     assert.equal(fx.EFFECTS.find((e) => e.id === id).on, true, `${id} is not on by default`)
   }
   assert.equal(new Set(ids).size, ids.length, 'an id is used twice')
-  assert.equal(ids.length, 33)
+  assert.equal(ids.length, 35)
   for (const e of fx.EFFECTS) {
     assert.ok(e.title.length > 2 && e.line.length > 10, `${e.id} needs its words`)
     assert.ok(!/[—–]/.test(e.title + e.line), `${e.id}: no dashes in the words`)

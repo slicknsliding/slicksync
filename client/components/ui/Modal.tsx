@@ -1,5 +1,6 @@
 'use client';
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Dialog, DialogPanel, DialogTitle, Transition, TransitionChild } from '@headlessui/react';
@@ -81,6 +82,8 @@ export function Modal({ isOpen, onClose, title, ariaLabel, description, size = '
   const isTV = useIsTV();
   const tvPanelRef = useRef<HTMLDivElement>(null);
   useTVModal(isTV && isOpen && !lightweight, tvPanelRef, onClose);
+  // Pages and cards → Back closes the open window.
+  useBackCloses(isOpen, onClose);
   // The library's own title element inside its shell; a plain heading in
   // the lightweight one, wired to the dialog by id for screen readers.
   const TitleTag: React.ElementType = lightweight ? 'h2' : DialogTitle;

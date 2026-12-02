@@ -2496,6 +2496,7 @@ function ActivityPageContent() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search users or content..."
                     className="w-64"
+                    recentKey="activity"
                   />
                   {selectedGroup && (
                     <Badge variant="secondary" className="pl-3 pr-1 py-1 flex items-center gap-2">
@@ -2835,6 +2836,7 @@ function ActivityPageContent() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search users or content..."
                     className="w-64"
+                    recentKey="activity"
                   />
 
                   {selectedGroup && (

@@ -1,5 +1,6 @@
 'use client';
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Dialog, DialogPanel } from '@headlessui/react';
@@ -23,6 +24,7 @@ import {
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { copyToClipboard } from '@/lib/clipboard';
+import { FieldNeed, useFieldNeed } from '@/components/ui/FieldNeed';
 
 // Create User Modal - Redesigned with premium aesthetic
 // Can also be used for reconnecting existing users
@@ -97,6 +99,10 @@ export function CreateUserModal({
   // --- Nuvio-specific state (kept separate from Stremio fields above) ---
   const [nuvioAuthMethod, setNuvioAuthMethod] = useState<'credentials' | 'oauth'>('oauth');
   const [nuvioEmail, setNuvioEmail] = useState('');
+  // Pages and cards → Go to the field that needs fixing: an empty box gets the cursor and the message.
+  const need = useFieldNeed<'email' | 'password' | 'authKey' | 'nuvioEmail' | 'nuvioPassword'>();
+  // Pages and cards → Back closes the open window.
+  useBackCloses(isOpen, onClose);
   const [nuvioPassword, setNuvioPassword] = useState('');
   const [nuvioPasswordVisible, setNuvioPasswordVisible] = useState(false);
   const [nuvioOauthStatus, setNuvioOauthStatus] = useState<'idle' | 'connecting' | 'waiting' | 'completed' | 'error'>('idle');
@@ -307,7 +313,7 @@ export function CreateUserModal({
     if (isReconnect) {
       // Reconnect mode - manual entry
       if (!email || !password) {
-        toast.error('Email and password are required');
+        if (!need.point(!email ? 'email' : 'password', !email ? 'Email is needed' : 'Password is needed')) toast.error('Email and password are required');
         return;
       }
       setIsSubmitting(true);
@@ -335,7 +341,7 @@ export function CreateUserModal({
       if (authMethod === 'authKey') {
         // Auth Key method
         if (!authKey.trim()) {
-          toast.error('Auth key is required');
+          if (!need.point('authKey', 'Auth key is needed')) toast.error('Auth key is required');
           setIsSubmitting(false);
           return;
         }
@@ -347,7 +353,7 @@ export function CreateUserModal({
       } else if (authMethod === 'credentials') {
         // Credentials method (email/password)
         if (!email.trim() || !password) {
-          toast.error('Email and password are required');
+          if (!need.point(!email.trim() ? 'email' : 'password', !email.trim() ? 'Email is needed' : 'Password is needed')) toast.error('Email and password are required');
           setIsSubmitting(false);
           return;
         }
@@ -460,7 +466,7 @@ export function CreateUserModal({
   // approved. An empty name is fine: the server takes the start of the email.
   const handleNuvioSubmit = async () => {
     if (!nuvioEmail.trim() || !nuvioPassword) {
-      toast.error('Email and password are required');
+      if (!need.point(!nuvioEmail.trim() ? 'nuvioEmail' : 'nuvioPassword', !nuvioEmail.trim() ? 'Email is needed' : 'Password is needed')) toast.error('Email and password are required');
       return;
     }
     setIsSubmitting(true);
@@ -481,7 +487,7 @@ export function CreateUserModal({
   const handleNuvioReconnect = async () => {
     if (!userId) return;
     if (!nuvioEmail.trim() || !nuvioPassword) {
-      toast.error('Email and password are required');
+      if (!need.point(!nuvioEmail.trim() ? 'nuvioEmail' : 'nuvioPassword', !nuvioEmail.trim() ? 'Email is needed' : 'Password is needed')) toast.error('Email and password are required');
       return;
     }
     setIsSubmitting(true);
@@ -909,6 +915,7 @@ export function CreateUserModal({
                                     Email <span style={{ color: 'var(--color-error)' }}>*</span>
                                   </label>
                                   <input
+                                    ref={need.bind('email')}
                                     type="email"
                                     placeholder={isReconnect ? "Enter Stremio email" : "Enter Stremio account email"}
                                     value={email}
@@ -920,6 +927,7 @@ export function CreateUserModal({
                                       color: 'var(--color-text)'
                                     }}
                                   />
+                                  <FieldNeed need={need} at="email" />
                                 </div>
 
                                 <div>
@@ -928,6 +936,7 @@ export function CreateUserModal({
                                   </label>
                                   <div className="relative">
                                     <input
+                                      ref={need.bind('password')}
                                       type={passwordVisible ? 'text' : 'password'}
                                       placeholder={isReconnect ? "Enter Stremio password" : "Enter password"}
                                       value={password}
@@ -941,6 +950,7 @@ export function CreateUserModal({
                                     />
                                     <PasswordToggleButton visible={passwordVisible} onToggle={() => setPasswordVisible((v) => !v)} />
                                   </div>
+                                  <FieldNeed need={need} at="password" />
                                 </div>
 
                                 {!isReconnect && (
@@ -967,6 +977,7 @@ export function CreateUserModal({
                                 </label>
                                 <div className="relative">
                                   <input
+                                    ref={need.bind('authKey')}
                                     type={authKeyVisible ? 'text' : 'password'}
                                     placeholder="Paste from Stremio settings"
                                     value={authKey}
@@ -980,6 +991,7 @@ export function CreateUserModal({
                                   />
                                   <PasswordToggleButton visible={authKeyVisible} onToggle={() => setAuthKeyVisible((v) => !v)} />
                                 </div>
+                                <FieldNeed need={need} at="authKey" />
                                 <p className="mt-2 text-xs" style={{ color: 'var(--color-text-subtle)' }}>
                                   Find this in Stremio → Settings → Account
                                 </p>
@@ -1099,6 +1111,7 @@ export function CreateUserModal({
                                   Email <span style={{ color: 'var(--color-error)' }}>*</span>
                                 </label>
                                 <input
+                                  ref={need.bind('nuvioEmail')}
                                   type="email"
                                   placeholder="Enter Nuvio account email"
                                   value={nuvioEmail}
@@ -1106,6 +1119,7 @@ export function CreateUserModal({
                                   className="w-full px-4 py-3 rounded-xl focus:outline-none"
                                   style={{ background: 'var(--color-surface-hover)', border: '1px solid var(--color-surface-border)', color: 'var(--color-text)' }}
                                 />
+                                <FieldNeed need={need} at="nuvioEmail" />
                               </div>
                               <div>
                                 <label className="block text-sm font-medium mb-2" style={{ color: 'var(--color-text-muted)' }}>
@@ -1113,6 +1127,7 @@ export function CreateUserModal({
                                 </label>
                                 <div className="relative">
                                   <input
+                                    ref={need.bind('nuvioPassword')}
                                     type={nuvioPasswordVisible ? 'text' : 'password'}
                                     placeholder="Enter password"
                                     value={nuvioPassword}
@@ -1122,6 +1137,7 @@ export function CreateUserModal({
                                   />
                                   <PasswordToggleButton visible={nuvioPasswordVisible} onToggle={() => setNuvioPasswordVisible((v) => !v)} />
                                 </div>
+                                <FieldNeed need={need} at="nuvioPassword" />
                               </div>
                             </div>
                             <div className="flex gap-3 mt-6">

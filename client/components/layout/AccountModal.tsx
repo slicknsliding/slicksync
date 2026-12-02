@@ -1,5 +1,6 @@
 'use client';
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -42,6 +43,8 @@ type ModalView =
  * Allows users to manage their auth methods (UUID/Stremio linking).
  */
 export function AccountModal({ isOpen, onClose, accountInfo, onAccountUpdated }: AccountModalProps) {
+  // Pages and cards → Back closes the open window.
+  useBackCloses(isOpen, onClose);
     const [mounted, setMounted] = useState(false);
     useEffect(() => {
         setMounted(true);

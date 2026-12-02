@@ -6,6 +6,7 @@ import { WizardBooksIcon } from '@/components/ui/icons/WizardBooksIcon';
 import { ResumeTourIcon } from '@/components/ui/icons/ResumeTourIcon';
 import { openCommandPalette } from '@/lib/commandPaletteBus';
 import { useIsTV } from '@/lib/hooks/useIsTV';
+import { slideOf, topbarBottom } from '@/lib/topbarTuck';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { AnchoredPopup } from '@/components/user/AnchoredPopup';
 import { ONBOARDING_STEP_TITLES } from '@/components/onboarding/OnboardingWizard';
@@ -141,9 +142,12 @@ export function TopbarActions({
     // links into a hamburger once scrolled, so its height genuinely
     // changes between the top of the page and everywhere else.
     const bar = document.querySelector('[data-nebula-topbar]');
+    // Where the bar is laid out, leaving out its slide when it tucks away on a
+    // phone: the pinned buttons slide with it by the same amount (globals.css).
     const floatTop = bar
-      ? bar.getBoundingClientRect().bottom + FLOAT_GAP
+      ? topbarBottom(bar) + FLOAT_GAP
       : FALLBACK_FLOAT_TOP;
+    const barSlide = bar ? slideOf(bar) : 0;
 
     // Every setState below is guarded on the value actually changing. This
     // runs on each scroll frame, and returning a fresh object each time
@@ -177,7 +181,7 @@ export function TopbarActions({
         });
       }
       const next = rr
-        ? { top: Math.round(rr.top + (rr.height - natural.height) / 2), right: Math.max(Math.round(viewW - edge), 0), docked: true, room }
+        ? { top: Math.round(rr.top - barSlide + (rr.height - natural.height) / 2), right: Math.max(Math.round(viewW - edge), 0), docked: true, room }
         : { top: floatTop, right: Math.max(viewW - natural.right, 0), docked: false, room };
       setSize((prev) =>
         prev && prev.width === natural.width && prev.height === natural.height
@@ -277,6 +281,8 @@ export function TopbarActions({
       className={`flex items-center ${floating ? (showFlag ? 'gap-1' : 'gap-2') : 'gap-0.5'}`}
       // Above the bar (z-30) so docked buttons show on it.
       style={pinned ? { position: 'fixed', top: pinned.top, right: pinned.right, zIndex: 35 } : undefined}
+      // Slides away with the top bar when it tucks on a phone (globals.css).
+      data-topbar-pinned={pinned ? '' : undefined}
     >
       {/* The same box as its two neighbours, in the accent color with a dot,
           so it reads as "something of yours is waiting here". data-tip, not

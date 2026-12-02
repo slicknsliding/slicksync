@@ -1,5 +1,8 @@
 'use client';
 
+import { useBackCloses } from '@/lib/hooks/useBackCloses';
+import { FieldNeed, useFieldNeed } from '@/components/ui/FieldNeed';
+import { usePickToggle } from '@/lib/hooks/usePickToggle';
 import { LoadError, EmptyState } from '@/components/ui/LoadState';
 import Head from 'next/head';
 import { useState, useCallback, useEffect, useMemo, useRef, Fragment } from 'react';
@@ -25,7 +28,10 @@ import { useSortableDragState } from '@/components/ui/DragSortable';
 import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import type { DragEndEvent } from '@dnd-kit/core';
 import { useVaultDrag } from '@/components/providers/VaultDragContext';
-import { usePageArrangement, usePageDesign, useSyncAllPreview } from '@/lib/arrange';
+import { helperOn } from '@/lib/effects';
+import { dropDraft, readDraft, useDraftSaver } from '@/lib/drafts';
+import { DraftBar } from '@/components/ui/DraftBar';
+import { useHelperOn, usePageArrangement, usePageDesign, useSyncAllPreview } from '@/lib/arrange';
 import { CardsSkeleton } from '@/components/ui/Skeleton';
 import { WorkLine } from '@/components/ui/WorkLine';
 import { SyncAllPreview, type SyncAllPerson } from '@/components/ui/SyncAllPreview';
@@ -259,17 +265,8 @@ export default function GroupsPage() {
   const v2Subtitle = `${groups.length} group${groups.length === 1 ? '' : 's'} · ${totalMembers} ${totalMembers === 1 ? 'person' : 'people'}`;
   const totalGroupAddons = groupsDisplay.reduce((sum, g) => sum + (g.addonCount || 0), 0);
 
-  const toggleSelect = useCallback((id: string) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
+  // One card, or with Shift a run of them (Pages and cards → Shift-click picks a range).
+  const toggleSelect = usePickToggle(setSelectedIds);
 
   const selectAll = useCallback(() => {
     setSelectedIds(new Set(filteredGroups.map(g => g.id)));
@@ -506,6 +503,7 @@ export default function GroupsPage() {
             value: searchQuery,
             onChange: (value) => setSearchQuery(value),
             placeholder: 'Search groups...',
+            recentKey: 'groups',
           }}
           primaryAction={(() => {
             const btn = (
@@ -579,7 +577,7 @@ export default function GroupsPage() {
                           <GroupCard
                             group={group}
                             isSelected={selectedIds.has(group.id)}
-                            onToggleSelect={() => toggleSelect(group.id)}
+                            onToggleSelect={(e) => toggleSelect(group.id, e)}
                             onDelete={() => askDelete(group, findLinkTo(`/groups/${group.id}`))}
                             onClone={() => setCloneTarget(group)}
                             onToggleStatus={(groupId, newStatus) => {
@@ -639,7 +637,7 @@ export default function GroupsPage() {
                             <SortableGroupRow
                               key={group.id}
                               id={group.id}
-                              onClick={() => toggleSelect(group.id)}
+                              onClick={(e) => toggleSelect(group.id, e)}
                               className={`transition-colors border-b border-default cursor-pointer ${selectedIds.has(group.id) ? 'bg-primary-muted' : 'row-hover'
                                 }`}
                             >
@@ -881,7 +879,7 @@ function SortableGroupWrapper({ id, children }: { id: string; children: (dragHan
 
 // List-view counterpart - renders its own dedicated handle cell. Same
 // pattern as Addons' SortableAddonRow / Users' SortableUserRow.
-function SortableGroupRow({ id, onClick, className, children }: { id: string; onClick?: () => void; className?: string; children: React.ReactNode }) {
+function SortableGroupRow({ id, onClick, className, children }: { id: string; onClick?: (e: React.MouseEvent) => void; className?: string; children: React.ReactNode }) {
   const { dragHandleProps, itemProps } = useSortableDragState(id);
   return (
     <motion.tr
@@ -892,6 +890,7 @@ function SortableGroupRow({ id, onClick, className, children }: { id: string; on
       style={itemProps.style}
       className={`${className || ''} ${itemProps.className}`}
       onClick={onClick}
+      data-pick-id={id}
     >
       <td className="pl-4 py-4 w-8" onClick={(e) => e.stopPropagation()}>
         <div {...dragHandleProps} className="p-1 rounded hover:bg-surface-hover cursor-grab active:cursor-grabbing inline-flex text-subtle hover:text-default" title="Drag to reorder">
@@ -919,7 +918,7 @@ function GroupCard({
   /** Its turn in a Sync All. */
   syncingNow?: boolean;
   isSelected: boolean;
-  onToggleSelect: () => void;
+  onToggleSelect: (e?: React.MouseEvent) => void;
   onDelete: () => void;
   onClone: () => void;
   onToggleStatus?: (groupId: string, newStatus: boolean) => void;
@@ -1064,6 +1063,7 @@ function GroupCard({
             <SelectionCheckbox
               checked={isSelected}
               onChange={onToggleSelect}
+              pickId={group.id}
             />
           </div>
         </div>
@@ -1115,6 +1115,8 @@ function GroupCard({
 }
 
 // Create Group Modal - Premium styled
+const GROUP_DRAFT = 'group-new';
+
 function CreateGroupModal({
   isOpen,
   onClose,
@@ -1124,9 +1126,32 @@ function CreateGroupModal({
 }) {
   const [isLoading, setIsLoading] = useState(false);
   const [name, setName] = useState('');
+  // Pages and cards → Go to the field that needs fixing.
+  const need = useFieldNeed<'name'>();
+  // Pages and cards → Back closes the open window.
+  useBackCloses(isOpen, onClose);
   const [description, setDescription] = useState('');
   const [selectedColorIndex, setSelectedColorIndex] = useState(0);
   const [showSuccess, setShowSuccess] = useState(false);
+
+  // Pages and cards → Half-filled windows come back.
+  const [restored, setRestored] = useState(false);
+  const draftsOn = useHelperOn('drafts');
+  // Opening puts back what was typed last time; closing forgets that it did.
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen);
+    const d = isOpen && helperOn('drafts') ? readDraft<{ name: string; description: string; colorIndex: number }>(GROUP_DRAFT) : null;
+    if (d) {
+      setName(d.name || '');
+      setDescription(d.description || '');
+      setSelectedColorIndex(d.colorIndex || 0);
+    }
+    setRestored(!!d);
+  }
+  const groupDraft = useMemo(() => ({ name, description, colorIndex: selectedColorIndex }), [name, description, selectedColorIndex]);
+  useDraftSaver(GROUP_DRAFT, isOpen && !showSuccess, groupDraft, (d) => !d.name.trim() && !d.description.trim(), draftsOn);
+  const startOver = () => { dropDraft(GROUP_DRAFT); setRestored(false); setName(''); setDescription(''); setSelectedColorIndex(0); };
 
   // Reset state when modal closes
   useEffect(() => {
@@ -1142,7 +1167,7 @@ function CreateGroupModal({
 
   const handleSubmit = async () => {
     if (!name.trim()) {
-      toast.error('Please enter a group name');
+      if (!need.point('name', 'Give the group a name')) toast.error('Please enter a group name');
       return;
     }
 
@@ -1153,6 +1178,7 @@ function CreateGroupModal({
         description: description.trim() || undefined,
         colorIndex: selectedColorIndex,
       } as any);
+      dropDraft(GROUP_DRAFT);
       setShowSuccess(true);
       setTimeout(() => {
         onClose();
@@ -1241,6 +1267,8 @@ function CreateGroupModal({
                           </p>
                         </div>
 
+                        {restored && <DraftBar onStartOver={startOver} />}
+
                         {/* Form */}
                         <div className="space-y-5">
                           <div>
@@ -1248,6 +1276,7 @@ function CreateGroupModal({
                               Group Name <span style={{ color: 'var(--color-error)' }}>*</span>
                             </label>
                             <input
+                              ref={need.bind('name')}
                               type="text"
                               placeholder="e.g., Family, Premium, Movies"
                               value={name}
@@ -1259,6 +1288,7 @@ function CreateGroupModal({
                                 color: 'var(--color-text)'
                               }}
                             />
+                            <FieldNeed need={need} at="name" />
                           </div>
 
                           <div>
@@ -1291,7 +1321,7 @@ function CreateGroupModal({
                         <div className="flex gap-3 mt-8">
                           <button
                             type="button"
-                            onClick={onClose}
+                            onClick={() => { dropDraft(GROUP_DRAFT); onClose(); }}
                             className="flex-1 py-3.5 text-sm font-medium rounded-xl transition-colors"
                             style={{
                               background: 'var(--color-subtle)',
@@ -1360,6 +1390,10 @@ function CloneGroupModal({
 }) {
   const [isLoading, setIsLoading] = useState(false);
   const [name, setName] = useState(`${group.name} (Copy)`);
+  // Pages and cards → Go to the field that needs fixing.
+  const need = useFieldNeed<'name'>();
+  // Pages and cards → Back closes the open window.
+  useBackCloses(isOpen, onClose);
   const [description, setDescription] = useState(group.description || '');
   const [selectedColorIndex, setSelectedColorIndex] = useState(0);
   const [includeUsers, setIncludeUsers] = useState(false);
@@ -1375,7 +1409,7 @@ function CloneGroupModal({
 
   const handleSubmit = async () => {
     if (!name.trim()) {
-      toast.error('Please enter a group name');
+      if (!need.point('name', 'Give the group a name')) toast.error('Please enter a group name');
       return;
     }
 
@@ -1475,6 +1509,7 @@ function CloneGroupModal({
                         Group Name <span style={{ color: 'var(--color-error)' }}>*</span>
                       </label>
                       <input
+                        ref={need.bind('name')}
                         type="text"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
@@ -1485,6 +1520,7 @@ function CloneGroupModal({
                           color: 'var(--color-text)'
                         }}
                       />
+                      <FieldNeed need={need} at="name" />
                     </div>
 
                     <div>

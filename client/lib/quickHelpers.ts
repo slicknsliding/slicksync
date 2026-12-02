@@ -11,11 +11,31 @@ export const HELPERS = [
   { id: 'rowtap', title: 'Tap anywhere on a setting', line: 'Tapping a setting’s name or its line flips its switch', on: true },
   { id: 'paste', title: 'Paste button in link and key fields', line: 'An empty link or key field gets a Paste button', on: true },
   { id: 'tabtitle', title: 'Sync progress in the tab name', line: 'While Sync All runs, the browser tab says how far along it is', on: true },
+  { id: 'back', title: 'Back closes the open window', line: 'With a window open, Back closes it and leaves you on the page. Back again goes to the page before', on: true },
+  { id: 'swipe', title: 'Swipe from the edge to go back', line: 'In the installed app on iPhone, swipe in from the left edge to go back. The page follows your finger', on: true },
+  { id: 'shiftrange', title: 'Shift-click picks a range', line: 'On a computer, click one card to pick it, then hold Shift and click another: every card between them is picked too', on: true },
+  { id: 'topbar', title: 'Top bar tucks away when you scroll', line: 'The top bar slides up out of sight when you scroll down a page and comes back as soon as you scroll up. On a computer, the pointer at the top edge brings it back too', on: true },
+  { id: 'firstfield', title: 'Go to the field that needs fixing', line: 'When something can’t be saved because a box is empty, the cursor goes to that box and the message shows right under it', on: true },
+  { id: 'recent', title: 'Recent searches', line: 'Tap into an empty search box and your last few searches on that page show under it. Tap one to search it again. Kept in this browser only', on: true },
+  { id: 'nextperson', title: 'Next and previous person', line: 'On a person’s page, arrows beside the bell go to the next or previous person in your Users order. On a computer ← and → do the same; on a phone, swipe sideways', on: true },
+  { id: 'drafts', title: 'Half-filled windows come back', line: 'Close an Add window by accident and it opens again with what you had typed, with Start over to clear it. Passwords and keys are never kept', on: true },
 ] as const;
 
 export type HelperId = typeof HELPERS[number]['id'];
 /** Only the helpers switched off are saved: `false`. */
 export type HelperChoices = Partial<Record<HelperId, false>>;
+
+/** Pages and cards → Top bar tucks away when you scroll: on phones and computers (the default), on phones only, or off. */
+export type TopbarWhere = 'both' | 'phones' | 'off';
+export function topbarWhere(saved: HelperChoices | undefined, where: 'phones' | undefined): TopbarWhere {
+  if (saved?.topbar === false) return 'off';
+  return where === 'phones' ? 'phones' : 'both';
+}
+
+/** Does the bar tuck on this screen? Wide screens only with Phones and computers. */
+export function topbarTucksHere(where: TopbarWhere, wide: boolean): boolean {
+  return where === 'both' || (where === 'phones' && !wide);
+}
 
 /** A saved choice, or the default (on). */
 export function helperChoice(saved: HelperChoices | undefined, id: HelperId): boolean {
@@ -95,4 +115,50 @@ export function countWord(n: number): string {
 /** The line under "Effects reset": how many switches went back on. */
 export function switchesBackOn(n: number): string {
   return `${countWord(n)} ${n === 1 ? 'switch' : 'switches'} went back on.`;
+}
+
+/**
+ * Shift-click: the ids from one card to another in the order the page shows
+ * them, both ends included. null when either one isn't on the page (filtered
+ * away since), so the click picks just the one card.
+ */
+export function pickRun(order: string[], from: string, to: string): string[] | null {
+  const ids = order.filter((x, i) => x && order.indexOf(x) === i);
+  const a = ids.indexOf(from);
+  const b = ids.indexOf(to);
+  if (a < 0 || b < 0) return null;
+  return a <= b ? ids.slice(a, b + 1) : ids.slice(b, a + 1);
+}
+
+/**
+ * Swipe from the edge to go back: letting go goes back once the page has come
+ * a third of the way across, or sooner with a quick flick that has come some
+ * way (speed in pixels a millisecond); otherwise it settles back.
+ */
+export function swipeBackGoes(dx: number, width: number, speed: number): boolean {
+  return dx >= width / 3 || (speed > 0.5 && dx > 40);
+}
+
+/** A person's page address, "/users/<id>", to the id; null for anything else. */
+export function personIdFromHref(href: string | null | undefined): string | null {
+  const m = /^\/users\/([^/?#]+)\/?$/.exec(href || '');
+  return m && m[1] !== 'new' ? decodeURIComponent(m[1]) : null;
+}
+
+/**
+ * Next and previous person: where one person sits in the Users order, and who
+ * is before and after them. No wrapping round: the first has no one before.
+ * null when they aren't in it (a page opened from somewhere else).
+ */
+export function personNeighbors(order: string[] | null | undefined, id: string): { index: number; total: number; prev: string | null; next: string | null } | null {
+  if (!order || order.length < 2) return null;
+  const i = order.indexOf(id);
+  if (i < 0) return null;
+  return { index: i, total: order.length, prev: i > 0 ? order[i - 1] : null, next: i < order.length - 1 ? order[i + 1] : null };
+}
+
+/** Which way a touch is going once it has come far enough to tell: sideways ('x'), up or down ('y'), or not yet (null). */
+export function swipeAxis(dx: number, dy: number, min = 10): 'x' | 'y' | null {
+  if (Math.abs(dx) < min && Math.abs(dy) < min) return null;
+  return Math.abs(dx) > Math.abs(dy) * 1.4 ? 'x' : 'y';
 }

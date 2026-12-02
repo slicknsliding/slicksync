@@ -13,6 +13,9 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import { SwipeToDismiss } from '@/components/ui/SwipeToDismiss';
 import { fxOn } from '@/lib/effects';
+import { Glide } from '@/components/ui/Glide';
+import { ChevronDownIcon } from '@heroicons/react/24/outline';
+import type { FoldEntry } from '@/lib/bellFold';
 
 // Clear: how many rows leave one after another (the rest go with the last), and how far apart.
 const SWEEP_ROWS = 8;
@@ -48,9 +51,14 @@ const TINT: Record<string, string> = {
 };
 
 export function NotificationsPanelV2({
-  items, icon, when, canOpen, swipe, tv = false, onOpen, onDismiss, onAccept, onReject, onMarkAll, onClear, onSettings, onActivity,
+  items, entries, openFolds, onToggleFold, onDismissMany, icon, when, canOpen, swipe, tv = false, onOpen, onDismiss, onAccept, onReject, onMarkAll, onClear, onSettings, onActivity,
 }: {
   items: BellItem[];
+  /** The list as drawn: a person's rows for one show folded into one (Settings → Notifications → One row per show). */
+  entries?: FoldEntry<BellItem>[];
+  openFolds?: Set<string>;
+  onToggleFold?: (id: string) => void;
+  onDismissMany?: (ids: string[]) => void;
   icon: (type: string) => ReactNode;
   when: (d: Date) => string;
   canOpen: (n: BellItem) => boolean;
@@ -87,8 +95,11 @@ export function NotificationsPanelV2({
 
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
-  const today = items.filter((n) => n.timestamp.getTime() >= startOfToday.getTime());
-  const earlier = items.filter((n) => n.timestamp.getTime() < startOfToday.getTime());
+  const drawn: FoldEntry<BellItem>[] = entries ?? items.map((item) => ({ kind: 'one', item }));
+  const at = (e: FoldEntry<BellItem>) => (e.kind === 'one' ? e.item.timestamp : e.timestamp).getTime();
+  const today = drawn.filter((e) => at(e) >= startOfToday.getTime());
+  const earlier = drawn.filter((e) => at(e) < startOfToday.getTime());
+  const entry = (e: FoldEntry<BellItem>) => (e.kind === 'one' ? row(e.item) : foldRow(e));
 
   const label = (t: string) => (
     <p className="text-[11.5px] font-semibold uppercase tracking-wider text-muted px-4 pt-2.5 pb-1.5">{t}</p>
@@ -159,6 +170,66 @@ export function NotificationsPanelV2({
     );
   };
 
+  // One row per show: the person's rows for one show as one row, its count
+  // and an arrow; pressing it shows each one, set in under it.
+  const foldRow = (f: Extract<FoldEntry<BellItem>, { kind: 'fold' }>) => {
+    const open = !!openFolds?.has(f.id);
+    const ids = f.items.map((n) => n.id);
+    const order = rowIndex++;
+    const tint = TINT.activity;
+    return (
+      <div key={f.id} className={sweeping ? 'fx-sweep' : undefined} style={sweeping ? { animationDelay: `${Math.min(order, SWEEP_ROWS) * SWEEP_STEP_MS}ms` } : undefined}>
+        <SwipeToDismiss enabled={swipe} onDismiss={() => onDismissMany?.(ids)} className="rounded-[14px]">
+          <div
+            data-mh-item=""
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            onClick={() => onToggleFold?.(f.id)}
+            onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); onToggleFold?.(f.id); } }}
+            className={`flex items-start gap-3 px-4 py-3 rounded-[14px] transition-colors duration-500 cursor-pointer ${f.read ? 'notif-read' : 'notif-lit'}${open ? ' bell-fold-open' : ''}`}
+          >
+            {f.poster ? (
+              <div className="w-9 h-[52px] rounded-lg overflow-hidden shrink-0 border border-default">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={f.poster} alt="" className="w-full h-full object-cover" onError={(e) => { (e.currentTarget.parentElement as HTMLElement | null)?.remove(); }} />
+              </div>
+            ) : (
+              <span className="shrink-0 flex items-center justify-center rounded-full" style={{ width: 34, height: 34, color: tint, background: `color-mix(in srgb, ${tint} 16%, transparent)` }} aria-hidden="true">
+                {icon('activity')}
+              </span>
+            )}
+            <div className="flex-1 min-w-0">
+              <div className="flex items-start gap-2">
+                <p className="text-sm font-semibold flex-1 min-w-0 line-clamp-3 break-words">{f.title}</p>
+                {!f.read && <span className="w-2 h-2 rounded-full shrink-0 mt-1.5" style={{ background: 'var(--color-primary)' }} aria-label="Unread" />}
+              </div>
+              <p className="text-[12.5px] text-muted mt-0.5 break-words">
+                {f.message} · {when(f.timestamp)}
+                <span className="bell-count" aria-label={`${f.items.length} notifications`}>{f.items.length}</span>
+                <ChevronDownIcon className="bell-chev w-3.5 h-3.5" aria-hidden="true" />
+              </p>
+            </div>
+            {!swipe && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onDismissMany?.(ids); }}
+                className="p-1 rounded-md shrink-0 text-subtle hover:text-default hover:bg-surface transition-colors"
+                aria-label={`Dismiss these ${f.items.length} notifications`}
+                title="Dismiss all of them"
+              >
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </SwipeToDismiss>
+        <Glide open={open}>
+          <div className="bell-sub flex flex-col gap-1.5 pt-1.5">{f.items.map(row)}</div>
+        </Glide>
+      </div>
+    );
+  };
+
   return (
     <div className="popup-panel max-h-[min(560px,80dvh)] flex flex-col overflow-hidden rounded-[22px] max-sm:rounded-b-none!">
       <div className="flex items-center gap-3 px-4 py-3.5 shrink-0">
@@ -183,8 +254,8 @@ export function NotificationsPanelV2({
           <EmptyState tight art="bell" title="No new notifications" line="New episodes, sync results and alerts land here." />
         ) : (
           <>
-            {today.length > 0 && <>{label('Today')}<div className="flex flex-col gap-1.5 px-1.5 pb-1.5">{today.map(row)}</div></>}
-            {earlier.length > 0 && <>{label('Earlier')}<div className="flex flex-col gap-1.5 px-1.5 pb-1.5">{earlier.map(row)}</div></>}
+            {today.length > 0 && <>{label('Today')}<div className="flex flex-col gap-1.5 px-1.5 pb-1.5">{today.map(entry)}</div></>}
+            {earlier.length > 0 && <>{label('Earlier')}<div className="flex flex-col gap-1.5 px-1.5 pb-1.5">{earlier.map(entry)}</div></>}
           </>
         )}
       </div>

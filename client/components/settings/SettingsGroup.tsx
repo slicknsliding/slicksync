@@ -3,6 +3,7 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { ChevronRightIcon, SparklesIcon, Bars3Icon, PlayIcon, RectangleStackIcon, CursorArrowRaysIcon } from '@heroicons/react/24/outline';
 import { EFFECTS } from '@/lib/effects';
+import { HELPERS } from '@/lib/quickHelpers';
 import { arrangeMenu } from '@/lib/adminMenu';
 import { useDensity, useEffectChoices, useMenuArrangement, useMotionChoice, useNowPlayingProgress, useNowPlayingWho } from '@/lib/arrange';
 import { useMenuHighlight } from '@/lib/menuHighlight';
@@ -112,10 +113,14 @@ export function WatchGroup({ v2, children }: GroupProps) {
   );
 }
 
+// Density, Fold arrows, Tap a name to fold, Start page, Vault opens on, Keep each page's
+// filter, Preview before Sync All, Peek at a person, Grid or list, and the helpers.
+const PAGES_ROWS = 9 + HELPERS.length;
+
 export function PagesGroup({ v2, grid, children }: GroupProps & { grid: boolean }) {
   const { density } = useDensity();
   return (
-    <SettingsGroup id="pages" v2={v2} icon={<RectangleStackIcon className="w-5 h-5" />} title="Pages and cards" summary={`${density === 'compact' ? 'Compact' : 'Comfortable'} · ${grid ? 'grid' : 'list'}`} count={12}>
+    <SettingsGroup id="pages" v2={v2} icon={<RectangleStackIcon className="w-5 h-5" />} title="Pages and cards" summary={`${density === 'compact' ? 'Compact' : 'Comfortable'} · ${grid ? 'grid' : 'list'}`} count={PAGES_ROWS}>
       {children}
     </SettingsGroup>
   );
