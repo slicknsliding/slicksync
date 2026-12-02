@@ -1,5 +1,26 @@
 [
   {
+    "version": "1.112.0",
+    "date": "2026-12-02",
+    "title": "1.112.0 - Next and previous person, one bell row per show, windows that come back, Back closes windows, recent searches, and a top bar that tucks away",
+    "features": [
+      "Next and previous person: on a person’s page, a small “2 of 10” pill beside the bell goes to the person before or after, in the order the Users page showed them. Resting on an arrow says who is next. On a computer, ← and → do the same; on a phone, swipe sideways across the page and it follows your finger. The pill shows when you came from Users.",
+      "One bell row per show: one person’s watching of one show, close together, folds into a single row such as “Maya is watching Severance · S2E5 to S2E7” with how many rows it holds. Press it to see each one, or clear them all at once. It works the same for Stremio, Nuvio, Jellyfin and AIOStreams, older rows fold too, and Settings → Notifications → One row per show turns it off.",
+      "Half-filled windows come back: close New group, New invitation or the Vault’s Add window by accident and it opens again with what you had typed, under “Picked up where you left off” with Start over. Passwords, keys, UUIDs and addresses with a key or login in them are never kept, and their boxes say so. Cancel or saving forgets it.",
+      "Edit User Details has quick picks above the date: 7 days, 30 days, 90 days, 1 year or Lifetime.",
+      "Back closes the open window: with a window, pop-up or the phone menu open, Back closes it and leaves you on the page. Back again goes to the page before, and a window closed another way is passed over.",
+      "Recent searches: tap into an empty search box and your last few searches on that page show under it, on Users, Groups, Addons, Activity, the Vault and Discover. Tap one to search it again, or Clear. Kept in this browser only.",
+      "The top bar tucks away when you scroll down and comes back as soon as you scroll up. On a computer, the pointer at the top edge brings it back too. Choose Phones and computers, Phones only, or Off.",
+      "Shift-click picks a range on Users, Groups, Addons and Invitations: click one card, hold Shift and click another, and every card between them is picked, in the order the page shows them.",
+      "Go to the field that needs fixing: when something can’t be saved because a box is empty, the cursor goes to that box and the message shows right under it (Add user, New group, the Vault, the Jellyfin sign-in and the Nuvio address in Settings).",
+      "In the installed app on iPhone, swipe in from the left edge to go back; the page follows your finger, and with a window open the swipe closes it.",
+      "New effects: Continue Watching progress bars grow to where they stopped the first time they come into view, tab counts roll to their new number, and on a phone a small ring fills around your finger while you hold a card. Each has its own switch and follows Reduced motion; the helpers above each have a switch under Pages and cards."
+    ],
+    "bugFixes": [
+      "A sign-in its app keeps refusing (Reconnect needed) is no longer asked every few minutes for days: after the first hour it is asked once an hour, and right away again once new sign-in details are saved. Stremio, Nuvio, Jellyfin and AIOStreams sign-ins alike."
+    ]
+  },
+  {
     "version": "1.111.1",
     "date": "2026-11-30",
     "title": "1.111.1 - New effects with a switch each, small helpers with Undo, the Vault opens on See all, one person per AIOStreams configuration, and Remux servers",
