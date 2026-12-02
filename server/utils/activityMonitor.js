@@ -246,6 +246,12 @@ async function readAccountActivity(prisma, accountId, decrypt, getAccountId, onl
         return libraryOnce.get(user.id)
       }
       const fetchLibraryForUser = async (user) => {
+        // A sign-in rejected for over an hour is asked hourly, not every pass (utils/deadSignInBackoff.js).
+        // A read asked for by one person always asks.
+        if (!onlyUserId && require('./deadSignInBackoff').shouldSkipLiveRead(user)) {
+          heartbeat('getLibraryForUser:rejected_backoff', { userId: user.id })
+          return getCachedLibrary(accountId, user, { allowLegacyEmailFile: canUseLegacyCache(user) }) || []
+        }
         try {
           const mockReq = { appAccountId: accountId }
           const provider = createProvider(user, { decrypt: (t) => decrypt(t, mockReq), req: mockReq })

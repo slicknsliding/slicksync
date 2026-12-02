@@ -14,12 +14,14 @@ import { flushSync } from 'react-dom';
 import { ChevronLeftIcon, ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline';
 import { Button, Input, ToggleSwitch } from '@/components/ui';
 import { Glide } from '@/components/ui/Glide';
-import { useFirstFieldOn } from '@/lib/arrange';
-import { goToField } from '@/lib/effects';
+import { useFirstFieldOn, useHelperOn } from '@/lib/arrange';
+import { goToField, helperOn } from '@/lib/effects';
+import { dropDraft, readDraft, useDraftSaver } from '@/lib/drafts';
+import { DraftBar } from '@/components/ui/DraftBar';
 import type { VaultEntry, VaultTestType } from '@/lib/api';
 import type { ProblemAt } from '@/lib/vaultKinds';
 import {
-  AUTO_DATE_SOURCES, KINDS, datedByService, formOf, fromEntry, kindOf, problemOf, splitPasted, startValues, testTypeOf, toPayload,
+  AUTO_DATE_SOURCES, EMPTY_VALUES, KINDS, datedByService, formOf, fromEntry, kindOf, problemOf, splitPasted, startValues, testTypeOf, toPayload,
   type Billing, type FieldDef, type FieldKey, type KindDef, type VaultFormValues, type VaultPayload,
 } from '@/lib/vaultKinds';
 
@@ -77,6 +79,18 @@ function Fold({ title, summary, open, onToggle, children }: { title: string; sum
   );
 }
 
+const VAULT_DRAFT = 'vault-add';
+
+// An address with a login or a key in it (user:pass@host, ?apikey=…).
+const HOLDS_SECRET = /\/\/[^/?#]*@|[?&#][^=]*(key|token|pass|secret|auth|uuid)[^=]*=/i;
+
+/** What a Vault draft may keep: never the password, key or note, the UUID, or an address with a login or key in it. */
+function keepable(v: VaultFormValues): VaultFormValues {
+  const out = { ...v, secret: '', uuid: '' };
+  for (const k of ['url', 'checkUrl', 'aiBaseUrl', 'dashboardUrl'] as const) if (HOLDS_SECRET.test(out[k])) out[k] = '';
+  return out;
+}
+
 export function VaultEntryForm({ editing, startWith, currency, planOffer, arrivedViaAlert, saving, onCancel, onSubmit, onRevealSecret }: {
   /** The entry being edited, with its details (api.getVaultEntry); null when adding. */
   editing: VaultEntry | null;
@@ -94,7 +108,16 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
   /** Editing: fetch the secret on file, for the eye in the box. */
   onRevealSecret?: () => Promise<string | null>;
 }) {
-  const [v, setV] = useState<VaultFormValues | null>(() => (editing ? fromEntry(editing) : startWith ?? null));
+  // Pages and cards → Half-filled windows come back: adding opens with what was typed last time, if it was closed by accident.
+  const adding = !editing && !startWith;
+  const [kept] = useState<VaultFormValues | null>(() => (adding && helperOn('drafts') ? readDraft<VaultFormValues>(VAULT_DRAFT) : null));
+  const [restored, setRestored] = useState(!!kept);
+  const draftsOn = useHelperOn('drafts');
+  const [v, setV] = useState<VaultFormValues | null>(() => (editing ? fromEntry(editing) : startWith ?? (kept ? { ...EMPTY_VALUES, ...kept } : null)));
+  const draft = useMemo(() => (v ? keepable(v) : null), [v]);
+  useDraftSaver(VAULT_DRAFT, adding, draft, (d) => !d || JSON.stringify(d) === JSON.stringify(keepable(startValues(d.kind, d.form))), draftsOn);
+  const startOver = () => { dropDraft(VAULT_DRAFT); setRestored(false); setProblem(null); setPastedNote(null); setV(null); };
+  const cancel = () => { if (adding) dropDraft(VAULT_DRAFT); onCancel(); };
   const [open, setOpen] = useState<{ billing: boolean; more: boolean }>({ billing: false, more: false });
   // What stops it being saved, and the box it is about: null there when the message goes down by the buttons.
   const [problem, setProblem] = useState<{ text: string; at: ProblemAt | null } | null>(null);
@@ -225,6 +248,7 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
         {box}
         {(f.type === 'pick' || f.type === 'note') && errorAt(f.key) && <p className="mt-2 text-sm text-error" role="alert">{errorAt(f.key)}</p>}
         {f.hint && <p className="text-xs mt-1.5" style={{ color: 'var(--color-text-muted)' }}>{f.hint}</p>}
+        {restored && (f.type === 'secret' || f.type === 'note') && !String(value) && <span className="draft-hint">Passwords and keys are never kept: type it again.</span>}
         {f.key === 'url' && pastedNote && <p className="text-xs mt-1.5" style={{ color: 'var(--color-secondary)' }}>{pastedNote}</p>}
       </div>
     );
@@ -251,7 +275,7 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
 
   const submit = () => {
     const what = problemOf(v, { editing: !!editing, wasEmpty });
-    if (!what) { onSubmit(toPayload(v), { test: !editing && willCheck }); return; }
+    if (!what) { if (adding) dropDraft(VAULT_DRAFT); onSubmit(toPayload(v), { test: !editing && willCheck }); return; }
     // Pages and cards → Go to the field that needs fixing: drawn at once (a
     // folded Billing opens), so the cursor goes in while the press that asked
     // still counts - a phone only opens its keyboard then.
@@ -277,6 +301,8 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
         <KindMark kind={kind} />
         <h2 className="text-xl font-semibold font-display text-default min-w-0 break-words">{kind.title}</h2>
       </div>
+
+      {restored && <DraftBar onStartOver={startOver} />}
 
       {arrivedViaAlert && v.dashboardUrl && (
         <button
@@ -419,7 +445,7 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
       {problem && !problem.at && <p className="text-sm" role="alert" style={{ color: 'var(--color-error)' }}>{problem.text}</p>}
 
       <div className="flex gap-3 pt-1">
-        <button type="button" onClick={onCancel} className="flex-1 py-3 text-sm font-medium rounded-xl transition-colors" style={{ background: 'var(--color-surface-hover)', color: 'var(--color-text)' }}>Cancel</button>
+        <button type="button" onClick={cancel} className="flex-1 py-3 text-sm font-medium rounded-xl transition-colors" style={{ background: 'var(--color-surface-hover)', color: 'var(--color-text)' }}>Cancel</button>
         <Button variant="primary" className="flex-1" onClick={submit} isLoading={saving}>{editing ? 'Save changes' : willCheck ? 'Add and test' : 'Add'}</Button>
       </div>
     </div>

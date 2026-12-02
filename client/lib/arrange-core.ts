@@ -85,6 +85,8 @@ export type Arrangement = {
   syncPreview?: false;
   /** Peek at a person (Users, with a mouse): false when switched off; on otherwise. */
   peek?: false;
+  /** Settings → Notifications → One row per show: false when switched off; on otherwise. */
+  bellFold?: false;
   /** The helpers under Pages and cards (clear button, tap a setting, paste button, tab name): only the ones switched off, as `false`. */
   helpers?: Partial<Record<string, false>>;
   /** A page's kept filter, per page. */

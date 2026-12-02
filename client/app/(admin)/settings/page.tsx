@@ -22,6 +22,7 @@ import { WatchTrackingSettings } from '@/components/settings/WatchTrackingSettin
 import { isBeginnerMode, setBeginnerMode as setBeginnerModePref } from '@/lib/beginnerMode';
 import { AvatarPickerModal } from '@/components/modals/AvatarPickerModal';
 import { PushNotificationToggle } from '@/components/ui/PushNotificationToggle';
+import { BellFoldSetting } from '@/components/settings/BellFoldSetting';
 import { NotificationSound } from '@/components/settings/NotificationSound';
 import { SETTINGS_INDEX } from '@/lib/settingsIndex';
 import { ThemesPanel } from '@/components/settings/ThemesPanel';
@@ -1588,6 +1589,10 @@ export default function SettingsPage() {
 
               <div className="pt-4 border-t border-default">
                 <NotificationSound />
+              </div>
+
+              <div className="pt-4 border-t border-default">
+                <BellFoldSetting />
               </div>
 
               <div className="pt-4 border-t border-default">

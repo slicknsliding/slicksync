@@ -17,6 +17,8 @@ export const HELPERS = [
   { id: 'topbar', title: 'Top bar tucks away when you scroll', line: 'The top bar slides up out of sight when you scroll down a page and comes back as soon as you scroll up. On a computer, the pointer at the top edge brings it back too', on: true },
   { id: 'firstfield', title: 'Go to the field that needs fixing', line: 'When something can’t be saved because a box is empty, the cursor goes to that box and the message shows right under it', on: true },
   { id: 'recent', title: 'Recent searches', line: 'Tap into an empty search box and your last few searches on that page show under it. Tap one to search it again. Kept in this browser only', on: true },
+  { id: 'nextperson', title: 'Next and previous person', line: 'On a person’s page, arrows beside the bell go to the next or previous person in your Users order. On a computer ← and → do the same; on a phone, swipe sideways', on: true },
+  { id: 'drafts', title: 'Half-filled windows come back', line: 'Close an Add window by accident and it opens again with what you had typed, with Start over to clear it. Passwords and keys are never kept', on: true },
 ] as const;
 
 export type HelperId = typeof HELPERS[number]['id'];
@@ -135,4 +137,28 @@ export function pickRun(order: string[], from: string, to: string): string[] | n
  */
 export function swipeBackGoes(dx: number, width: number, speed: number): boolean {
   return dx >= width / 3 || (speed > 0.5 && dx > 40);
+}
+
+/** A person's page address, "/users/<id>", to the id; null for anything else. */
+export function personIdFromHref(href: string | null | undefined): string | null {
+  const m = /^\/users\/([^/?#]+)\/?$/.exec(href || '');
+  return m && m[1] !== 'new' ? decodeURIComponent(m[1]) : null;
+}
+
+/**
+ * Next and previous person: where one person sits in the Users order, and who
+ * is before and after them. No wrapping round: the first has no one before.
+ * null when they aren't in it (a page opened from somewhere else).
+ */
+export function personNeighbors(order: string[] | null | undefined, id: string): { index: number; total: number; prev: string | null; next: string | null } | null {
+  if (!order || order.length < 2) return null;
+  const i = order.indexOf(id);
+  if (i < 0) return null;
+  return { index: i, total: order.length, prev: i > 0 ? order[i - 1] : null, next: i < order.length - 1 ? order[i + 1] : null };
+}
+
+/** Which way a touch is going once it has come far enough to tell: sideways ('x'), up or down ('y'), or not yet (null). */
+export function swipeAxis(dx: number, dy: number, min = 10): 'x' | 'y' | null {
+  if (Math.abs(dx) < min && Math.abs(dy) < min) return null;
+  return Math.abs(dx) > Math.abs(dy) * 1.4 ? 'x' : 'y';
 }

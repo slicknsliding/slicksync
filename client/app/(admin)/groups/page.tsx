@@ -28,7 +28,10 @@ import { useSortableDragState } from '@/components/ui/DragSortable';
 import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import type { DragEndEvent } from '@dnd-kit/core';
 import { useVaultDrag } from '@/components/providers/VaultDragContext';
-import { usePageArrangement, usePageDesign, useSyncAllPreview } from '@/lib/arrange';
+import { helperOn } from '@/lib/effects';
+import { dropDraft, readDraft, useDraftSaver } from '@/lib/drafts';
+import { DraftBar } from '@/components/ui/DraftBar';
+import { useHelperOn, usePageArrangement, usePageDesign, useSyncAllPreview } from '@/lib/arrange';
 import { CardsSkeleton } from '@/components/ui/Skeleton';
 import { WorkLine } from '@/components/ui/WorkLine';
 import { SyncAllPreview, type SyncAllPerson } from '@/components/ui/SyncAllPreview';
@@ -1112,6 +1115,8 @@ function GroupCard({
 }
 
 // Create Group Modal - Premium styled
+const GROUP_DRAFT = 'group-new';
+
 function CreateGroupModal({
   isOpen,
   onClose,
@@ -1128,6 +1133,25 @@ function CreateGroupModal({
   const [description, setDescription] = useState('');
   const [selectedColorIndex, setSelectedColorIndex] = useState(0);
   const [showSuccess, setShowSuccess] = useState(false);
+
+  // Pages and cards → Half-filled windows come back.
+  const [restored, setRestored] = useState(false);
+  const draftsOn = useHelperOn('drafts');
+  // Opening puts back what was typed last time; closing forgets that it did.
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen);
+    const d = isOpen && helperOn('drafts') ? readDraft<{ name: string; description: string; colorIndex: number }>(GROUP_DRAFT) : null;
+    if (d) {
+      setName(d.name || '');
+      setDescription(d.description || '');
+      setSelectedColorIndex(d.colorIndex || 0);
+    }
+    setRestored(!!d);
+  }
+  const groupDraft = useMemo(() => ({ name, description, colorIndex: selectedColorIndex }), [name, description, selectedColorIndex]);
+  useDraftSaver(GROUP_DRAFT, isOpen && !showSuccess, groupDraft, (d) => !d.name.trim() && !d.description.trim(), draftsOn);
+  const startOver = () => { dropDraft(GROUP_DRAFT); setRestored(false); setName(''); setDescription(''); setSelectedColorIndex(0); };
 
   // Reset state when modal closes
   useEffect(() => {
@@ -1154,6 +1178,7 @@ function CreateGroupModal({
         description: description.trim() || undefined,
         colorIndex: selectedColorIndex,
       } as any);
+      dropDraft(GROUP_DRAFT);
       setShowSuccess(true);
       setTimeout(() => {
         onClose();
@@ -1242,6 +1267,8 @@ function CreateGroupModal({
                           </p>
                         </div>
 
+                        {restored && <DraftBar onStartOver={startOver} />}
+
                         {/* Form */}
                         <div className="space-y-5">
                           <div>
@@ -1294,7 +1321,7 @@ function CreateGroupModal({
                         <div className="flex gap-3 mt-8">
                           <button
                             type="button"
-                            onClick={onClose}
+                            onClick={() => { dropDraft(GROUP_DRAFT); onClose(); }}
                             className="flex-1 py-3.5 text-sm font-medium rounded-xl transition-colors"
                             style={{
                               background: 'var(--color-subtle)',

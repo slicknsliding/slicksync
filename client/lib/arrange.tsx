@@ -644,6 +644,20 @@ export function useNotifySound() {
   return { sound, setSound };
 }
 
+/** Settings → Notifications → One row per show: a person's rows for one show fold into one. On unless switched off. */
+export function useBellFold() {
+  const { arrangement, update } = useArrangement();
+  const on = arrangement.bellFold !== false;
+  const setOn = useCallback((v: boolean) => {
+    update((prev) => {
+      const out: Arrangement = { ...prev };
+      if (v) delete out.bellFold; else out.bellFold = false;
+      return out;
+    });
+  }, [update]);
+  return { on, setOn };
+}
+
 /** Now Playing: who is watching under the picture (the default) or on it. */
 export function useNowPlayingWho() {
   const { arrangement, update } = useArrangement();

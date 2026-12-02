@@ -55,6 +55,7 @@ import { useArriveOnce, useWarmOnRest } from '@/lib/hooks/useListTouches';
 import { V2SelectButton } from '@/components/v2/V2Bits';
 import { ArrangeBar, ArrangeButton, HiddenTray } from '@/components/ui/Arrange';
 import { PeopleV2, NO_GROUP_KEY, type V2Group, type V2Person } from '@/components/v2/PeopleV2';
+import { peopleInOrder, rememberPeopleOrder } from '@/lib/peopleOrder';
 import { PersonPeek, type PeekPerson, type PeekPlaying } from '@/components/user/PersonPeek';
 import { SwipeActions } from '@/components/ui/SwipeActions';
 import { WorkLine } from '@/components/ui/WorkLine';
@@ -722,6 +723,12 @@ export default function UsersPage() {
 
   // Peek at a person (components/user/PersonPeek): what its small card shows.
   const peekPeople = useMemo(() => new Map<string, PeekPerson>(filteredUsers.map((u) => [u.id, { id: u.id, name: u.name || '', app: providerLabel(u), lastSeen: u.lastSeen, watched: formatWatchTime(u.watchTime), canSync: hasAddonList(u) && !u.providerConnectionError }])), [filteredUsers]);
+  // Pages and cards → Next and previous person: pressing anywhere on the list
+  // notes the order it shows its people in, for the arrows on a person's page.
+  const notePeopleOrder = useCallback((e: React.PointerEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
+    if ('key' in e && e.key !== 'Enter' && e.key !== ' ') return;
+    rememberPeopleOrder(peopleInOrder(e.currentTarget), Object.fromEntries(filteredUsers.map((u) => [u.id, u.name || ''])));
+  }, [filteredUsers]);
   const peekPlaying = useMemo(() => {
     const m = new Map<string, PeekPlaying>();
     for (const np of nowPlaying) {
@@ -941,7 +948,7 @@ export default function UsersPage() {
         ) : error ? (
           <LoadError what="your users" error={error} />
         ) : (
-          <>
+          <div className="contents" data-people-list="" onPointerDownCapture={notePeopleOrder} onKeyDownCapture={notePeopleOrder}>
             {/* Users grid/list - v2 groups people by their group instead. */}
             <PersonPeek people={peekPeople} playing={peekPlaying} onSync={peekSync} />
             {v2 ? (
@@ -1258,7 +1265,7 @@ export default function UsersPage() {
                 />
               </motion.div>
             )}
-          </>
+          </div>
         )}
         </HighlightQuery>
         </div>

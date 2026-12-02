@@ -11,6 +11,7 @@ import { useTheme } from '@/lib/theme';
 import Link from 'next/link';
 import { Header, Breadcrumbs } from '@/components/layout/Header';
 import { NebulaPageHeading } from '@/components/layout/NebulaTopbar';
+import { PeopleNav } from '@/components/user/PeopleNav';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { usePageArrangement, usePageDesign } from '@/lib/arrange';
 import { showPersonDeletedWithUndo } from '@/components/ui/undoToast';
@@ -84,7 +85,7 @@ import {
 import { DragEndEvent } from '@dnd-kit/core';
 import { arrayMove } from '@dnd-kit/sortable';
 import { DraggableList } from '@/components/ui/DragSortable';
-import { format } from 'date-fns';
+import { addDays, format } from 'date-fns';
 import dynamic from 'next/dynamic';
 import { ScrollRow } from '@/components/ui/ScrollRow';
 import { CHART_TOOLTIP_STYLE, CHART_TOOLTIP_LABEL_STYLE } from '@/lib/chartTooltip';
@@ -2797,6 +2798,9 @@ export default function UserDetailPage() {
     </div>
   ) : detailActions;
 
+  // Pages and cards → Next and previous person: the pill beside the bell, ← and →, a sideways swipe.
+  const peopleNav = isTV ? null : <PeopleNav id={params.id as string} readyId={isLoading ? null : user?.id} />;
+
   return (
     <Wrapper>
       {layoutMode !== 'nebula' && (
@@ -2810,7 +2814,7 @@ export default function UserDetailPage() {
               className="text-xl font-semibold"
             />
           }
-          actions={headerActions}
+          actions={<div className="flex items-center gap-3 flex-wrap justify-end">{peopleNav}{headerActions}</div>}
         />
       )}
 
@@ -2821,6 +2825,7 @@ export default function UserDetailPage() {
           title={v2 ? 'Users' : isLoading ? 'Loading...' : (user?.username || user?.name || 'User')}
           subtitle={v2 ? undefined : 'Users'}
           actions={headerActions}
+          trailing={peopleNav}
         />
       )}
         {/* Loading state */}
@@ -3209,6 +3214,15 @@ function SimklLinkModal({
 }
 
 // Edit User Details Modal
+// Edit User Details → Membership Expiration: the lengths a new invitation offers, but 1 day (they fit one line on a computer).
+const MEMBERSHIP_PICKS = [
+  { label: '7 days', days: 7 },
+  { label: '30 days', days: 30 },
+  { label: '90 days', days: 90 },
+  { label: '1 year', days: 365 },
+  { label: 'Lifetime', days: 0 },
+];
+
 function EditUserDetailsModal({
   isOpen,
   onClose,
@@ -3227,6 +3241,9 @@ function EditUserDetailsModal({
   const [groupId, setGroupId] = useState(user.groupIds?.[0] || user.groupId || '');
   const [expiresAt, setExpiresAt] = useState(user.expiresAt ? format(new Date(user.expiresAt), "yyyy-MM-dd'T'HH:mm") : '');
   const [isLoading, setIsLoading] = useState(false);
+  // The quick pick last pressed, and the date it gave: it stays lit until the date is changed by hand.
+  const [picked, setPicked] = useState<number | null>(null);
+  const [pickedAt, setPickedAt] = useState('');
 
   // Update local state when user prop changes
   useEffect(() => {
@@ -3285,6 +3302,26 @@ function EditUserDetailsModal({
         {/* ExpiresAt */}
         <div>
           <label className="block text-sm font-medium mb-2 text-default">Membership Expiration</label>
+          {/* Quick picks, the same lengths as a new invitation's, counted from now. */}
+          <div className="flex flex-wrap gap-2 mb-2.5" role="group" aria-label="Quick picks">
+            {MEMBERSHIP_PICKS.map((p) => {
+              const on = p.days === 0 ? !expiresAt : picked === p.days && expiresAt === pickedAt;
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    const at = p.days === 0 ? '' : format(addDays(new Date(), p.days), "yyyy-MM-dd'T'HH:mm");
+                    setPicked(p.days); setPickedAt(at); setExpiresAt(at);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${on ? 'seg-on' : 'seg-off-subtle'}`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
           <DateTimePicker
             value={expiresAt}
             onChange={setExpiresAt}
@@ -3292,7 +3329,7 @@ function EditUserDetailsModal({
             placeholder="Lifetime (Never expires)"
           />
           <p className="text-xs text-muted mt-2">
-            Leave empty for lifetime membership. User will lose access after this date.
+            Pick a length or a date, or Lifetime to never expire. They lose access after this date.
           </p>
         </div>
 

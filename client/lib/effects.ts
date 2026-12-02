@@ -50,6 +50,7 @@ export const EFFECTS = [
   { id: 'tabview', title: 'Picked tab comes into view', line: 'A tab you pick that sits under the edge of its row glides into view, and the menu shows the page you are on', on: true },
   { id: 'foldview', title: 'Opened sections come into view', line: 'Opening a section near the bottom of the screen glides the page up to show it', on: true },
   { id: 'lift', title: 'Cards rise under the pointer', line: 'On a computer, a card that opens rises a little while the mouse rests on it', on: true },
+  { id: 'barfill', title: 'Progress bars fill in', line: 'On Continue Watching, each bar grows to where they stopped the first time it comes into view', on: true },
 ] as const;
 
 export type EffectId = typeof EFFECTS[number]['id'];
@@ -159,6 +160,39 @@ export async function fxCollapseRow(el: HTMLElement | null | undefined): Promise
     ],
     { duration: 300, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' },
   ));
+}
+
+// Progress bars fill in: the bars that have already filled this visit, by
+// card, so scrolling away and back, a background refresh (even one that moves
+// the bar) or coming back to the page leaves them be.
+const filledBars = new Set<string>();
+let fillRun = { at: 0, n: 0 };
+
+/**
+ * Effects and motion → Progress bars fill in: a Continue Watching bar grows
+ * from nothing to where they stopped the first time it comes into view. Bars
+ * that come into view together follow one another a little. Only the bar
+ * moves (a transform); with the effect off, reduced motion or on a TV it is
+ * simply there.
+ */
+export function useBarFill(ref: RefObject<HTMLElement | null>, key: string) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!canAnimate(el) || filledBars.has(key) || !fxOn('barfill') || typeof IntersectionObserver === 'undefined') return;
+    el.style.transformOrigin = 'left center';
+    el.style.transform = 'scaleX(0)';
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      filledBars.add(key);
+      const now = performance.now();
+      fillRun = now - fillRun.at < 80 ? { at: fillRun.at, n: fillRun.n + 1 } : { at: now, n: 0 };
+      el.style.transform = '';
+      el.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 900, delay: 120 + Math.min(fillRun.n, 3) * 90, easing: 'cubic-bezier(0.25, 0.8, 0.25, 1)', fill: 'backwards' });
+    }, { threshold: 0.9 });
+    io.observe(el);
+    return () => { io.disconnect(); if (!filledBars.has(key)) el.style.transform = ''; };
+  }, [ref, key]);
 }
 
 /**

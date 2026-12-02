@@ -2442,6 +2442,29 @@ html[data-pull] { overscroll-behavior-y: contain; }
 .pull-badge { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: linear-gradient(135deg, var(--color-primary), var(--color-secondary)); box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.7); scale: 0.8; transition: scale 0.15s; }
 .pull-badge svg { width: 70%; height: 70%; }
 .pull-mark.armed .pull-badge { scale: 1; }
+/* Settings → Notifications → One row per show (lib/bellFold.ts): the count and arrow on a folded row, and its rows set in under it. */
+.bell-count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; margin-left: 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: var(--color-text); background: color-mix(in srgb, var(--color-primary) 28%, transparent); vertical-align: 1px; }
+.bell-chev { display: inline-block; margin-left: 6px; vertical-align: -3px; color: var(--color-text-muted); transition: transform 0.2s; }
+.bell-fold-open .bell-chev { transform: rotate(180deg); }
+.bell-sub { margin-left: 18px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--color-primary) 40%, transparent); }
+[data-fx-off~="fold"] .bell-chev { transition: none; }
+
+/* Pages and cards → Half-filled windows come back (DraftBar): the line on top of a window that kept its typing. */
+.draft-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 12px; margin: 0 0 14px; border-radius: 12px; font-size: 13px; color: var(--color-text); background: color-mix(in srgb, var(--color-primary) 12%, transparent); border: 1px solid color-mix(in srgb, var(--color-primary) 30%, transparent); text-align: left; }
+.draft-bar .grow { flex: 1; min-width: 150px; }
+.draft-bar button { color: var(--color-primary); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.draft-hint { display: block; margin-top: 6px; font-size: 12px; color: var(--color-text-muted); }
+
+/* Pages and cards → Next and previous person (PeopleNav): the pill beside the bell. */
+.people-nav { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; background: var(--color-surface); border: 1px solid var(--color-surface-border); font-size: 12.5px; font-weight: 600; color: var(--color-text-muted); }
+/* Phones go by swipe; the pill is a computer's. */
+@media (max-width: 767.98px) { .people-nav { display: none; } }
+.people-nav button { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 999px; color: var(--color-text); }
+.people-nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--color-primary) 18%, transparent); }
+.people-nav button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.people-nav button:disabled { opacity: 0.35; cursor: default; }
+.people-nav-count { padding: 0 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 /* Pages and cards → Swipe from the edge to go back (installed iPhone app): the arrow that fills in at the edge. */
 .edge-back { position: fixed; left: 12px; top: 50%; z-index: 60; width: 38px; height: 38px; margin-top: -19px; border-radius: 9999px; display: grid; place-items: center; color: var(--color-text); background: color-mix(in srgb, var(--color-text) 12%, var(--color-bg)); opacity: 0; scale: 0.6; pointer-events: none; transition: opacity 0.2s, scale 0.15s, background-color 0.15s; }
 .edge-back.armed { background: color-mix(in srgb, var(--color-primary) 35%, var(--color-bg)); }

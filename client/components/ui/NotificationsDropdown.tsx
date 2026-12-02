@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { BellIcon, XMarkIcon, CheckCircleIcon, EnvelopeIcon, UsersIcon, PuzzlePieceIcon, ClockIcon, UserPlusIcon, CheckIcon, SparklesIcon, ArrowPathIcon, LockClosedIcon, ExclamationTriangleIcon, ArrowUpCircleIcon, MegaphoneIcon, DevicePhoneMobileIcon, PhotoIcon } from '@heroicons/react/24/outline';
+import { BellIcon, XMarkIcon, CheckCircleIcon, EnvelopeIcon, UsersIcon, PuzzlePieceIcon, ClockIcon, UserPlusIcon, CheckIcon, SparklesIcon, ArrowPathIcon, LockClosedIcon, ExclamationTriangleIcon, ArrowUpCircleIcon, ChevronDownIcon, MegaphoneIcon, DevicePhoneMobileIcon, PhotoIcon } from '@heroicons/react/24/outline';
 import { Badge, Button, Avatar } from '@/components/ui';
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
 import { api, type BellState } from '@/lib/api';
@@ -17,6 +17,11 @@ import { useTVModal } from '@/components/tv/useTVModal';
 import { usePageDesign } from '@/lib/arrange';
 import { NotificationsPanelV2 } from '@/components/v2/NotificationsV2';
 import { fxOn } from '@/lib/effects';
+import { Glide } from '@/components/ui/Glide';
+import { foldBellRows, type FoldEntry } from '@/lib/bellFold';
+import { useBellFold } from '@/lib/arrange';
+
+type BellFoldEntry = Extract<FoldEntry<NotificationItem>, { kind: 'fold' }>;
 import { TwoStepButton } from '@/components/ui/TwoStepButton';
 import { useUnreadTitle } from '@/lib/hooks/useUnreadTitle';
 import { useNotifySound } from '@/lib/arrange';
@@ -120,6 +125,14 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
   const isTV = useIsTV();
   useTVModal(isTV && isOpen, tvPanelRef, () => setIsOpen(false));
   const swipeToDismiss = coarse && !isTV;
+  // Settings → Notifications → One row per show, and which folds are open.
+  const { on: foldOn } = useBellFold();
+  const [openFolds, setOpenFolds] = useState<Set<string>>(() => new Set());
+  const toggleFold = (id: string) => setOpenFolds((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
   // v2 (Themes → Page design): Today and Earlier, an icon per kind, links in
   // the foot; a bottom sheet on a phone. TV keeps Classic.
   const { design } = usePageDesign();
@@ -170,6 +183,22 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
     } else {
       saveBellState({ dismiss: [id] });
     }
+  };
+
+  // A folded row's X or swipe: every row in it at once.
+  const dismissMany = (ids: string[]) => {
+    setDismissedIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.add(id));
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(Array.from(next)));
+      }
+      return next;
+    });
+    const stored = ids.filter((id) => id.startsWith('stored-')).map((id) => id.slice('stored-'.length));
+    const built = ids.filter((id) => !id.startsWith('stored-'));
+    if (stored.length) api.dismissNotifications(stored).catch(() => {});
+    if (built.length) saveBellState({ dismiss: built });
   };
 
   // Which notifications have been marked read - separate from dismissedIds
@@ -557,6 +586,10 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
   }, [combinedActivities, combinedInviteHistory, taskHistory, episodeAlerts, addonHealthAlerts, storedNotifications, clearedBefore, lastChecked, pendingRequests, dismissedIds, readIds]);
 
   const unreadCount = notifications.filter(n => !n.read).length;
+  const bellEntries = useMemo(
+    () => (foldOn ? foldBellRows(notifications) : notifications.map((item) => ({ kind: 'one' as const, item }))),
+    [notifications, foldOn],
+  );
 
   // The same count in the browser tab: "(3) SlickSync". This is the one place
   // that does it; the v2 panel only draws the list.
@@ -789,149 +822,8 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
     }
     setIsOpen(!isOpen);
   };
-  const bell = (
-      <motion.button
-        ref={buttonRef}
-        tabIndex={isTV ? -1 : undefined}
-        whileHover={{ scale: 1.05 }}
-        whileTap={{ scale: 0.95 }}
-        onClick={toggle}
-        className={`relative p-2 transition-colors ${floating ? 'rounded-full' : 'rounded-lg hov-surface'}${nudge ? ` fx-bell-${nudge}` : ''}`}
-        style={{ color: 'var(--color-text-muted)', ...(floating ? FLOATING_ICON_STYLE : {}) }}
-        aria-label="Notifications"
-      >
-        <BellIcon className="w-5 h-5" />
-        {unreadCount > 0 && (
-          // Count badge, not just a presence dot - "something's waiting" and
-          // "eleven things are waiting" are different amounts of urgency.
-          <span
-            className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center text-[9px] font-bold leading-none"
-            style={{ background: 'var(--color-primary-solid)', color: '#fff' }}
-          >
-            {unreadCount > 99 ? '99+' : unreadCount}
-          </span>
-        )}
-      </motion.button>
-  );
-
-  return (
-    // On a TV the bell sits in an inline-flex remote stop; a block box around
-    // that grows to the line's height and put the bell ~4px above Search.
-    <div className={isTV ? 'relative flex' : 'relative'} ref={containerRef}>
-      {isTV ? <TVFocusable className="inline-flex rounded-lg" onEnterPress={toggle}>{bell}</TVFocusable> : bell}
-
-      <AnimatePresence>
-        {isOpen && (
-          <>
-            {/* Backdrop */}
-            <div
-              className={v2 ? 'fixed inset-0 z-[55] max-sm:bg-black/50' : 'fixed inset-0 z-40'}
-              onClick={() => setIsOpen(false)}
-            />
-            
-            {/* Dropdown */}
-            <motion.div
-              ref={tvPanelRef}
-              initial={{ opacity: 0, scale: 0.95, y: -10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: -10 }}
-              transition={{ duration: 0.15 }}
-              className={v2 ? 'fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 z-[60] sm:w-[440px]' : 'absolute right-0 top-full mt-2 z-50 w-80'}
-              style={v2 ? { maxWidth: '100vw' } : { maxWidth: 'calc(100vw - 2rem)', ...(shift ? { right: -shift } : {}) }}
-            >
-              {/* Small caret pointing up at the bell that opened this, so
-                  the panel reads unambiguously as "a popup from that
-                  button" rather than something else on the page having
-                  changed. It can't avoid overlapping nearby page content on
-                  some pages (e.g. Activity's centered Watch/Tasks/Invites/
-                  Proxy tab row sits right where this needs to drop, and a
-                  320px-wide panel has nowhere to go that dodges it) - same
-                  transient-overlay behavior most notification bells have
-                  (closes on outside click, nothing underneath is altered),
-                  but making the connection to its trigger obvious matters
-                  more here than it would if there were room to avoid the
-                  overlap entirely. Rendered before the panel div (not
-                  after) so the panel's own background naturally covers its
-                  bottom half, same trick as any CSS speech-bubble tail. */}
-              {!v2 && <div
-                className="popup-caret absolute -top-1 right-4 w-3 h-3 rotate-45 border-l border-t"
-                style={{ background: 'var(--color-surface)', ...(shift ? { right: 16 + shift } : {}) }}
-              />}
-              {/* Plain div, not <Card> - Card's Nebula mode auto-applies a
-                  55%-opacity translucent background meant for content
-                  sitting on the page's own background. That reads fine
-                  embedded in page content, but this panel is a floating
-                  overlay that can sit on top of anything (poster grids,
-                  colorful content) - 55% opacity there was hard to read,
-                  worst on mobile where it's now fixed over live page
-                  content. Solid, high-opacity background regardless of
-                  layout mode - a floating overlay always needs strong
-                  contrast, that's not a Nebula-vs-Current distinction. */}
-              {v2 ? (
-                <NotificationsPanelV2
-                  items={notifications}
-                  icon={(t) => getNotificationIcon(t as NotificationItem['type'])}
-                  when={formatNotificationTime}
-                  canOpen={(n) => !!getNotificationUrl(n as NotificationItem)}
-                  swipe={swipeToDismiss}
-                  tv={isTV}
-                  onOpen={(n) => handleNotificationClick(n as NotificationItem)}
-                  onDismiss={dismissOne}
-                  onAccept={handleAcceptRequest}
-                  onReject={handleRejectRequest}
-                  onMarkAll={handleMarkAllRead}
-                  onClear={handleClearAll}
-                  onSettings={() => {
-                    setIsOpen(false);
-                    router.push('/settings?highlight=Activity%20notifications');
-                    window.dispatchEvent(new CustomEvent('slicksync:settings-highlight', { detail: 'Activity notifications' }));
-                  }}
-                  onActivity={() => { setIsOpen(false); router.push('/activity'); }}
-                />
-              ) : (
-              <div
-                className="popup-panel max-h-[500px] flex flex-col rounded-2xl overflow-hidden"
-              >
-                {/* Header */}
-                <div className="flex items-center justify-between p-4 border-b border-default">
-                  <h3 className="text-sm font-semibold text-default">Notifications</h3>
-                  {notifications.length > 0 && (
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={handleMarkAllRead}
-                        className="text-xs"
-                      >
-                        Mark all read
-                      </Button>
-                      <TwoStepButton
-                        onConfirm={clearWithSweep}
-                        label="Clear"
-                        armedLabel="Clear?"
-                        className="px-3 py-1.5 rounded-lg text-xs font-medium text-muted hover:text-default hover:bg-surface-hover transition-colors"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Notifications list */}
-                <div className="overflow-y-auto max-h-[400px]">
-                  {notifications.length === 0 && justCleared ? (
-                    <div className="fx-allclear p-8 text-center" role="status">
-                      <div className="fx-tick mx-auto mb-2.5 grid place-items-center rounded-full" style={{ width: 46, height: 46, background: 'color-mix(in srgb, var(--color-success, #22c55e) 18%, transparent)' }}>
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--color-success, #22c55e)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                      </div>
-                      <p className="text-sm font-semibold text-default">All clear</p>
-                    </div>
-                  ) : notifications.length === 0 ? (
-                    <EmptyState tight art="bell" title="No new notifications" line="New episodes, sync results and alerts land here." />
-                  ) : (
-                    // Rows set in from the panel's edge and rounded, like
-                    // the options in other menus; the one you are on lights
-                    // with the menu highlight (data-mh-item).
-                    <div className="flex flex-col gap-1.5 p-1.5">
-                      {notifications.map((notification, rowIndex) => (
+  // One row of Classic's list (a fold's rows too, set in under it).
+  const classicRow = (notification: NotificationItem, rowIndex: number) => (
                         <div key={notification.id} className={sweeping ? 'fx-sweep' : undefined} style={sweeping ? { animationDelay: `${Math.min(rowIndex, 8) * 45}ms` } : undefined}>
                         <SwipeToDismiss
                           enabled={swipeToDismiss && notification.type !== 'request'}
@@ -1048,7 +940,208 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
                         </motion.div>
                         </SwipeToDismiss>
                         </div>
-                      ))}
+  );
+
+  // Settings → Notifications → One row per show: a person's rows for one show
+  // as one row; pressing it shows each one under it.
+  const classicFold = (fold: BellFoldEntry, rowIndex: number) => {
+    const open = openFolds.has(fold.id);
+    const ids = fold.items.map((n) => n.id);
+    return (
+      <div key={fold.id} className={sweeping ? 'fx-sweep' : undefined} style={sweeping ? { animationDelay: `${Math.min(rowIndex, 8) * 45}ms` } : undefined}>
+        <SwipeToDismiss enabled={swipeToDismiss} onDismiss={() => dismissMany(ids)} className="rounded-[14px]">
+          <div
+            data-mh-item=""
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            onClick={() => toggleFold(fold.id)}
+            onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); toggleFold(fold.id); } }}
+            className={`p-4 rounded-[14px] hover:bg-surface-hover transition-colors duration-500 cursor-pointer ${fold.read ? 'notif-read' : 'notif-lit'}${open ? ' bell-fold-open' : ''}`}
+          >
+            <div className="flex items-start gap-3">
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 mt-2 transition-colors duration-500 ${fold.read ? 'notif-dot-read' : 'notif-dot-lit'}`} aria-hidden="true" />
+              {fold.poster ? (
+                <div className="w-10 h-14 rounded-lg overflow-hidden shrink-0 bg-surface border border-default">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={fold.poster} alt="" className="w-full h-full object-cover" onError={(e) => { (e.currentTarget.parentElement as HTMLElement | null)?.remove(); }} />
+                </div>
+              ) : (
+                <div className="p-1.5 rounded-lg flex-shrink-0 bg-primary-muted text-primary">{getNotificationIcon('activity')}</div>
+              )}
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-default line-clamp-3 break-words">{fold.title}</p>
+                <p className="text-xs text-muted mt-0.5 break-words">{fold.message}<span className="bell-count" aria-label={`${fold.items.length} notifications`}>{fold.items.length}</span><ChevronDownIcon className="bell-chev w-3.5 h-3.5" aria-hidden="true" /></p>
+                <p className="text-xs text-subtle mt-1">{formatNotificationTime(fold.timestamp)}</p>
+              </div>
+              {!swipeToDismiss && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); dismissMany(ids); }}
+                  className="p-1 rounded-md shrink-0 text-subtle hover:text-default hover:bg-surface transition-colors"
+                  aria-label={`Dismiss these ${fold.items.length} notifications`}
+                  title="Dismiss all of them"
+                >
+                  <XMarkIcon className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </SwipeToDismiss>
+        <Glide open={open}>
+          <div className="bell-sub flex flex-col gap-1.5 pt-1.5">{fold.items.map((n, i) => classicRow(n, i))}</div>
+        </Glide>
+      </div>
+    );
+  };
+
+  const bell = (
+      <motion.button
+        ref={buttonRef}
+        tabIndex={isTV ? -1 : undefined}
+        whileHover={{ scale: 1.05 }}
+        whileTap={{ scale: 0.95 }}
+        onClick={toggle}
+        className={`relative p-2 transition-colors ${floating ? 'rounded-full' : 'rounded-lg hov-surface'}${nudge ? ` fx-bell-${nudge}` : ''}`}
+        style={{ color: 'var(--color-text-muted)', ...(floating ? FLOATING_ICON_STYLE : {}) }}
+        aria-label="Notifications"
+      >
+        <BellIcon className="w-5 h-5" />
+        {unreadCount > 0 && (
+          // Count badge, not just a presence dot - "something's waiting" and
+          // "eleven things are waiting" are different amounts of urgency.
+          <span
+            className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center text-[9px] font-bold leading-none"
+            style={{ background: 'var(--color-primary-solid)', color: '#fff' }}
+          >
+            {unreadCount > 99 ? '99+' : unreadCount}
+          </span>
+        )}
+      </motion.button>
+  );
+
+  return (
+    // On a TV the bell sits in an inline-flex remote stop; a block box around
+    // that grows to the line's height and put the bell ~4px above Search.
+    <div className={isTV ? 'relative flex' : 'relative'} ref={containerRef}>
+      {isTV ? <TVFocusable className="inline-flex rounded-lg" onEnterPress={toggle}>{bell}</TVFocusable> : bell}
+
+      <AnimatePresence>
+        {isOpen && (
+          <>
+            {/* Backdrop */}
+            <div
+              className={v2 ? 'fixed inset-0 z-[55] max-sm:bg-black/50' : 'fixed inset-0 z-40'}
+              onClick={() => setIsOpen(false)}
+            />
+            
+            {/* Dropdown */}
+            <motion.div
+              ref={tvPanelRef}
+              initial={{ opacity: 0, scale: 0.95, y: -10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: -10 }}
+              transition={{ duration: 0.15 }}
+              className={v2 ? 'fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 z-[60] sm:w-[440px]' : 'absolute right-0 top-full mt-2 z-50 w-80'}
+              style={v2 ? { maxWidth: '100vw' } : { maxWidth: 'calc(100vw - 2rem)', ...(shift ? { right: -shift } : {}) }}
+            >
+              {/* Small caret pointing up at the bell that opened this, so
+                  the panel reads unambiguously as "a popup from that
+                  button" rather than something else on the page having
+                  changed. It can't avoid overlapping nearby page content on
+                  some pages (e.g. Activity's centered Watch/Tasks/Invites/
+                  Proxy tab row sits right where this needs to drop, and a
+                  320px-wide panel has nowhere to go that dodges it) - same
+                  transient-overlay behavior most notification bells have
+                  (closes on outside click, nothing underneath is altered),
+                  but making the connection to its trigger obvious matters
+                  more here than it would if there were room to avoid the
+                  overlap entirely. Rendered before the panel div (not
+                  after) so the panel's own background naturally covers its
+                  bottom half, same trick as any CSS speech-bubble tail. */}
+              {!v2 && <div
+                className="popup-caret absolute -top-1 right-4 w-3 h-3 rotate-45 border-l border-t"
+                style={{ background: 'var(--color-surface)', ...(shift ? { right: 16 + shift } : {}) }}
+              />}
+              {/* Plain div, not <Card> - Card's Nebula mode auto-applies a
+                  55%-opacity translucent background meant for content
+                  sitting on the page's own background. That reads fine
+                  embedded in page content, but this panel is a floating
+                  overlay that can sit on top of anything (poster grids,
+                  colorful content) - 55% opacity there was hard to read,
+                  worst on mobile where it's now fixed over live page
+                  content. Solid, high-opacity background regardless of
+                  layout mode - a floating overlay always needs strong
+                  contrast, that's not a Nebula-vs-Current distinction. */}
+              {v2 ? (
+                <NotificationsPanelV2
+                  items={notifications}
+                  entries={bellEntries}
+                  openFolds={openFolds}
+                  onToggleFold={toggleFold}
+                  onDismissMany={dismissMany}
+                  icon={(t) => getNotificationIcon(t as NotificationItem['type'])}
+                  when={formatNotificationTime}
+                  canOpen={(n) => !!getNotificationUrl(n as NotificationItem)}
+                  swipe={swipeToDismiss}
+                  tv={isTV}
+                  onOpen={(n) => handleNotificationClick(n as NotificationItem)}
+                  onDismiss={dismissOne}
+                  onAccept={handleAcceptRequest}
+                  onReject={handleRejectRequest}
+                  onMarkAll={handleMarkAllRead}
+                  onClear={handleClearAll}
+                  onSettings={() => {
+                    setIsOpen(false);
+                    router.push('/settings?highlight=Activity%20notifications');
+                    window.dispatchEvent(new CustomEvent('slicksync:settings-highlight', { detail: 'Activity notifications' }));
+                  }}
+                  onActivity={() => { setIsOpen(false); router.push('/activity'); }}
+                />
+              ) : (
+              <div
+                className="popup-panel max-h-[500px] flex flex-col rounded-2xl overflow-hidden"
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between p-4 border-b border-default">
+                  <h3 className="text-sm font-semibold text-default">Notifications</h3>
+                  {notifications.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleMarkAllRead}
+                        className="text-xs"
+                      >
+                        Mark all read
+                      </Button>
+                      <TwoStepButton
+                        onConfirm={clearWithSweep}
+                        label="Clear"
+                        armedLabel="Clear?"
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium text-muted hover:text-default hover:bg-surface-hover transition-colors"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Notifications list */}
+                <div className="overflow-y-auto max-h-[400px]">
+                  {notifications.length === 0 && justCleared ? (
+                    <div className="fx-allclear p-8 text-center" role="status">
+                      <div className="fx-tick mx-auto mb-2.5 grid place-items-center rounded-full" style={{ width: 46, height: 46, background: 'color-mix(in srgb, var(--color-success, #22c55e) 18%, transparent)' }}>
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--color-success, #22c55e)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                      </div>
+                      <p className="text-sm font-semibold text-default">All clear</p>
+                    </div>
+                  ) : notifications.length === 0 ? (
+                    <EmptyState tight art="bell" title="No new notifications" line="New episodes, sync results and alerts land here." />
+                  ) : (
+                    // Rows set in from the panel's edge and rounded, like
+                    // the options in other menus; the one you are on lights
+                    // with the menu highlight (data-mh-item).
+                    <div className="flex flex-col gap-1.5 p-1.5">
+                      {bellEntries.map((entry, rowIndex) => entry.kind === 'one' ? classicRow(entry.item, rowIndex) : classicFold(entry, rowIndex))}
                     </div>
                   )}
                 </div>

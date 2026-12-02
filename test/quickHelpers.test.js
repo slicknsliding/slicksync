@@ -28,7 +28,7 @@ const opts = { skip: !q || !fx }
 
 test('the three motions are in the Effects list, on by default and after the earlier ones', opts, () => {
   const ids = fx.EFFECTS.map((e) => e.id)
-  assert.deepEqual(ids.slice(-3), ['tabview', 'foldview', 'lift'])
+  assert.deepEqual(ids.slice(-4, -1), ['tabview', 'foldview', 'lift'])
   for (const id of ['tabview', 'foldview', 'lift']) {
     const e = fx.EFFECTS.find((x) => x.id === id)
     assert.equal(e.on, true)
@@ -38,7 +38,7 @@ test('the three motions are in the Effects list, on by default and after the ear
 })
 
 test('the helpers are on by default, each once, and a choice is only kept where it differs', opts, () => {
-  const ids = ['clear', 'rowtap', 'paste', 'tabtitle', 'back', 'swipe', 'shiftrange', 'topbar', 'firstfield', 'recent']
+  const ids = ['clear', 'rowtap', 'paste', 'tabtitle', 'back', 'swipe', 'shiftrange', 'topbar', 'firstfield', 'recent', 'nextperson', 'drafts']
   assert.deepEqual(q.HELPERS.map((h) => h.id), ids)
   assert.equal(new Set(q.HELPERS.map((h) => h.id)).size, ids.length)
   for (const h of q.HELPERS) {
