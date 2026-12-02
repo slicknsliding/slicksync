@@ -676,7 +676,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'notifications-setup',
     title: 'Setting up notifications',
     category: 'Notifications & Automation',
-    keywords: ['notifications', 'push notifications', 'discord webhook', 'digest', 'digest mode', 'bell', 'one row per show', 'fold notifications', 'too many notifications', 'group notifications'],
+    keywords: ['notifications', 'push notifications', 'discord webhook', 'digest', 'digest mode', 'bell', 'one notification for several episodes', 'several episodes', 'one row per show', 'fold notifications', 'too many notifications', 'group notifications'],
     answer: 'Settings → Notifications. Native push and the in-app bell are primary and need no setup beyond allowing the browser prompt; Discord is optional (paste a webhook URL). Digest mode batches everything into one daily/weekly summary instead of alert-by-alert. In page design v2 the switches are tiles grouped by topic, and Digest is one Off / Daily / Weekly choice under Where they go.',
     steps: [
       'Open Settings → Notifications.',
@@ -696,7 +696,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'On iPhone, push only works after you add SlickSync to the Home Screen - Safari will not offer the prompt from a normal browser tab. This is an iOS restriction, not a SlickSync one.',
       'A revoked device stops receiving push immediately; you do not need to reinstall to re-add it later.',
       'To dismiss a single notification in the bell, swipe it to the left on a phone, or use its × on a computer. Clear removes them all.',
-      'One row per show (Settings → Notifications, on to start with): someone’s “started watching” and “watched” rows for one show in one sitting fold into a single row, such as “Sam is watching Severance · S2E5 to S2E7”, with a count of how many it holds. Press it to see each one; dismissing or swiping it away dismisses them all.',
+      'One notification for several episodes (Settings → Notifications, on to start with): when someone watches several episodes of a show in one sitting, the bell shows one notification, such as “Sam is watching Severance · S2E5 to S2E7”, with a count of how many it covers. A film started and finished in one sitting becomes one notification too. Press it to see each one; dismissing or swiping it away dismisses them all.',
       'Clear, dismissing and reading are saved to your account, so the bell matches on every device: clear it on the computer and it is clear on your phone too. A warning SlickSync keeps checking, like "was streamed but not recorded", stays cleared; it only comes back if the problem goes away and then happens again.',
     ],
     related: ['watch-notification-overrides', 'discord-poster-recap', 'automation-create'],

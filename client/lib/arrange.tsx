@@ -644,7 +644,7 @@ export function useNotifySound() {
   return { sound, setSound };
 }
 
-/** Settings → Notifications → One row per show: a person's rows for one show fold into one. On unless switched off. */
+/** Settings → Notifications → One notification for several episodes: a person's rows for one show fold into one. On unless switched off. */
 export function useBellFold() {
   const { arrangement, update } = useArrangement();
   const on = arrangement.bellFold !== false;

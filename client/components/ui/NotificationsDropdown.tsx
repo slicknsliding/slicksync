@@ -125,7 +125,7 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
   const isTV = useIsTV();
   useTVModal(isTV && isOpen, tvPanelRef, () => setIsOpen(false));
   const swipeToDismiss = coarse && !isTV;
-  // Settings → Notifications → One row per show, and which folds are open.
+  // Settings → Notifications → One notification for several episodes, and which folds are open.
   const { on: foldOn } = useBellFold();
   const [openFolds, setOpenFolds] = useState<Set<string>>(() => new Set());
   const toggleFold = (id: string) => setOpenFolds((prev) => {
@@ -942,7 +942,7 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
                         </div>
   );
 
-  // Settings → Notifications → One row per show: a person's rows for one show
+  // Settings → Notifications → One notification for several episodes: a person's rows for one show
   // as one row; pressing it shows each one under it.
   const classicFold = (fold: BellFoldEntry, rowIndex: number) => {
     const open = openFolds.has(fold.id);

@@ -2442,7 +2442,7 @@ html[data-pull] { overscroll-behavior-y: contain; }
 .pull-badge { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: linear-gradient(135deg, var(--color-primary), var(--color-secondary)); box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.7); scale: 0.8; transition: scale 0.15s; }
 .pull-badge svg { width: 70%; height: 70%; }
 .pull-mark.armed .pull-badge { scale: 1; }
-/* Settings → Notifications → One row per show (lib/bellFold.ts): the count and arrow on a folded row, and its rows set in under it. */
+/* Settings → Notifications → One notification for several episodes (lib/bellFold.ts): the count and arrow on a folded row, and its rows set in under it. */
 .bell-count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; margin-left: 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: var(--color-text); background: color-mix(in srgb, var(--color-primary) 28%, transparent); vertical-align: 1px; }
 .bell-chev { display: inline-block; margin-left: 6px; vertical-align: -3px; color: var(--color-text-muted); transition: transform 0.2s; }
 .bell-fold-open .bell-chev { transform: rotate(180deg); }

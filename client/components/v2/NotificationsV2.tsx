@@ -54,7 +54,7 @@ export function NotificationsPanelV2({
   items, entries, openFolds, onToggleFold, onDismissMany, icon, when, canOpen, swipe, tv = false, onOpen, onDismiss, onAccept, onReject, onMarkAll, onClear, onSettings, onActivity,
 }: {
   items: BellItem[];
-  /** The list as drawn: a person's rows for one show folded into one (Settings → Notifications → One row per show). */
+  /** The list as drawn: a person's rows for one show folded into one (Settings → Notifications → One notification for several episodes). */
   entries?: FoldEntry<BellItem>[];
   openFolds?: Set<string>;
   onToggleFold?: (id: string) => void;
@@ -170,7 +170,7 @@ export function NotificationsPanelV2({
     );
   };
 
-  // One row per show: the person's rows for one show as one row, its count
+  // One notification for several episodes: the person's rows for one show as one row, its count
   // and an arrow; pressing it shows each one, set in under it.
   const foldRow = (f: Extract<FoldEntry<BellItem>, { kind: 'fold' }>) => {
     const open = !!openFolds?.has(f.id);
