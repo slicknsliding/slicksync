@@ -3,7 +3,7 @@
 // - Pages and cards → Next and previous person (client/lib/quickHelpers.ts):
 //   who is before and after someone in the Users order, a person's address,
 //   which way a touch is going.
-// - Settings → Notifications → One row per show (client/lib/bellFold.ts).
+// - Settings → Notifications → One notification for several episodes (client/lib/bellFold.ts).
 // - Pages and cards → Half-filled windows come back: its switch.
 // - A rejected sign-in is read hourly after its first hour (server/utils/deadSignInBackoff.js).
 const test = require('node:test')

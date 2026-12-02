@@ -1,4 +1,4 @@
-// Settings → Notifications → One row per show: the bell's "Sam started
+// Settings → Notifications → One notification for several episodes: the bell's "Sam started
 // watching" and "Sam watched" rows for one person and one show, close together
 // in time, fold into one row, "Sam is watching Severance", with the episodes
 // it covers and how many rows it holds. Pressing it shows each one.

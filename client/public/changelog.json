@@ -2,10 +2,10 @@
   {
     "version": "1.112.0",
     "date": "2026-12-02",
-    "title": "1.112.0 - Next and previous person, one bell row per show, windows that come back, Back closes windows, recent searches, and a top bar that tucks away",
+    "title": "1.112.0 - Next and previous person, one notification for several episodes, windows that come back, Back closes windows, recent searches, and a top bar that tucks away",
     "features": [
       "Next and previous person: on a person’s page, a small “2 of 10” pill beside the bell goes to the person before or after, in the order the Users page showed them. Resting on an arrow says who is next. On a computer, ← and → do the same; on a phone, swipe sideways across the page and it follows your finger. The pill shows when you came from Users.",
-      "One bell row per show: one person’s watching of one show, close together, folds into a single row such as “Maya is watching Severance · S2E5 to S2E7” with how many rows it holds. Press it to see each one, or clear them all at once. It works the same for Stremio, Nuvio, Jellyfin and AIOStreams, older rows fold too, and Settings → Notifications → One row per show turns it off.",
+      "One notification for several episodes: when someone watches several episodes of a show in one sitting, the bell shows one notification, such as “Maya is watching Severance · S2E5 to S2E7”, with how many it covers. A film started and finished in one sitting becomes one notification too. Press it to see each episode, or clear them all at once. It works the same for Stremio, Nuvio, Jellyfin and AIOStreams, older notifications are grouped too, and Settings → Notifications → One notification for several episodes turns it off.",
       "Half-filled windows come back: close New group, New invitation or the Vault’s Add window by accident and it opens again with what you had typed, under “Picked up where you left off” with Start over. Passwords, keys, UUIDs and addresses with a key or login in them are never kept, and their boxes say so. Cancel or saving forgets it.",
       "Edit User Details has quick picks above the date: 7 days, 30 days, 90 days, 1 year or Lifetime.",
       "Back closes the open window: with a window, pop-up or the phone menu open, Back closes it and leaves you on the page. Back again goes to the page before, and a window closed another way is passed over.",
