@@ -5,12 +5,17 @@
 // someone whose membership ended). It opens under the button that asked for it
 // (AnchoredPopup); `inline` draws the same thing in place instead, for the
 // bell's panel on a TV, where the remote moves between the panel's own controls.
+// On a TV the remote starts on the length already picked, stays inside the
+// lengths until they close (Back or Escape closes them, not the bell or the
+// window behind), and goes back to the button that opened them.
 //
 // The picks are the ones Edit User Details offers (lib/membershipPicks.ts);
 // Lifetime means no end date.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnchoredPopup } from '@/components/user/AnchoredPopup';
+import { useIsTV } from '@/lib/hooks/useIsTV';
+import { useTVModal } from '@/components/tv/useTVModal';
 import { Button } from '@/components/ui/Button';
 import { MEMBERSHIP_PICKS } from '@/lib/membershipPicks';
 
@@ -41,6 +46,23 @@ export function MembershipPickPopup({
   onClose: () => void;
 }) {
   const [days, setDays] = useState(30);
+  const isTV = useIsTV();
+  const boxRef = useRef<HTMLDivElement>(null);
+  useTVModal(isTV && inline, boxRef, onClose, true);
+
+  // In place: shown whole, and the remote goes back to the button once it closes.
+  useEffect(() => {
+    if (!inline) return;
+    const box = boxRef.current;
+    const anchor = anchorRef.current;
+    box?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+    return () => {
+      const at = document.activeElement;
+      if (at && at !== document.body && !box?.contains(at)) return;
+      // Gone already when the change went through: the row takes the remote then.
+      if (anchor?.isConnected) anchor.focus({ preventScroll: true });
+    };
+  }, [inline, anchorRef]);
 
   const body = (
     <div>
@@ -52,6 +74,7 @@ export function MembershipPickPopup({
               key={p.label}
               type="button"
               aria-pressed={on}
+              data-tv-initial={on ? '' : undefined}
               onClick={() => setDays(p.days)}
               className={on ? 'px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors seg-on' : 'px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors seg-off-subtle'}
             >
@@ -70,14 +93,14 @@ export function MembershipPickPopup({
 
   if (inline) {
     return (
-      <div className="mt-2 rounded-xl p-3 border border-default" style={{ background: 'var(--color-surface)' }} role="group" aria-label={title}>
+      <div ref={boxRef} data-membership-pick="" className="mt-2 rounded-xl p-3 border border-default" style={{ background: 'var(--color-surface)' }} role="group" aria-label={title}>
         <p className="text-sm font-semibold text-default">{title}</p>
         {body}
       </div>
     );
   }
   return (
-    <AnchoredPopup anchorRef={anchorRef} onClose={onClose} width={340} align="start" label={title} caret closeButton={false} title={title}>
+    <AnchoredPopup anchorRef={anchorRef} onClose={onClose} width={340} align="start" label={title} caret closeButton={false} title={title} remote>
       {body}
     </AnchoredPopup>
   );

@@ -9,7 +9,7 @@
 // (kept for the session, so closing and reopening the bell does not offer a
 // second 30 days).
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { toast } from '@/components/ui/Toast';
 import { Button } from '@/components/ui/Button';
@@ -53,7 +53,15 @@ export function MembershipBellActions({ rowId, data, v2, inline = false }: {
   const [from, setFrom] = useState<Date>(() => new Date());
   const otherRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const name = data.name || 'them';
+
+  // On a TV, once it is done the buttons are gone: the remote stays on this row.
+  useEffect(() => {
+    if (!done || !inline) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    wrapRef.current?.closest<HTMLElement>('[tabindex="0"]')?.focus({ preventScroll: true });
+  }, [done, inline]);
 
   const finish = (line: string) => {
     finished.set(rowId, line);
@@ -125,7 +133,9 @@ export function MembershipBellActions({ rowId, data, v2, inline = false }: {
   };
 
   const wrap = (children: React.ReactNode) => (
-    <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className={v2 ? 'mt-2.5' : 'mt-2'}>{children}</div>
+    // Presses here are the buttons', not the row's - but Escape goes on, so the
+    // lengths popup (rendered from here) still hears it and closes.
+    <div ref={wrapRef} data-row-actions="" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }} className={v2 ? 'mt-2.5' : 'mt-2'}>{children}</div>
   );
 
   if (done) {

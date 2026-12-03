@@ -780,7 +780,11 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOpen(false);
+      if (e.key !== 'Escape') return;
+      // A row's lengths (popup, or in place on a TV) close first; the bell stays.
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('[data-anchored-popup], [data-membership-pick]')) return;
+      setIsOpen(false);
     };
 
     document.addEventListener('mousedown', onPointerDown, true);
@@ -843,7 +847,15 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
                           // press stops here: the panel closes before it is
                           // over, and the page's remote would take it next.
                           tabIndex={isTV ? 0 : undefined}
-                          onKeyDown={isTV ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); handleNotificationClick(notification); } } : undefined}
+                          onKeyDown={isTV ? (e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); handleNotificationClick(notification); return; }
+                            // Down from a row with its own buttons (Add 30 days, Bring back) goes to them first.
+                            if (e.key === 'ArrowDown') {
+                              const first = e.currentTarget.querySelector<HTMLElement>('[data-row-actions] button:not([disabled])');
+                              if (first) { e.preventDefault(); first.focus({ preventScroll: true }); first.scrollIntoView({ block: 'nearest' }); }
+                            }
+                          } : undefined}
                           className={`p-4 rounded-[14px] hover:bg-surface-hover transition-colors duration-500 ${getNotificationUrl(notification) ? 'cursor-pointer' : ''} ${notification.read ? 'notif-read' : 'notif-lit'}`}
                           // Lit/read look is a class pair (see globals.css) so it
                           // fades via transition-colors and survives recolouring extensions.
