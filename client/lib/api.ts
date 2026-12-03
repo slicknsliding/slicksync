@@ -4894,6 +4894,7 @@ export interface SyncSettings {
   notifyOnBackup?: boolean;
   notifyOnProxyHealth?: boolean;
   notifyOnConnectionHealth?: boolean;
+  notifyOnMembership?: boolean;
   notifyOnUpdateAvailable?: boolean;
   /** Opt-in nudge when the Disaster Recovery Kit is stale/missing while the
    * Vault holds credentials. Nothing is ever uploaded - see

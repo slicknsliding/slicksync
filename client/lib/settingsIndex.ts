@@ -36,6 +36,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   S('Activity notifications', 'Notifications', 'started watching ping'),
   S('Sync notifications', 'Notifications', 'drift'),
   S('Invite notifications', 'Notifications', ''),
+  S('Membership notifications', 'Notifications', 'membership ending expiring expired access ends'),
   S('Vault notifications', 'Notifications', 'credentials expiry'),
   S('Addon health notifications', 'Notifications', 'offline down'),
   S('New device notifications', 'Notifications', 'unconfirmed ip alert'),

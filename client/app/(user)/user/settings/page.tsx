@@ -557,7 +557,8 @@ export default function UserSettingsPage() {
         subtitle="Manage your account preferences"
       />
 
-      <div className="space-y-6" style={{ maxWidth: '768px' }}>
+      {/* A TV has the width: the cards fill it in two columns instead of one narrow one. */}
+      <div className={isTV ? 'tv-settings-columns' : 'space-y-6'} style={isTV ? undefined : { maxWidth: '768px' }}>
         {/* Profile Info */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}

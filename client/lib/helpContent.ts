@@ -708,12 +708,13 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Open Settings → Notifications.',
       'For phone/desktop push: install SlickSync to your home screen first (it is a PWA), then hit Enable phone notifications and accept the browser prompt.',
       'Optionally paste a Discord webhook URL and hit Test to confirm it posts.',
-      'Turn on the specific event types you care about - activity, sync, invites, Vault, addon health, connection problems, new device, backups, proxy connectivity, update available.',
+      'Turn on the specific event types you care about - activity, sync, invites, memberships ending, Vault, addon health, connection problems, new device, backups, proxy connectivity, update available.',
       'Optionally turn on Digest mode and pick when the summary arrives, such as Daily at 9 AM.',
     ],
     details: [
-      'Digest: the hour is in your account’s time zone, and Weekly goes out on Mondays. The summary covers new episodes, syncs, the Vault, addon down, sign-in problems, new devices, backups, proxy, updates, Recovery Kit reminders, the monthly recap and automation notifications. Someone starting to watch, and access requests, still arrive straight away. An alert you have switched off never shows up in the summary.',
+      'Digest: the hour is in your account’s time zone, and Weekly goes out on Mondays. The summary covers new episodes, syncs, the Vault, addon down, sign-in problems, new devices, backups, proxy, updates, Recovery Kit reminders, the monthly recap and automation notifications. Someone starting to watch, access requests and memberships ending still arrive straight away. An alert you have switched off never shows up in the summary.',
       'Connection problems is on from the start: you hear when someone\'s Stremio, Nuvio or Jellyfin sign-in stops working (straight away if it needs reconnecting, after 15 minutes if their server is just unreachable) and again when it is back. One alert per outage, not one every few minutes. When a whole Jellyfin, AIOStreams or AIOMetadata server is down for everyone on it, that is one alert for the server - and one when it is back - not one for each person.',
+      'Memberships ending (Membership notifications in the Classic design) is on from the start too: a push a few days before someone’s access ends, and another when it ends. The bell shows both either way.',
       'Push and the in-app bell are the primary channels and always work with zero Discord setup. A webhook only adds Discord delivery on top - nothing requires it.',
       'VAPID keys for push self-generate on first boot, so there is no key setup to do.',
       'Push goes through the standard browser push services (Chrome, Edge, Firefox, Safari and Windows). Self-hosted push relays are not supported.',
@@ -1813,7 +1814,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'membership-ending',
     title: 'When someone’s membership is about to end, or has ended',
     category: 'Users & Groups',
-    keywords: ['membership ending', 'membership ends', 'expiring', 'expires soon', 'access ending', 'membership ended', 'expired user', 'expired', 'bring back', 'add 30 days', 'renew membership', 'extend', 'deleted at midnight'],
+    keywords: ['membership ending', 'membership ends', 'membership notifications', 'expiring', 'expires soon', 'access ending', 'membership ended', 'expired user', 'expired', 'bring back', 'add 30 days', 'renew membership', 'extend', 'deleted at midnight'],
     answer: 'Three days before someone’s membership ends, the bell shows a notice such as "Sam’s membership ends in 3 days", with Add 30 days and Other length…. When it ends, the person moves to Recently deleted for 30 days with their watch history kept, and the bell says "Priya’s membership ended", with Bring back.',
     steps: [
       'Add 30 days on the notice moves their end date 30 days later, right there. Other length… offers 7 days, 30 days, 90 days, 1 year or Lifetime, counted from their current end date.',
@@ -1821,7 +1822,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     ],
     details: [
       'The person hears about it too: from three days before, their own SlickSync page says when their access ends, and a push goes to any device they turned notifications on for.',
-      'The bell notices always show. A push to you comes with them when Invite notifications is on (Settings → Notifications).',
+      'The bell notices always show. A push to you comes with them when Membership notifications is on (Settings → Notifications). It starts on.',
       'When a membership ends, their addons are taken off their Stremio or Nuvio account, even if they were switched off. If that does not work for someone, the bell names who still has them.',
       'Someone whose membership has ended can only come back with a new length, so they are not removed again the same night.',
     ],

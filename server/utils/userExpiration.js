@@ -63,14 +63,15 @@ const dateIn = (date, timeZone) => {
 
 /**
  * The admin's push for these notices. The bell row is always written (it is
- * what the person running things looks at); the push follows the invitation
- * switch, the one nearest to people and their membership, so no new row is
- * needed in Settings.
+ * what the person running things looks at); the push follows its own switch,
+ * Membership notifications (notifyOnMembership), which is on unless turned off.
  */
+const membershipPushOn = (cfg) => !(cfg && typeof cfg === 'object' && cfg.notifyOnMembership === false)
+
 async function pushToAdmin(prisma, accountId, payload) {
   try {
     const { cfg } = await require('./screenTime').readSync(prisma, accountId)
-    if (cfg.notifyOnInvite !== true) return
+    if (!membershipPushOn(cfg)) return
     const push = require('./pushNotifications')
     if (push.isPushEnabled()) await push.sendPushToAccount(prisma, accountId, payload)
   } catch { /* a push that cannot go is not worth failing the run */ }
@@ -427,6 +428,7 @@ module.exports = {
   scheduleUserExpiration,
   clearUserExpirationSchedule,
   deleteExpiredUsers,
-  warnExpiringUsers
+  warnExpiringUsers,
+  membershipPushOn,
 }
 

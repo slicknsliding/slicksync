@@ -199,6 +199,8 @@ const PEOPLE_TILES: Tile[] = [
   { key: 'notifyOnNewDevice', title: 'New device', also: 'New device notifications', line: 'A stream from somewhere new',
     hint: 'When a person’s stream is seen from an IP address we haven’t confirmed for them before.' },
   { key: 'notifyOnInvite', title: 'Invites', also: 'Invite notifications', line: 'Requests and joins' },
+  { key: 'notifyOnMembership', title: 'Memberships ending', also: 'Membership notifications', line: 'A few days before, and when it ends', def: true,
+    hint: 'A push a few days before someone’s access ends, and when it ends. The bell shows these either way.' },
 ];
 const SYNCING_TILES: Tile[] = [
   { key: 'notifyOnSync', title: 'Sync finished', also: 'Sync notifications', line: 'When a sync completes' },

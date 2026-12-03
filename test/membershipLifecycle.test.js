@@ -168,3 +168,12 @@ test('Message the person: a test run messages nobody; a real run says who it rea
   await assert.rejects(() => run({ prisma, accountId: 'acc', config, payload: {} }), /no person/)
   await assert.rejects(() => run({ prisma, accountId: 'acc', config, payload: { userId: 'gone' } }), /no longer here/)
 })
+
+test('the admin push for memberships follows its own switch, on unless turned off', () => {
+  const { membershipPushOn } = require('../server/utils/userExpiration')
+  assert.equal(membershipPushOn({}), true)
+  assert.equal(membershipPushOn(null), true)
+  assert.equal(membershipPushOn({ notifyOnInvite: false }), true)
+  assert.equal(membershipPushOn({ notifyOnMembership: true }), true)
+  assert.equal(membershipPushOn({ notifyOnMembership: false, notifyOnInvite: true }), false)
+})

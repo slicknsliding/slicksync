@@ -413,6 +413,7 @@ export default function SettingsPage() {
     notifyOnBackup: false,
     notifyOnProxyHealth: false,
     notifyOnConnectionHealth: true,
+    notifyOnMembership: true,
     notifyOnUpdateAvailable: false,
     notifyOnRecoveryKitStale: false,
     notifyOnMosaic: false,
@@ -731,6 +732,7 @@ export default function SettingsPage() {
           notifyOnBackup: settings.notifyOnBackup || false,
           notifyOnProxyHealth: settings.notifyOnProxyHealth || false,
           notifyOnConnectionHealth: settings.notifyOnConnectionHealth !== false,
+          notifyOnMembership: settings.notifyOnMembership !== false,
           notifyOnUpdateAvailable: settings.notifyOnUpdateAvailable || false,
           notifyOnRecoveryKitStale: settings.notifyOnRecoveryKitStale || false,
           notifyOnMosaic: settings.notifyOnMosaic || false,
@@ -1113,6 +1115,7 @@ export default function SettingsPage() {
       notifyOnBackup: false,
       notifyOnProxyHealth: false,
       notifyOnConnectionHealth: true,
+      notifyOnMembership: true,
       notifyOnUpdateAvailable: false,
       notifyOnRecoveryKitStale: false,
       notifyOnMosaic: false,
@@ -1662,6 +1665,17 @@ export default function SettingsPage() {
                     enabled={syncSettings.notifyOnInvite || false}
                     onChange={(v) => handleSaveSetting('notifyOnInvite', v)}
                     label="Toggle invite notifications"
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  label="Membership notifications"
+                  description="Notify a few days before someone’s access ends, and when it ends"
+                >
+                  <ToggleSwitch
+                    enabled={syncSettings.notifyOnMembership !== false}
+                    onChange={(v) => handleSaveSetting('notifyOnMembership', v)}
+                    label="Toggle membership notifications"
                   />
                 </SettingRow>
 

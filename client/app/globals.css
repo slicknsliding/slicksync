@@ -2557,3 +2557,6 @@ html[data-motion="reduced"] [data-nebula-topbar], html[data-motion="reduced"] [d
 [role="dialog"][data-sheet-gone] { pointer-events: none; }
 /* ---- Back where you were (components/layout/ScrollToTopOnNavigate): the card you had opened, marked for a moment. ---- */
 .back-mark { outline: 2px solid var(--color-primary); outline-offset: 2px; border-radius: 14px; }
+/* ---- A person's own Settings on a TV (user/settings): the cards fill the screen in two columns. ---- */
+.tv-settings-columns { column-count: 2; column-gap: 1.5rem; }
+.tv-settings-columns > * { break-inside: avoid; margin: 0 0 1.5rem; }
