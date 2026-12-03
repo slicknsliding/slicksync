@@ -86,17 +86,34 @@ async function pushToAdmin(prisma, accountId, payload) {
  */
 async function warnExpiringUsers(prisma, now = new Date()) {
   const { ACCESS_WARN_DAYS, messagePerson } = require('./personMessages')
-  const soon = new Date(now.getTime() + ACCESS_WARN_DAYS * DAY_MS)
-  const due = (await prisma.user.findMany({
-    where: { expiresAt: { gt: now, lte: soon } },
+  const { resolveAccountTimezone, getAccountDayKey } = require('./dateUtils')
+  // Counted in calendar days on the account's own clock, so an end date three
+  // days away is warned about on that day's run, whatever its time of day,
+  // and the notice's number matches the date it gives.
+  const zones = new Map()
+  const zoneOf = async (accountId) => {
+    if (!zones.has(accountId)) zones.set(accountId, await resolveAccountTimezone(prisma, accountId))
+    return zones.get(accountId)
+  }
+  const dayNo = (date, tz) => Date.parse(`${getAccountDayKey(date, tz)}T00:00:00Z`) / DAY_MS
+  const daysUntil = async (accountId, end) => {
+    const tz = await zoneOf(accountId)
+    return Math.round(dayNo(end, tz) - dayNo(now, tz))
+  }
+  const candidates = await prisma.user.findMany({
+    where: { expiresAt: { gt: now, lte: new Date(now.getTime() + (ACCESS_WARN_DAYS + 1) * DAY_MS) } },
     select: { id: true, accountId: true, username: true, email: true, expiresAt: true, providerType: true },
-  })).filter((u) => u.expiresAt && new Date(u.expiresAt).getTime() > now.getTime())
+  })
+  const due = []
+  for (const u of candidates) {
+    if (!u.expiresAt || new Date(u.expiresAt).getTime() <= now.getTime()) continue
+    if (await daysUntil(u.accountId || 'default', new Date(u.expiresAt)) <= ACCESS_WARN_DAYS) due.push(u)
+  }
   if (due.length === 0) return 0
 
   const { readSync } = require('./screenTime')
   const { updateAccountSyncKey } = require('./accountSyncKey')
   const { createNotification } = require('./notificationStore')
-  const { resolveAccountTimezone } = require('./dateUtils')
   let warned = 0
   for (const user of due) {
     try {
@@ -106,8 +123,8 @@ async function warnExpiringUsers(prisma, now = new Date()) {
       if (cfg.expiryWarned && cfg.expiryWarned[user.id] === endIso) continue
       await updateAccountSyncKey(prisma, accountId, 'expiryWarned', (cur) => ({ ...(cur || {}), [user.id]: endIso }))
 
-      const when = dateIn(new Date(endIso), await resolveAccountTimezone(prisma, accountId))
-      const daysLeft = Math.max(1, Math.ceil((new Date(endIso).getTime() - now.getTime()) / DAY_MS))
+      const when = dateIn(new Date(endIso), await zoneOf(accountId))
+      const daysLeft = Math.max(1, await daysUntil(accountId, new Date(endIso)))
       const title = `${user.username}’s membership ends in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`
       const body = `Ends ${when}.`
 

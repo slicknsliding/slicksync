@@ -45,20 +45,45 @@ function fakePrisma({ users = [], sync = {} } = {}) {
 
 const sam = (days) => ({ id: 'u1', accountId: 'acc', username: 'Sam', email: 'sam@example.invalid', providerType: 'stremio', expiresAt: new Date(Date.now() + days * DAY) })
 
+test('the days are counted by calendar date on the account clock, not rounded up', async () => {
+  const { warnExpiringUsers } = require('../server/utils/userExpiration')
+  // Wednesday Dec 2, 10 PM in Los Angeles (Dec 3, 06:00 UTC).
+  const now = new Date('2026-12-03T06:00:00Z')
+  const at = (iso) => ({ ...sam(0), expiresAt: new Date(iso) })
+  const cases = [
+    ['2026-12-05T06:00:00Z', /ends in 2 days$/, 'Friday, December 4'], // Dec 4, 10 PM LA: two days off, though 48h exactly
+    ['2026-12-05T08:00:00Z', /ends in 3 days$/, 'Saturday, December 5'], // Dec 5, midnight LA
+    ['2026-12-06T07:00:00Z', /ends in 3 days$/, 'Saturday, December 5'], // Dec 5, 11 PM LA: still three calendar days
+    ['2026-12-03T07:30:00Z', /ends in 1 day$/, 'Wednesday, December 2'], // later tonight: never "0 days"
+  ]
+  for (const [iso, title, day] of cases) {
+    const { prisma, state } = fakePrisma({ users: [at(iso)], sync: { accountTimezone: 'America/Los_Angeles' } })
+    assert.equal(await warnExpiringUsers(prisma, now), 1, iso)
+    assert.match(state.notes[0].title, title, iso)
+    assert.equal(state.notes[0].body, `Ends ${day}.`, iso)
+  }
+  // Four calendar days off is not warned about yet, even under 96 hours away.
+  const { prisma, state } = fakePrisma({ users: [at('2026-12-07T09:00:00Z')], sync: { accountTimezone: 'America/Los_Angeles' } })
+  assert.equal(await warnExpiringUsers(prisma, now), 0)
+  assert.equal(state.notes.length, 0)
+})
+
 test('a membership ending in 3 days: one bell row, once per end date', async () => {
   const { warnExpiringUsers } = require('../server/utils/userExpiration')
-  const { prisma, state } = fakePrisma({ users: [sam(2.5)] })
-  assert.equal(await warnExpiringUsers(prisma), 1)
+  // Pinned: Wednesday Dec 2, 10 PM in Los Angeles, so the count can't drift with the hour.
+  const now = new Date('2026-12-03T06:00:00Z')
+  const { prisma, state } = fakePrisma({ users: [{ ...sam(0), expiresAt: new Date(now.getTime() + 2.5 * DAY) }], sync: { accountTimezone: 'America/Los_Angeles' } })
+  assert.equal(await warnExpiringUsers(prisma, now), 1)
   assert.equal(state.notes.length, 1)
   assert.match(state.notes[0].title, /^Sam’s membership ends in 3 days$/)
   assert.match(state.notes[0].body, /^Ends \w+, \w+ \d+\.$/)
   assert.deepEqual(JSON.parse(state.notes[0].data).membership, 'ending')
   // A rerun (or a restart) says nothing more...
-  assert.equal(await warnExpiringUsers(prisma), 0)
+  assert.equal(await warnExpiringUsers(prisma, now), 0)
   assert.equal(state.notes.length, 1)
   // ...but a new end date is warned about afresh.
-  state.users[0].expiresAt = new Date(Date.now() + 1.5 * DAY)
-  assert.equal(await warnExpiringUsers(prisma), 1)
+  state.users[0].expiresAt = new Date(now.getTime() + 1.5 * DAY)
+  assert.equal(await warnExpiringUsers(prisma, now), 1)
   assert.equal(state.notes.length, 2)
   assert.match(state.notes[1].title, /ends in 2 days$/)
 })
