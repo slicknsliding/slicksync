@@ -59,7 +59,8 @@ test('the watcher syncs followers once, after the catalogs stop changing', async
   const synced = []
   follow.useSync(async (acc, id) => { synced.push(id) })
   try {
-    // First look after a start: nothing to catch up.
+    // First look after a start: only notes the catalogs (the catch-up sync
+    // needs one quiet look, and the burst below keeps it waiting).
     assert.deepEqual(await follow.checkCatalogFollow(w.prisma), [])
     // A burst: two changes in a row only wait.
     w.lists.push({ id: 'l2', name: 'Christmas movies' })
@@ -76,6 +77,27 @@ test('the watcher syncs followers once, after the catalogs stop changing', async
     w.lists.pop()
     assert.deepEqual(await follow.checkCatalogFollow(w.prisma), [])
     assert.deepEqual(await follow.checkCatalogFollow(w.prisma), [])
+  } finally {
+    follow.useSync(null)
+    follow.forgetForTests()
+  }
+})
+
+test('a catalog changed before the watcher first looks still reaches the follower', async () => {
+  // Seen on a real instance: the person turned follow on and was synced, a
+  // catalog was added seconds later, and the watcher's first look took the
+  // new catalogs as already synced - the row never arrived.
+  follow.forgetForTests()
+  const w = world({ users: [maya, noah], lists: [{ id: 'l1', name: 'Kids' }] })
+  await follow.setFollowing(w.prisma, 'acc', 'maya', true)
+  w.lists.push({ id: 'l2', name: 'Christmas movies' })
+  const synced = []
+  follow.useSync(async (acc, id) => { synced.push(id) })
+  try {
+    assert.deepEqual(await follow.checkCatalogFollow(w.prisma), [])
+    assert.deepEqual(await follow.checkCatalogFollow(w.prisma), ['maya'])
+    assert.deepEqual(await follow.checkCatalogFollow(w.prisma), [])
+    assert.deepEqual(synced, ['maya'])
   } finally {
     follow.useSync(null)
     follow.forgetForTests()

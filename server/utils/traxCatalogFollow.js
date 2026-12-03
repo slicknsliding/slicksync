@@ -85,9 +85,13 @@ async function checkCatalogFollow(prisma) {
     const { getListsForAccount } = require('../routes/traxAddon')
     const fp = catalogFingerprint(await getListsForAccount(prisma, accountId))
     const state = seen.get(accountId)
-    // First look (a restart, or the first follower): nothing to catch up -
-    // any sync from here on already carries the current address.
-    if (!state) { seen.set(accountId, { synced: fp, pending: null }); continue }
+    // First look (a restart, or the first follower): what their last sync
+    // carried is not known here. Taking these catalogs as synced lost a
+    // change made in between (seen live: a follower synced, a catalog added
+    // seconds later, then the first look - the row never came). So they are
+    // synced once more when the next look finds the catalogs unchanged; a
+    // sync with nothing to change leaves their app as it is.
+    if (!state) { seen.set(accountId, { synced: null, pending: fp }); continue }
     if (fp === state.synced) { state.pending = null; continue }
     if (state.pending !== fp) { state.pending = fp; continue }
     state.synced = fp
