@@ -12,34 +12,44 @@ import { ArrowUpTrayIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { Button } from '@/components/ui';
 import { HistoryImportFlow, type HistoryImportFlowHandle } from '@/components/user/HistoryImportFlow';
 import { userHistoryImport } from '@/lib/user-api';
+import { TVFocusable } from '@/components/tv/TVFocusable';
+import { useTVStops } from '@/components/tv/useTVModal';
 
 export function HistoryImportTile({ userId, authKey }: { userId: string; authKey: string }) {
   const tileRef = useRef<HTMLButtonElement>(null);
   const flowRef = useRef<HistoryImportFlowHandle>(null);
   const [open, setOpen] = useState(false);
+  const toggle = () => setOpen((v) => !v);
+  // On a TV the tile is a remote stop; its ring sits inside its own edge, so
+  // a tile as wide as the card never grows past it.
+  const tvStop = useTVStops();
+
+  const tile = (
+    <button
+      ref={tileRef}
+      type="button"
+      onClick={toggle}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      className={`relative w-full flex items-center gap-3.5 p-4 rounded-lg mt-3 text-left transition-colors hover:bg-surface-hover ${open ? 'ring-1 ring-[var(--color-primary)]' : ''}`}
+      style={{ background: 'var(--color-surface-elevated)' }}
+    >
+      <span className="w-9 h-9 shrink-0 rounded-[10px] flex items-center justify-center" style={{ background: 'var(--color-primary-muted)', color: 'var(--color-primary)' }}>
+        <ArrowUpTrayIcon className="w-5 h-5" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium" style={{ color: 'var(--color-text)' }}>Import your watch history</span>
+        <span className="block text-sm mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
+          Bring in an IMDb, Letterboxd, Trakt or Netflix export. You see what will be added first.
+        </span>
+      </span>
+      <ChevronRightIcon className="w-[18px] h-[18px] shrink-0 text-muted" />
+    </button>
+  );
 
   return (
     <>
-      <button
-        ref={tileRef}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        className={`w-full flex items-center gap-3.5 p-4 rounded-lg mt-3 text-left transition-colors hover:bg-surface-hover ${open ? 'ring-1 ring-[var(--color-primary)]' : ''}`}
-        style={{ background: 'var(--color-surface-elevated)' }}
-      >
-        <span className="w-9 h-9 shrink-0 rounded-[10px] flex items-center justify-center" style={{ background: 'var(--color-primary-muted)', color: 'var(--color-primary)' }}>
-          <ArrowUpTrayIcon className="w-5 h-5" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block font-medium" style={{ color: 'var(--color-text)' }}>Import your watch history</span>
-          <span className="block text-sm mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
-            Bring in an IMDb, Letterboxd, Trakt or Netflix export. You see what will be added first.
-          </span>
-        </span>
-        <ChevronRightIcon className="w-[18px] h-[18px] shrink-0 text-muted" />
-      </button>
+      {tvStop ? <TVFocusable ringInside onEnterPress={toggle}>{tile}</TVFocusable> : tile}
 
       <HistoryImportFlow
         ref={flowRef}
@@ -61,7 +71,8 @@ export function HistoryImportTile({ userId, authKey }: { userId: string; authKey
               IMDb and Letterboxd give you a CSV you can import directly. Trakt gives you a ZIP &mdash; unzip it and select every file inside at once; only the history and ratings JSON actually carry anything importable, everything else is skipped automatically. Netflix (Account &rarr; Viewing activity &rarr; Download all), TV Time, Plex/Tautulli and Movary CSV exports work through the same button too. Movies and their ratings are imported; episode history is skipped.
             </p>
             <div className="mt-3">
-              <Button variant="secondary" size="sm" leftIcon={<ArrowUpTrayIcon className="w-4 h-4" />} onClick={() => flowRef.current?.pick()}>
+              {/* The remote starts here, not on the IMDb link above it. */}
+              <Button variant="secondary" size="sm" data-tv-initial="" leftIcon={<ArrowUpTrayIcon className="w-4 h-4" />} onClick={() => flowRef.current?.pick()}>
                 Import history
               </Button>
             </div>

@@ -12,6 +12,8 @@ import { PencilIcon, PhotoIcon } from '@heroicons/react/24/solid';
 import { Avatar, AvatarColorSwatches, Button, Input } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
 import { AnchoredPopup } from '@/components/user/AnchoredPopup';
+import { TVFocusable } from '@/components/tv/TVFocusable';
+import { useTVStops } from '@/components/tv/useTVModal';
 import { useUserAuth } from '@/lib/hooks/useUserAuth';
 import { userAvatar, type NuvioCoversPage } from '@/lib/user-api';
 
@@ -28,6 +30,14 @@ export function ProfilePictureEditor({ name, email }: { name: string; email?: st
   const rowRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const toggle = () => setOpen((o) => !o);
+  // On a TV the Change picture button is the remote's stop (the avatar beside
+  // it opens the same popup, so one stop is enough).
+  const tvStop = useTVStops();
+  const changeButton = (
+    <Button type="button" variant="secondary" size="md" onClick={toggle} aria-haspopup="dialog" aria-expanded={open}>
+      Change picture
+    </Button>
+  );
 
   return (
     <div ref={rowRef} className="flex items-center gap-4 flex-wrap">
@@ -61,10 +71,8 @@ export function ProfilePictureEditor({ name, email }: { name: string; email?: st
         <h3 className="text-xl font-semibold break-words" style={{ color: 'var(--color-text)' }}>{name}</h3>
         <p className="text-sm break-all" style={{ color: 'var(--color-text-muted)' }}>{email}</p>
       </div>
-      <Button type="button" variant="secondary" size="md" onClick={toggle} aria-haspopup="dialog" aria-expanded={open}>
-        Change picture
-      </Button>
-      {open && <PicturePopup anchorRef={rowRef} name={name} email={email} onClose={() => setOpen(false)} />}
+      {tvStop ? <TVFocusable onEnterPress={toggle}>{changeButton}</TVFocusable> : changeButton}
+      {open &&<PicturePopup anchorRef={rowRef} name={name} email={email} onClose={() => setOpen(false)} />}
     </div>
   );
 }
@@ -141,7 +149,7 @@ function PicturePopup({ anchorRef, name, email, onClose }: {
   ];
 
   return (
-    <AnchoredPopup anchorRef={anchorRef} onClose={onClose} title="Change picture" width={360}>
+    <AnchoredPopup anchorRef={anchorRef} onClose={onClose} title="Change picture" width={360} remote>
       <div className="flex items-center gap-3.5">
         <Avatar name={name} email={email} src={preview} colorIndex={previewColor} size="xl" className="w-[72px] h-[72px] shrink-0" />
         <p className="text-[13px]" style={{ color: 'var(--color-text-muted)' }}>
@@ -156,6 +164,8 @@ function PicturePopup({ anchorRef, name, email, onClose }: {
             type="button"
             role="tab"
             data-mh-chip=""
+            // On a TV the remote starts on the chosen tab, not on the corner X.
+            data-tv-initial={tab === t.id ? '' : undefined}
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
             className={`flex-1 min-w-0 px-2 py-1.5 rounded-full text-[13px] font-medium whitespace-nowrap transition-colors ${tab === t.id ? 'bg-surface-hover text-default' : 'text-muted hover:text-default'}`}
