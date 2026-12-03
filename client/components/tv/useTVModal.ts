@@ -3,6 +3,8 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
 import { getCurrentFocusKey, setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import { useIsTV } from '@/lib/hooks/useIsTV';
+// Each imports the other; both only call across at run time, never on load.
+import { box, landTVZone, pick } from './TVControlZone';
 
 // TV only: keeps the remote inside an open window (Modal) whose controls are
 // ordinary buttons and fields, not remote stops of their own.
@@ -80,6 +82,12 @@ function firstStop(panel: HTMLElement): HTMLElement | null {
 
 /** The nearest control in that direction, by where they sit on screen. */
 function nextStop(panel: HTMLElement, from: HTMLElement, dir: 'up' | 'down' | 'left' | 'right'): HTMLElement | null {
+  // A row at a time, as the Settings tabs move (TVControlZone): weighing
+  // sideways distance double skipped a row whose buttons sit at its far end -
+  // Bring back in Maintenance, under Scan history, was never reached going
+  // down. Along a row, or with no row that way, the nearest by distance.
+  const row = pick(box(from), controls(panel).filter((el) => el !== from && !from.contains(el) && !el.contains(from)).map((el) => ({ el, b: box(el) })), dir);
+  if (row) return row.el;
   const a = from.getBoundingClientRect();
   const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
   let best: HTMLElement | null = null, bestScore = Infinity;
@@ -125,6 +133,13 @@ export const ARROWS: Record<string, 'up' | 'down' | 'left' | 'right'> = {
   Up: 'up', Down: 'down', Left: 'left', Right: 'right',
 };
 
+/** Controls that use the arrow keys themselves (tabs, choices, sliders, lists). */
+const OWN_ARROWS = /^(tab|radio|menuitem|menuitemradio|menuitemcheckbox|slider|option|combobox|spinbutton|listbox|grid|gridcell|tree|treeitem)$/;
+function plainControl(el: HTMLElement) {
+  if (OWN_ARROWS.test(el.getAttribute('role') || '')) return false;
+  return el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement || (el instanceof HTMLInputElement && el.type === 'checkbox');
+}
+
 export function focusStop(el: HTMLElement) {
   el.focus({ preventScroll: true });
   el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
@@ -161,6 +176,11 @@ export function useTVModal(active: boolean, panelRef: React.RefObject<HTMLElemen
       if (first) focusStop(first);
     }, d));
 
+    // Arrow presses this window kept from scrolling the page (see onCapture);
+    // any other cancelled press was handled by a control inside.
+    const ours = new WeakSet<KeyboardEvent>();
+    const handled = (e: KeyboardEvent) => e.defaultPrevented && !ours.has(e);
+
     const onKey = (e: KeyboardEvent) => {
       const panel = ownsKeys();
       if (!panel) return;
@@ -185,13 +205,13 @@ export function useTVModal(active: boolean, panelRef: React.RefObject<HTMLElemen
       }
       if (enter) {
         // OK on a tick box or a choice ticks it, like Space would.
-        if (!e.defaultPrevented && target instanceof HTMLInputElement && (target.type === 'checkbox' || target.type === 'radio')) {
+        if (!handled(e) && target instanceof HTMLInputElement && (target.type === 'checkbox' || target.type === 'radio')) {
           e.preventDefault();
           target.click();
         }
         return;
       }
-      if (e.defaultPrevented || fieldKeepsArrow(target, dir)) return;
+      if (handled(e) || fieldKeepsArrow(target, dir)) return;
       e.preventDefault();
       const next = nextStop(panel, target, dir);
       if (next) focusStop(next);
@@ -206,14 +226,21 @@ export function useTVModal(active: boolean, panelRef: React.RefObject<HTMLElemen
     const onKeyDown = (e: KeyboardEvent) => { mark(e); onKey(e); };
     const onCapture = (e: KeyboardEvent) => {
       if (!ARROWS[e.key] && e.key !== 'Enter' && !(e.key === 'Escape')) return;
+      // The move below comes once the press is over, after the browser has
+      // already scrolled the page behind the window a step (40px a press in
+      // the Limits popup). On a plain button an arrow only ever moves the
+      // remote, so the page is kept still here, on the way down.
+      const owner = ownsKeys();
+      const at = e.target as HTMLElement | null;
+      if (ARROWS[e.key] && owner && at && owner.contains(at) && plainControl(at)) { e.preventDefault(); ours.add(e); }
       setTimeout(() => {
         if (reached.has(e) || !ownsKeys()) return;
         const target = e.target as HTMLElement | null;
         if (!target || !panelRef.current?.contains(target)) return;
         // Escape never got to the popup's own close either.
-        if (e.key === 'Escape') { if (!e.defaultPrevented) closeRef.current(); return; }
+        if (e.key === 'Escape') { if (!handled(e)) closeRef.current(); return; }
         const dir = ARROWS[e.key];
-        if (!dir || e.defaultPrevented || fieldKeepsArrow(target, dir)) return;
+        if (!dir || handled(e) || fieldKeepsArrow(target, dir)) return;
         touched = true;
         const next = nextStop(panelRef.current, target, dir);
         if (next) focusStop(next);
@@ -234,6 +261,10 @@ export function useTVModal(active: boolean, panelRef: React.RefObject<HTMLElemen
         const el = document.activeElement as HTMLElement | null;
         if (el && el !== document.body && !el.closest('[data-tv-stop]')) el.blur?.();
         if (returnKey) { try { setFocus(returnKey); } catch {} }
+        // Opened from inside a remote area (the Tasks tools): the library keeps
+        // that area as its stop, so the line above changes nothing - put the
+        // remote back on the control that opened the window.
+        landTVZone();
       }, 0);
     };
   }, [active, panelRef, closeOnEscape]);

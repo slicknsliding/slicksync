@@ -10,6 +10,7 @@ import { UserPageContainer } from '@/components/user/UserPageContainer';
 import { UserMobileMenuContext } from '@/lib/hooks/useUserMobileMenu';
 import { PersonSidebar } from '@/components/user/PersonSidebar';
 import { useLayoutMode } from '@/lib/layout-mode';
+import { TVBackButton } from '@/components/tv/TVBackButton';
 
 /**
  * User panel layout: the same top bar as the admin pages (PersonTopbar)
@@ -67,6 +68,9 @@ export default function UserLayout({
         <PersonArrange>
         <UserMobileMenuContext.Provider value={{ isOpen: isMobileMenuOpen, onOpen: handleOpen, onClose: handleClose }}>
           <div className="relative min-h-screen">
+            {/* The TV remote's Back: closes an open window first, then goes back
+                a page, and only leaves the app from the first page. */}
+            <TVBackButton />
             {/* The collapsed nav opens inside the bar, so nothing locks the page
                 behind it the way the old side drawer did. */}
             {sidebar && <PersonSidebar />}

@@ -21,12 +21,12 @@ import { ARROWS, controls, fieldKeepsArrow, focusStop, tvModalOpen } from './use
 // sits above. An open window (Modal) keeps the keys to itself.
 
 type Dir = 'up' | 'down' | 'left' | 'right';
-type Box = { x: number; y: number; w: number; h: number };
+export type Box = { x: number; y: number; w: number; h: number };
 type Stop = { el: HTMLElement; b: Box };
 /** Where the remote last was in a tab: the control, and its middle on the page. */
 type Spot = { el: HTMLElement; x: number; y: number };
 
-const box = (el: Element): Box => {
+export const box = (el: Element): Box => {
   const r = el.getBoundingClientRect();
   return { x: r.left, y: r.top, w: r.width, h: r.height };
 };
@@ -36,7 +36,7 @@ const overlapsV = (a: Box, b: Box) => b.y < a.y + a.h && b.y + b.h > a.y;
 /** The next control that way. Up and Down go a row at a time, to the control
  *  in that row most in line with this one, so nothing is skipped; Left and
  *  Right stay in the row. */
-function pick(from: Box, list: Stop[], dir: Dir): Stop | null {
+export function pick(from: Box, list: Stop[], dir: Dir): Stop | null {
   const c = list.filter(({ b }) => (
     dir === 'down' ? b.y >= from.y + from.h - 4
       : dir === 'up' ? b.y + b.h <= from.y + 4

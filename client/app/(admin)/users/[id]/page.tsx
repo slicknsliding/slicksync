@@ -2396,6 +2396,8 @@ export default function UserDetailPage() {
                 Trakt's own free export and needs no app and no VIP. */}
             <PageSection className="mb-6">
               <Card padding="lg">
+                {/* TV: Up and Down go a row at a time inside the card (TVFocusable). */}
+                <div data-tv-rows={isTV ? '' : undefined}>
                 {tvFocus(
                   <button
                     type="button"
@@ -2423,6 +2425,7 @@ export default function UserDetailPage() {
 
                 {renderTrackingBody()}
                 </div></Glide>
+                </div>
 
               </Card>
             </PageSection>
@@ -2489,6 +2492,7 @@ export default function UserDetailPage() {
                 and needs no API app, which the removed OAuth route did. */}
             <PageSection className="mb-6">
               <Card padding="lg">
+                <div data-tv-rows={isTV ? '' : undefined}>
                 {tvFocus(
                   <button
                     type="button"
@@ -2517,6 +2521,7 @@ export default function UserDetailPage() {
                 <Glide open={openSections.history}><div className="mt-4">
                 {renderHistoryBody()}
                 </div></Glide>
+                </div>
               </Card>
             </PageSection>
             </>
