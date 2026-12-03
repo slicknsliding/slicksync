@@ -785,7 +785,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       const effectiveBase = base || (reqBaseUsable ? reqBase : '')
       res.json({
         enabled,
-        manifestUrl: effectiveBase ? `${effectiveBase}/trax/${traxToken}/v${require('./traxAddon').traxPathVersion(user)}/manifest.json` : null,
+        manifestUrl: effectiveBase ? `${effectiveBase}/trax/${traxToken}/v${await require('../utils/traxCatalogFollow').addressVersion(prisma, user)}/manifest.json` : null,
         autoInstall: !!base,
         baseKnown: !!base,
         baseSource,
@@ -823,6 +823,55 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       rows: orderedTraxRows(lists, user.traxRowsJson).map((r) => ({ key: r.key, name: r.name, hidden: r.hidden })),
     }
   }
+
+  // Sync one person in the background with the account's own sync settings,
+  // the way a save that changes their SlickTrax address does.
+  async function syncPersonQuietly(accountId, userId, source, req = null) {
+    let unsafeMode = false
+    let useCustomFields = true
+    const acct = await prisma.appAccount.findFirst({ where: { id: accountId }, select: { sync: true } })
+    let cfg = acct?.sync
+    if (typeof cfg === 'string') { try { cfg = JSON.parse(cfg) } catch { cfg = null } }
+    if (cfg && typeof cfg === 'object') {
+      if (typeof cfg.safe === 'boolean') unsafeMode = !cfg.safe
+      if (typeof cfg.useCustomFields === 'boolean') useCustomFields = cfg.useCustomFields
+      else if (typeof cfg.useCustomNames === 'boolean') useCustomFields = cfg.useCustomNames
+    }
+    const syncReq = req || { appAccountId: accountId, headers: {}, body: {} }
+    return syncUserAddons(prisma, userId, unsafeMode, syncReq, decrypt, getAccountId, useCustomFields, { source })
+  }
+
+  // "Update their rows when catalogs change" (utils/traxCatalogFollow.js):
+  // the person's own choice, off by default. The watcher syncs followers
+  // after a catalog change; flipping the switch changes their address, so
+  // they are synced now too.
+  require('../utils/traxCatalogFollow').useSync((accountId, userId) => syncPersonQuietly(accountId, userId, 'trax'))
+  router.get('/:id/trax-follow-catalogs', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      const user = await prisma.user.findFirst({ where: { id: req.params.id, accountId }, select: { id: true } })
+      if (!user) return res.status(404).json({ error: 'User not found' })
+      res.json({ on: await require('../utils/traxCatalogFollow').isFollowing(prisma, accountId, user.id) })
+    } catch (error) {
+      console.error('Error reading catalog follow:', error)
+      res.status(500).json({ error: 'Could not read that setting' })
+    }
+  })
+  router.put('/:id/trax-follow-catalogs', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      const user = await prisma.user.findFirst({ where: { id: req.params.id, accountId }, select: { id: true, traxAddonEnabled: true, isActive: true } })
+      if (!user) return res.status(404).json({ error: 'User not found' })
+      const on = await require('../utils/traxCatalogFollow').setFollowing(prisma, accountId, user.id, req.body?.on === true)
+      if (user.traxAddonEnabled && user.isActive) {
+        setImmediate(() => syncPersonQuietly(accountId, user.id, 'trax', req).catch((e) => console.warn('[SlickTrax] sync after catalog follow change failed:', e?.message)))
+      }
+      res.json({ on })
+    } catch (error) {
+      console.error('Error saving catalog follow:', error)
+      res.status(500).json({ error: 'Could not save that setting' })
+    }
+  })
 
   router.get('/:id/trax-rows', async (req, res) => {
     try {
@@ -3243,7 +3292,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
         // shows a link. Answering from the server is the only honest way.
         traxBaseKnown: !!traxBase,
         traxManifestUrl: (traxBase && user.traxToken)
-          ? traxBase + '/trax/' + user.traxToken + '/v' + require('./traxAddon').traxPathVersion(user) + '/manifest.json'
+          ? traxBase + '/trax/' + user.traxToken + '/v' + (await require('../utils/traxCatalogFollow').addressVersion(prisma, user)) + '/manifest.json'
           : null,
       }
 

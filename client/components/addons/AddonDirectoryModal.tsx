@@ -31,6 +31,19 @@ interface AddonDirectoryModalProps {
   onClose: () => void;
   /** Called after a successful add so the caller can refresh its list. */
   onAdded: () => void;
+  /** The account's own addons, so listings it already has can say "Added". */
+  existing?: Array<{ manifestUrl?: string | null; stremioAddonId?: string | null }>;
+}
+
+// Same address with or without a trailing slash, query or host casing.
+function canonicalManifestUrl(u?: string | null): string {
+  if (!u) return '';
+  try {
+    const x = new URL(u);
+    return `${x.protocol}//${x.host.toLowerCase()}${x.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return u.trim().split(/[?#]/)[0].replace(/\/+$/, '').toLowerCase();
+  }
 }
 
 // Categories the upstream directory actually uses, in rough order of how
@@ -71,7 +84,7 @@ function AddonLogo({ src }: { src: string }) {
   );
 }
 
-export function AddonDirectoryModal({ isOpen, onClose, onAdded }: AddonDirectoryModalProps) {
+export function AddonDirectoryModal({ isOpen, onClose, onAdded, existing }: AddonDirectoryModalProps) {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [category, setCategory] = useState('');
@@ -164,6 +177,16 @@ export function AddonDirectoryModal({ isOpen, onClose, onAdded }: AddonDirectory
       setSearch(''); setDebouncedSearch(''); setCategory(''); setPage(1); setResult(null); setError(null);
     }
   }, [isOpen]);
+
+  // Manifest id first (a set-up Torrentio has its own URL but the same id);
+  // URLs only when an id is missing on either side.
+  const isAdded = (a: { manifestId?: string | null; manifestUrl: string }) => {
+    const url = canonicalManifestUrl(a.manifestUrl);
+    return (existing || []).some((e) => {
+      if (a.manifestId && e.stremioAddonId) return a.manifestId === e.stremioAddonId;
+      return !!url && canonicalManifestUrl(e.manifestUrl) === url;
+    });
+  };
 
   const handleAdd = async (manifestUrl: string, name: string) => {
     setAddingUrl(manifestUrl);
@@ -278,7 +301,9 @@ export function AddonDirectoryModal({ isOpen, onClose, onAdded }: AddonDirectory
           )}
           {result?.addons
             .filter((a) => !hideDead || reachability[a.manifestUrl] !== 'dead')
-            .map((a) => (
+            .map((a) => {
+            const added = isAdded(a);
+            return (
             <div key={a.manifestUrl} className="flex items-start gap-3 p-3 rounded-xl" style={{ background: 'var(--color-surface-hover)' }}>
               {a.logo ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -289,6 +314,14 @@ export function AddonDirectoryModal({ isOpen, onClose, onAdded }: AddonDirectory
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-medium text-default">{a.name}</span>
+                  {added && (
+                    <span className="inline-flex items-center gap-1 rounded-full font-medium px-2 py-0.5 text-xs" style={{ background: 'var(--color-successMuted)', color: 'var(--color-success)' }}>
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path fillRule="evenodd" clipRule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z" />
+                      </svg>
+                      Added
+                    </span>
+                  )}
                   {reachability[a.manifestUrl] === 'dead' && (
                     <Badge variant="error" size="sm">Not responding</Badge>
                   )}
@@ -303,7 +336,7 @@ export function AddonDirectoryModal({ isOpen, onClose, onAdded }: AddonDirectory
                 </div>
                 {a.description && <p className="text-xs text-muted mt-1 line-clamp-2">{a.description}</p>}
               </div>
-              <div className="shrink-0">
+              {(a.configureUrl || !added) && <div className="shrink-0">
                 {a.configureUrl ? (
                   <Button
                     variant="secondary"
@@ -314,7 +347,7 @@ export function AddonDirectoryModal({ isOpen, onClose, onAdded }: AddonDirectory
                   >
                     Configure first
                   </Button>
-                ) : (
+                ) : !added && (
                   <Button
                     variant="primary"
                     size="sm"
@@ -325,9 +358,10 @@ export function AddonDirectoryModal({ isOpen, onClose, onAdded }: AddonDirectory
                     Add
                   </Button>
                 )}
-              </div>
+              </div>}
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {result && result.pagination.totalPages > 1 && (

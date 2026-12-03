@@ -307,8 +307,12 @@ async function checkForNewEpisodes(prisma) {
 
       const epLabel = `S${String(latest.season).padStart(2, '0')}E${String(latest.episode).padStart(2, '0')}`
 
-      const { isDigestEnabled, queueDigestEntry } = require('./notificationDigest')
-      const digestOn = await isDigestEnabled(prisma, show.accountId)
+      const { queueIfDigest } = require('./notificationDigest')
+      // New episodes have no switch of their own, so digest mode alone queues.
+      const digestOn = await queueIfDigest(prisma, show.accountId, {
+        category: 'episode',
+        summary: `${metadata.title || show.showName} ${epLabel}${latest.title ? ` · ${latest.title}` : ''}`,
+      })
 
       // Native web-push to any PWA-installed device that opted in - fires even
       // when SlickSync isn't open. Best-effort; failures never block the rest.
@@ -327,12 +331,10 @@ async function checkForNewEpisodes(prisma) {
         } catch {}
       }
 
-      if (digestOn) {
-        // Queued regardless of whether Discord is even configured - the
-        // digest poller decides which channels (push, Discord, or both) to
-        // actually deliver it through.
-        await queueDigestEntry(prisma, show.accountId, 'episode', `${metadata.title || show.showName} ${epLabel}${latest.title ? ` · ${latest.title}` : ''}`)
-      } else {
+      if (!digestOn) {
+        // (When digest mode took it, it is queued above - regardless of
+        // whether Discord is even configured; the digest poller decides which
+        // channels to deliver it through.)
         const target = await getNotifyTarget(prisma, show.accountId)
         if (target.enabled && target.webhookUrl) {
           // "Who's behind" flavor - a watcher already past the new episode

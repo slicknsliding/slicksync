@@ -17,6 +17,7 @@ export const HELPERS = [
   { id: 'topbar', title: 'Top bar tucks away when you scroll', line: 'The top bar slides up out of sight when you scroll down a page and comes back as soon as you scroll up. On a computer, the pointer at the top edge brings it back too', on: true },
   { id: 'firstfield', title: 'Go to the field that needs fixing', line: 'When something can’t be saved because a box is empty, the cursor goes to that box and the message shows right under it', on: true },
   { id: 'recent', title: 'Recent searches', line: 'Tap into an empty search box and your last few searches on that page show under it. Tap one to search it again. Kept in this browser only', on: true },
+  { id: 'listrefresh', title: 'Lists refresh when you come back', line: 'Users, Groups, Addons, Invitations, the Vault and Catalogs fetch what changed when you come back to the app, and pulling down refreshes the list instead of reloading the page', on: true },
   { id: 'nextperson', title: 'Next and previous person', line: 'On a person’s page, arrows beside the bell go to the next or previous person in your Users order. On a computer ← and → do the same; on a phone, swipe sideways', on: true },
   { id: 'drafts', title: 'Half-filled windows come back', line: 'Close an Add window by accident and it opens again with what you had typed, with Start over to clear it. Passwords and keys are never kept', on: true },
 ] as const;

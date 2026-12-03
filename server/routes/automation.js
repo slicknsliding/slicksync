@@ -163,7 +163,7 @@ module.exports = ({ prisma, getAccountId }) => {
       if (!rule) return res.status(404).json({ error: 'Rule not found' });
 
       const payload = samplePayloadFor(rule.triggerType);
-      const results = await runActions(prisma, accountId, rule, payload);
+      const results = await runActions(prisma, accountId, rule, payload, { test: true });
 
       await prisma.automationRun.create({
         data: {

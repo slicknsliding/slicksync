@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { fxBuzz, helperOn, stillPlease } from '@/lib/effects';
 import { swipeBackGoes } from '@/lib/quickHelpers';
+import { pullRefreshList } from '@/lib/listRefresh';
 
 /**
  * Back to top: a round button that slides in at the bottom corner once a page
@@ -48,7 +49,8 @@ const LINE = 70;
 /**
  * Pull down to refresh, for touch screens (the installed app has no reload
  * button): pulled from the very top of a page, the SlickSync mark comes down
- * with the finger, turning; let go past the line and the page reloads. It
+ * with the finger, turning; let go past the line and the page reloads (or, with
+ * Lists refresh when you come back, the list's data is fetched again). It
  * leaves alone anything that scrolls by itself, open windows and menus,
  * sideways swipes and drags.
  */
@@ -102,7 +104,21 @@ export function PullRefresh() {
       el.style.transition = '';
       el.style.transform = 'translate(-50%, 14px)';
       el.classList.add('spin');
-      window.setTimeout(() => window.location.reload(), 350);
+      // Lists refresh when you come back: a list page refetches its own data and
+      // the mark spins until it is in; anything else (or a failed fetch) reloads the app.
+      const reload = () => window.location.reload();
+      const settleMark = () => {
+        el.style.transform = '';
+        el.classList.remove('spin');
+        place(0, false);
+        pull = 0; busy = false;
+      };
+      const began = Date.now();
+      pullRefreshList().then((ok) => {
+        if (!ok) { window.setTimeout(reload, Math.max(0, 350 - (Date.now() - began))); return; }
+        // Spin long enough to be seen, even when the data came back at once.
+        window.setTimeout(settleMark, Math.max(0, 600 - (Date.now() - began)));
+      }, () => reload());
     };
     // Heard on the way down (capture): parts of some pages keep their touches
     // to themselves, and the pull has to work wherever the finger lands.

@@ -201,7 +201,16 @@ const FIELD_BY_PROVIDER = {
   rpdb: 'rpdbApiKey',
 };
 
-async function checkAndPersistAccountKeys(prisma, accountId, { notify = true, only = null } = {}) {
+// Stable stand-in for a key, so a quick recheck can tell the key was edited
+// without keeping the key itself around.
+function keyFingerprint(key) {
+  return key ? require('crypto').createHash('sha256').update(String(key)).digest('hex').slice(0, 16) : '';
+}
+
+// `report` (optional object) is filled with what this run found, for the quick
+// recheck below; `recheck` + `expectFingerprint` mark a run made by that
+// recheck, which skips the chain bookkeeping and stops if the key was edited.
+async function checkAndPersistAccountKeys(prisma, accountId, { notify = true, only = null, report = null, recheck = false, expectFingerprint = null } = {}) {
   const { resolveKeyFromSettings } = require('./listImport');
   const noReq = null;
   const getId = () => accountId;
@@ -224,6 +233,19 @@ async function checkAndPersistAccountKeys(prisma, accountId, { notify = true, on
   // previous results for providers not in this run.
   const all = { tmdb, omdb, mdblist, rpdb };
   const toCheck = only && all[only] !== undefined ? { [only]: all[only] } : all;
+
+  if (report && only) report.fingerprint = keyFingerprint(all[only]);
+  if (expectFingerprint && only && keyFingerprint(all[only]) !== expectFingerprint) {
+    // The key was edited or removed since the failure. The one exception is an
+    // automatic promotion, which swaps keys itself and is followed up below.
+    const acct = await prisma.appAccount.findUnique({ where: { id: accountId }, select: { sync: true } });
+    let cur = acct?.sync;
+    if (typeof cur === 'string') { try { cur = JSON.parse(cur); } catch { cur = {}; } }
+    if (!(cur && cur.promotedKeys && cur.promotedKeys[only])) {
+      if (report) report.gone = true;
+      return null;
+    }
+  }
   const results = await runKeyHealthChecks(toCheck);
 
   const account = await prisma.appAccount.findUnique({ where: { id: accountId }, select: { sync: true } });
@@ -358,6 +380,15 @@ async function checkAndPersistAccountKeys(prisma, accountId, { notify = true, on
     data: { sync: JSON.stringify({ ...cfg, keyHealth: mergedHealth }) },
   });
 
+  if (report) {
+    report.results = results;
+    report.promotedStill = !!(only && cfg.promotedKeys && cfg.promotedKeys[only]);
+  }
+  if (!recheck) {
+    try { startOrEndQuickRechecks({ prisma, accountId, cfg, previousHealth, results, all, toCheck }); }
+    catch (e) { console.warn('[KeyHealth] quick recheck bookkeeping failed:', e?.message); }
+  }
+
   if (notify) {
     try {
       const shouldNotify = await getNotifyTarget(prisma, accountId);
@@ -444,6 +475,47 @@ async function checkAndPersistAccountKeys(prisma, accountId, { notify = true, on
   return mergedHealth;
 }
 
+// Quick recheck of a failing key (see vaultMonitor.js: same gaps, same 24-hour
+// window). A check that finds a key failing for real - not just rate limited -
+// starts one; a pass ends it; an edited key that still fails starts afresh.
+// A failure that was already known, or one found after the window ran out, does
+// not start another: the daily check has it from there.
+function startOrEndQuickRechecks({ prisma, accountId, cfg, previousHealth, results, all, toCheck }) {
+  const monitor = require('./vaultMonitor');
+  for (const provider of Object.keys(toCheck)) {
+    const r = results[provider];
+    if (!r) continue;
+    const key = monitor.recheckKey(accountId, 'meta', provider);
+    const promotedStill = !!(cfg.promotedKeys && cfg.promotedKeys[provider]);
+    if (r.ok === true) {
+      if (!promotedStill) monitor.cancelRecheck(key);
+      continue;
+    }
+    if (r.ok !== false || r.rateLimited) continue;
+    const fingerprint = keyFingerprint(all[provider]);
+    const known = previousHealth[provider]?.ok === false && !previousHealth[provider]?.rateLimited;
+    const running = monitor._test.rechecks.get(key);
+    if (running && running.fingerprint !== fingerprint) { monitor.cancelRecheck(key); }
+    else if (running || known) continue;
+    monitor.startRecheck(key, (chain) => recheckMetadataKey(prisma, accountId, provider, chain), { fingerprint });
+  }
+}
+
+// One quick recheck of one key. Resolves 'pass' | 'fail' | 'transient' | 'gone'.
+// A pass goes through the same path as the daily check, so the swap-back of a
+// promoted key and the "working again" notice happen exactly as they do there.
+async function recheckMetadataKey(prisma, accountId, provider, chain) {
+  const report = {};
+  await checkAndPersistAccountKeys(prisma, accountId, { notify: true, only: provider, report, recheck: true, expectFingerprint: chain.fingerprint });
+  const r = report.results && report.results[provider];
+  if (report.gone || !r) return 'gone';
+  if (report.fingerprint) chain.fingerprint = report.fingerprint;
+  if (r.ok === true && !report.promotedStill) return 'pass';
+  if (r.rateLimited) return 'transient';
+  if (r.ok === false || report.promotedStill) return 'fail';
+  return 'gone';
+}
+
 async function runAllAccountsKeyHealthCheck(prisma, accountId) {
   try {
     const accounts = accountId
@@ -482,6 +554,7 @@ module.exports = {
   runKeyHealthChecks,
   CHECKERS,
   checkAndPersistAccountKeys,
+  recheckMetadataKey,
   startMetadataKeyHealthScheduler,
   stopMetadataKeyHealthScheduler,
 };

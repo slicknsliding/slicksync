@@ -50,6 +50,7 @@ import { fxCollapseRow, fxOn } from '@/lib/effects';
 import { mergeWithRemoved } from '@/lib/motionRules';
 import { WatchStateRow } from '@/components/user/WatchStateRow';
 import { TraxRowsEditor } from '@/components/user/TraxRowsEditor';
+import { TraxFollowCatalogsRow } from '@/components/user/TraxFollowCatalogsRow';
 import {
   ArrowLeftIcon,
   ArrowPathIcon,
@@ -88,6 +89,7 @@ import { DraggableList } from '@/components/ui/DragSortable';
 import { addDays, format } from 'date-fns';
 import dynamic from 'next/dynamic';
 import { ScrollRow } from '@/components/ui/ScrollRow';
+import { MEMBERSHIP_PICKS } from '@/lib/membershipPicks';
 import { CHART_TOOLTIP_STYLE, CHART_TOOLTIP_LABEL_STYLE } from '@/lib/chartTooltip';
 
 // recharts is large: it loads after the page, inside the chart's fixed-height box.
@@ -1314,6 +1316,10 @@ export default function UserDetailPage() {
                       return isTV ? <TVFocusable onEnterPress={handleToggleTraxAddon}>{btn}</TVFocusable> : btn;
                     })()}
                   </div>
+
+                  {user.traxAddonEnabled && (
+                    <TraxFollowCatalogsRow userId={user.id} name={user.username || user.name || 'them'} isTV={isTV} />
+                  )}
 
                   {user.traxAddonEnabled && (
                     <div className="pl-13">
@@ -3214,15 +3220,6 @@ function SimklLinkModal({
 }
 
 // Edit User Details Modal
-// Edit User Details → Membership Expiration: the lengths a new invitation offers, but 1 day (they fit one line on a computer).
-const MEMBERSHIP_PICKS = [
-  { label: '7 days', days: 7 },
-  { label: '30 days', days: 30 },
-  { label: '90 days', days: 90 },
-  { label: '1 year', days: 365 },
-  { label: 'Lifetime', days: 0 },
-];
-
 function EditUserDetailsModal({
   isOpen,
   onClose,

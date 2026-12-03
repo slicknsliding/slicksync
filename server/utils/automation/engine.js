@@ -73,8 +73,10 @@ function parseJson(raw, fallback) {
 /**
  * Runs one rule's actions in order. Returns per-action results for the run log.
  * Never throws - a thrown action is captured as a failed result instead.
+ * `test`: a "Test rule" run on sample data - actions that reach real people
+ * say what they would have done instead.
  */
-async function runActions(prisma, accountId, rule, payload) {
+async function runActions(prisma, accountId, rule, payload, { test = false } = {}) {
   const actions = parseJson(rule.actions, [])
   const results = []
 
@@ -90,6 +92,7 @@ async function runActions(prisma, accountId, rule, payload) {
         accountId,
         config: action.config && typeof action.config === 'object' ? action.config : {},
         payload: payload || {},
+        test,
       })
       results.push({ type: action.type, ok: true, message: message || 'Done' })
     } catch (err) {

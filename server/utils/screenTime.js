@@ -664,9 +664,19 @@ async function theirSecondsToday(prisma, accountId, person, cfg, timezone, now =
   return (await secondsToday(prisma, accountId, [person.id], timezone, now, { subjects, carveOut })).get(person.id) || 0
 }
 
+/** Their limit with their groups' (utils/groupLimits.js) - the one that is enforced. */
+async function effectiveLimit(prisma, accountId, userId) {
+  const { cfg, groups } = await require('./groupLimits').readEffective(prisma, accountId)
+  return { limit: cleanLimit(cfg.screenTime?.[userId]), cfg, groups }
+}
+
 async function getLimit(prisma, accountId, userId, deps = {}) {
   const { person, cfg } = await subjectFor(prisma, accountId, userId, deps)
-  const limit = cleanLimit(cfg.screenTime?.[userId])
+  // What they set for themselves is what the popup edits; what counts is the
+  // stricter of that and their groups'.
+  const own = cleanLimit(cfg.screenTime?.[userId])
+  const eff = await effectiveLimit(prisma, accountId, userId)
+  const limit = eff.limit
   const timezone = await resolveAccountTimezone(prisma, accountId)
   const now = new Date()
   const today = accountToday(timezone, now)
@@ -675,7 +685,10 @@ async function getLimit(prisma, accountId, userId, deps = {}) {
   const bed = limit?.bedtime ? bedtimeWindow(limit.bedtime, timezone, now) : null
   const kind = pauseKind(person)
   return {
-    limit,
+    limit: own,
+    // What is enforced: theirs and their groups', the stricter of each.
+    effective: limit,
+    fromGroups: require('./groupLimits').fromGroupsFor(eff.cfg, eff.groups, userId),
     todayMinutes: Math.floor(seconds / 60),
     appliesToday: limit?.minutes ? appliesToday(limit, today.weekday) : false,
     paused: pauseInForce(pause)
@@ -700,14 +713,21 @@ async function getLimit(prisma, accountId, userId, deps = {}) {
 
 async function setLimit(prisma, accountId, userId, raw, deps = {}) {
   const { person } = await subjectFor(prisma, accountId, userId, deps)
-  const limit = raw == null ? null : cleanLimit(raw)
-  if (raw != null && !limit) throw fail(`A limit is between 1 and ${MAX_MINUTES} minutes, or a bedtime with different start and end times`)
-  await patchEntry(prisma, accountId, 'screenTime', userId, limit)
+  const own = raw == null ? null : cleanLimit(raw)
+  if (raw != null && !own) throw fail(`A limit is between 1 and ${MAX_MINUTES} minutes, or a bedtime with different start and end times`)
+  await patchEntry(prisma, accountId, 'screenTime', userId, own)
+  await applyLimitNow(prisma, accountId, person, deps)
+  return getLimit(prisma, accountId, userId, deps)
+}
 
-  // Bring a pause in line with the new settings at once: one they no longer
-  // call for ends, a new back-on time moves it, and a bedtime set during its
-  // hours starts it now.
-  const { cfg } = await readSync(prisma, accountId)
+/**
+ * Bring a pause in line with someone's limits at once, after the household
+ * changed theirs or their group's: one they no longer call for ends, a new
+ * back-on time moves it, and a bedtime set during its hours starts it now.
+ */
+async function applyLimitNow(prisma, accountId, person, deps = {}) {
+  const userId = person.id
+  const { limit, cfg } = await effectiveLimit(prisma, accountId, userId)
   const entry = cfg[PAUSES]?.[userId]
   const timezone = await resolveAccountTimezone(prisma, accountId)
   const now = new Date()
@@ -722,7 +742,6 @@ async function setLimit(prisma, accountId, userId, raw, deps = {}) {
   // switched back on later applies from the start.
   if (!limit && entry && !pauseInForce(entry)) await patchEntry(prisma, accountId, PAUSES, userId, null)
   await syncServerBedtime(prisma, accountId, person, limit, { timezone, now }, deps)
-  return getLimit(prisma, accountId, userId, deps)
 }
 
 /**
@@ -743,7 +762,7 @@ async function resume(prisma, accountId, userId, deps = {}, { now = new Date() }
   const pause = cfg[PAUSES]?.[userId]
   if (!pauseInForce(pause)) throw fail('They aren’t paused')
   const timezone = await resolveAccountTimezone(prisma, accountId)
-  const limit = cleanLimit(cfg.screenTime?.[userId])
+  const { limit } = await effectiveLimit(prisma, accountId, userId)
   const bed = limit?.bedtime ? bedtimeWindow(limit.bedtime, timezone, now) : null
   // Remembered, so the next check doesn't pause them again: today for the
   // limit, and tonight for a bedtime that's on now.
@@ -855,18 +874,28 @@ async function guardAfterPause(prisma, accountId, person, watch, { now, entry },
 }
 
 /** One look across every account with a limit or a pause. Returns the alerts sent. */
-async function checkScreenTime(prisma, { now = new Date(), emit, deps = {} } = {}) {
+async function checkScreenTime(prisma, { now = new Date(), emit, deps = {}, accountId = null } = {}) {
   const fire = emit || require('./automation/engine').emitAutomationEvent
-  const accounts = await prisma.appAccount.findMany({ select: { id: true, sync: true } })
+  const accounts = await prisma.appAccount.findMany({ ...(accountId ? { where: { id: accountId } } : {}), select: { id: true, sync: true } })
+  const groupLimits = require('./groupLimits')
   let sent = 0
   for (const account of accounts) {
     let cfg = account.sync
     if (typeof cfg === 'string') { try { cfg = JSON.parse(cfg) } catch { cfg = {} } }
+    // Groups: a switched-off group keeps everyone in it off (anyone who joined
+    // is taken off, anyone who left is put back); and every group member's
+    // limits are their own with their groups' laid over (utils/groupLimits.js).
+    const groups = await groupLimits.loadGroups(prisma, account.id)
+    if (cfg?.[groupLimits.SWITCH_OFF] && Object.keys(cfg[groupLimits.SWITCH_OFF]).length) {
+      await groupLimits.enforceSwitchOff(prisma, account.id, groups).catch((e) => console.warn(`[ScreenTime] group switch-off ${account.id}:`, e?.message))
+    }
+    const ownCfg = cfg
+    cfg = groupLimits.applyGroupLimits(cfg, groups)
     const limits = new Map(Object.entries(cfg?.screenTime || {}).map(([userId, raw]) => [userId, cleanLimit(raw)]).filter(([, l]) => l))
     const pauses = cfg?.[PAUSES] || {}
     // Also anyone whose Jellyfin server still has a bedtime SlickSync wrote,
     // so one switched off is always taken away.
-    const ids = [...new Set([...limits.keys(), ...Object.keys(pauses), ...Object.keys(cfg?.jellyfinBedtime || {}), ...Object.keys(cfg?.[AFTER_PAUSE] || {}), ...Object.keys(cfg?.[GATE] || {}), ...Object.keys(cfg?.ageLimits || {})])]
+    const ids = [...new Set([...limits.keys(), ...Object.keys(pauses), ...Object.keys(cfg?.jellyfinBedtime || {}), ...Object.keys(cfg?.[AFTER_PAUSE] || {}), ...Object.keys(cfg?.[GATE] || {}), ...Object.keys(cfg?.ageLimits || {}), ...Object.keys(cfg?.[groupLimits.JELLYFIN_AGE] || {})])]
     if (!ids.length) continue
     try {
       const timezone = await resolveAccountTimezone(prisma, account.id)
@@ -922,6 +951,12 @@ async function checkScreenTime(prisma, { now = new Date(), emit, deps = {} } = {
             .catch((e) => console.warn(`[ScreenTime] after ${userId}'s pause:`, e?.message))
         }
         await syncServerBedtime(prisma, account.id, person, limit, { timezone, now }, deps)
+        // A real Jellyfin server holds its age limit itself: a group's is written there.
+        {
+          const fromGroups = groupLimits.groupLimitsOf(ownCfg, groups, userId).map((g) => g.age)
+          await groupLimits.syncJellyfinAge(prisma, account.id, person, groupLimits.mergeAges(fromGroups), cfg?.[groupLimits.JELLYFIN_AGE]?.[userId], deps)
+            .catch((e) => console.warn(`[ScreenTime] group age limit for ${userId}:`, e?.message))
+        }
 
         // The limit's own alert: once a day, whether or not it pauses.
         if (!limit?.minutes || !appliesToday(limit, today.weekday) || watched < limit.minutes) continue
@@ -971,7 +1006,7 @@ function scheduleScreenTime(prisma) {
  * on a real Jellyfin server isn't here; its pill shows it once opened.
  */
 async function overview(prisma, accountId) {
-  const { cfg } = await readSync(prisma, accountId)
+  const { cfg } = await require('./groupLimits').readEffective(prisma, accountId)
   const { cleanAgeLimit } = require('./ageLimits')
   const timezone = await resolveAccountTimezone(prisma, accountId)
   const out = {}
@@ -991,14 +1026,14 @@ async function ownStatus(prisma, accountId, userId) {
   const pause = cfg[PAUSES]?.[userId]
   if (!pauseInForce(pause)) return { paused: null }
   const timezone = await resolveAccountTimezone(prisma, accountId)
-  const limit = cleanLimit(cfg.screenTime?.[userId])
+  const { limit } = await effectiveLimit(prisma, accountId, userId)
   const bed = limit?.bedtime ? bedtimeWindow(limit.bedtime, timezone, new Date()) : null
   return { paused: { untilLabel: untilLabelFor(timezone, pause.until), reason: pause.night && bed && bed.night === pause.night ? 'bedtime' : 'limit' } }
 }
 
 module.exports = {
   overview, ownStatus,
-  getLimit, setLimit, resume, checkScreenTime, scheduleScreenTime, cleanLimit, cleanBedtime, accountToday, nextAccountMidnight, nextAccountTime,
+  getLimit, setLimit, applyLimitNow, subjectFor, canPause, pauseKind, resume, checkScreenTime, scheduleScreenTime, cleanLimit, cleanBedtime, accountToday, nextAccountMidnight, nextAccountTime,
   bedtimeWindow, isStreamingPaused, servesStreams, CHECK_INTERVAL_MS,
   // For jellyfinBedtime.js, which keeps its state beside the pauses.
   readSync, patchEntry, pauseInForce,

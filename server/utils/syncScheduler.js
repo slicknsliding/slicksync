@@ -277,14 +277,17 @@ function scheduleSyncs(frequency, prisma, getAccountId, scopedWhere, decrypt, re
         const webhookUrl = syncCfg?.webhookUrl
         if (syncCfg?.notifyOnSync === true && groups.length > 0) {
           try {
-            const { isDigestEnabled, queueDigestEntry } = require('./notificationDigest')
-            const digestOn = accountIdOrNull && await isDigestEnabled(prisma, accountIdOrNull)
-            if (digestOn) {
-              // Queued regardless of whether Discord is even configured -
-              // the digest poller decides which channels to deliver
-              // through. Push + bell are primary; Discord is secondary.
-              await queueDigestEntry(prisma, accountIdOrNull, 'sync', `Synced ${groups.length} group${groups.length !== 1 ? 's' : ''} (${totalUsers} user${totalUsers !== 1 ? 's' : ''})`)
-            } else {
+            const { queueIfDigest } = require('./notificationDigest')
+            // Queued regardless of whether Discord is even configured - the
+            // digest poller decides which channels to deliver through. Push +
+            // bell are primary; Discord is secondary. (notifyOnSync was
+            // already checked above.)
+            const digestOn = accountIdOrNull && await queueIfDigest(prisma, accountIdOrNull, {
+              switchKey: 'notifyOnSync',
+              category: 'sync',
+              summary: `Synced ${groups.length} group${groups.length !== 1 ? 's' : ''} (${totalUsers} user${totalUsers !== 1 ? 's' : ''})`,
+            })
+            if (!digestOn) {
               if (webhookUrl) {
                 if (!QUIET && mode === 'advanced') {
                   console.log(`📤 Sending webhook notification with ${allReloadDiffs.length} diff(s)`)

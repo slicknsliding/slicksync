@@ -32,6 +32,7 @@ import { helperOn } from '@/lib/effects';
 import { dropDraft, readDraft, useDraftSaver } from '@/lib/drafts';
 import { DraftBar } from '@/components/ui/DraftBar';
 import { useHelperOn, usePageArrangement, usePageDesign, useSyncAllPreview } from '@/lib/arrange';
+import { useListRefresh } from '@/lib/listRefresh';
 import { CardsSkeleton } from '@/components/ui/Skeleton';
 import { WorkLine } from '@/components/ui/WorkLine';
 import { SyncAllPreview, type SyncAllPerson } from '@/components/ui/SyncAllPreview';
@@ -136,6 +137,13 @@ export default function GroupsPage() {
 
     fetchData();
   }, []);
+
+  // Pages and cards → Lists refresh when you come back: the groups and people again, quietly.
+  useListRefresh(async () => {
+    const [groupsData, usersData] = await Promise.all([api.getGroups(), api.getUsers()]);
+    setGroups(groupsData);
+    setUsers(usersData);
+  }, { busy: isLoading || selectedIds.size > 0 || isSyncing || isDeleting });
 
   // Transform groups for display
   const groupsDisplay = useMemo<GroupDisplay[]>(() => {

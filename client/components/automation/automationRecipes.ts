@@ -33,6 +33,34 @@ export interface AutomationRecipe {
 
 export const AUTOMATION_RECIPES: AutomationRecipe[] = [
   {
+    id: 'access-ending-message',
+    title: 'Warn people before their access ends',
+    description: 'Three days before, tell the person when their access ends.',
+    name: 'Warn people before their access ends',
+    triggerType: 'user.expiring',
+    actions: [{
+      type: 'person.message',
+      config: {
+        title: 'Your access ends {{endsOn}}',
+        message: 'Hi {{username}}, your access ends in {{daysLeft}} days. Ask the person who set you up if you want more time.',
+      },
+    }],
+  },
+  {
+    id: 'welcome-new-people',
+    title: 'Welcome new people',
+    description: 'When someone joins, send them a hello on their phone and home page.',
+    name: 'Welcome new people',
+    triggerType: 'user.created',
+    actions: [{
+      type: 'person.message',
+      config: {
+        title: 'Welcome, {{username}}',
+        message: 'You are all set up. This page is where you can see what you have watched and manage your devices.',
+      },
+    }],
+  },
+  {
     id: 'addon-down-notify',
     title: 'Tell me when an addon goes down',
     description: 'Sends a notification the moment any addon stops responding, so you find out before someone reports that streams stopped working.',

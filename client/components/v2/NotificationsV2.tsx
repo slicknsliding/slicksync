@@ -16,6 +16,7 @@ import { fxOn } from '@/lib/effects';
 import { Glide } from '@/components/ui/Glide';
 import { ChevronDownIcon } from '@heroicons/react/24/outline';
 import type { FoldEntry } from '@/lib/bellFold';
+import { MembershipBellActions, type MembershipRowData } from '@/components/ui/MembershipBellActions';
 
 // Clear: how many rows leave one after another (the rest go with the last), and how far apart.
 const SWEEP_ROWS = 8;
@@ -29,7 +30,7 @@ export type BellItem = {
   timestamp: Date;
   read: boolean;
   poster?: string;
-  data?: { id?: string } | null;
+  data?: { id?: string; membership?: MembershipRowData } | null;
 };
 
 // One tint per kind, so a glance says what sort of thing it is.
@@ -146,6 +147,7 @@ export function NotificationsPanelV2({
               {!n.read && <span className="w-2 h-2 rounded-full shrink-0 mt-1.5" style={{ background: 'var(--color-primary)' }} aria-label="Unread" />}
             </div>
             <p className="text-[12.5px] text-muted mt-0.5 line-clamp-2 break-words">{n.message} · {when(n.timestamp)}</p>
+            {n.data?.membership && <MembershipBellActions rowId={n.id} data={n.data.membership} v2 />}
             {isRequest && (
               <div className="flex gap-1.5 mt-2.5">
                 <button type="button" className="v2-btn v2-btn-main" onClick={(e) => onAccept(e, n.data!.id as string)}>Accept</button>

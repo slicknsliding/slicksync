@@ -156,12 +156,15 @@ function orderedTraxRows(lists, rowsJson) {
  * manifest by its address, so a change to someone's rows has to change the
  * address too or their phone keeps the old rows: the segment carries a short
  * fingerprint of their choice. The path shim strips it like any version.
+ * `catalogs` is the catalog fingerprint, for people who follow catalog
+ * changes (utils/traxCatalogFollow.js addressVersion).
  */
-function traxPathVersion(user) {
+function traxPathVersion(user, { catalogs = null } = {}) {
   const { order, hidden } = parseTraxRows(user?.traxRowsJson)
-  if (!order.length && !hidden.length) return TRAX_MANIFEST_VERSION
-  const rev = require('crypto').createHash('sha1').update(JSON.stringify({ order, hidden })).digest('hex').slice(0, 6)
-  return `${TRAX_MANIFEST_VERSION}r${rev}`
+  let v = TRAX_MANIFEST_VERSION
+  if (order.length || hidden.length) v += `r${require('crypto').createHash('sha1').update(JSON.stringify({ order, hidden })).digest('hex').slice(0, 6)}`
+  if (catalogs) v += `c${catalogs}`
+  return v
 }
 
 /**

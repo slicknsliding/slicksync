@@ -19,12 +19,14 @@ function nextMidnight(fromTs = Date.now()) {
 }
 
 /**
- * Reset user's addons (clear all) via their provider — Stremio or Nuvio
+ * Reset user's addons (clear all) via their provider — Stremio or Nuvio.
+ * Someone switched off is cleared too: the addons carry the admin's own keys,
+ * and a membership that has ended should end that along with everything else.
  */
 async function resetUserAddons(user, decrypt, StremioAPIClient, createProvider) {
   const hasCreds = user.stremioAuthKey || (user.nuvioRefreshToken && user.nuvioUserId)
-  if (!hasCreds || !user.isActive) {
-    return { success: false, error: 'User not connected to a provider or inactive' }
+  if (!hasCreds) {
+    return { success: false, error: 'User not connected to a provider' }
   }
 
   try {
@@ -54,8 +56,103 @@ async function resetUserAddons(user, decrypt, StremioAPIClient, createProvider) 
   }
 }
 
+const dateIn = (date, timeZone) => {
+  try { return date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone }) }
+  catch { return date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) }
+}
+
 /**
- * Delete expired users (where expiresAt is not null and has passed)
+ * The admin's push for these notices. The bell row is always written (it is
+ * what the person running things looks at); the push follows the invitation
+ * switch, the one nearest to people and their membership, so no new row is
+ * needed in Settings.
+ */
+async function pushToAdmin(prisma, accountId, payload) {
+  try {
+    const { cfg } = await require('./screenTime').readSync(prisma, accountId)
+    if (cfg.notifyOnInvite !== true) return
+    const push = require('./pushNotifications')
+    if (push.isPushEnabled()) await push.sendPushToAccount(prisma, accountId, payload)
+  } catch { /* a push that cannot go is not worth failing the run */ }
+}
+
+/**
+ * Three days before a membership ends (ACCESS_WARN_DAYS): one bell row and one
+ * push for the admin, one push for the person, and the `user.expiring`
+ * automation trigger - once per person per end date. The marker (the end date
+ * last warned about, kept under `expiryWarned` in the account settings) is
+ * written before anything is sent, so a rerun or a restart never repeats it,
+ * and a new end date is warned about afresh.
+ */
+async function warnExpiringUsers(prisma, now = new Date()) {
+  const { ACCESS_WARN_DAYS, messagePerson } = require('./personMessages')
+  const soon = new Date(now.getTime() + ACCESS_WARN_DAYS * DAY_MS)
+  const due = (await prisma.user.findMany({
+    where: { expiresAt: { gt: now, lte: soon } },
+    select: { id: true, accountId: true, username: true, email: true, expiresAt: true, providerType: true },
+  })).filter((u) => u.expiresAt && new Date(u.expiresAt).getTime() > now.getTime())
+  if (due.length === 0) return 0
+
+  const { readSync } = require('./screenTime')
+  const { updateAccountSyncKey } = require('./accountSyncKey')
+  const { createNotification } = require('./notificationStore')
+  const { resolveAccountTimezone } = require('./dateUtils')
+  let warned = 0
+  for (const user of due) {
+    try {
+      const accountId = user.accountId || 'default'
+      const endIso = new Date(user.expiresAt).toISOString()
+      const { cfg } = await readSync(prisma, accountId)
+      if (cfg.expiryWarned && cfg.expiryWarned[user.id] === endIso) continue
+      await updateAccountSyncKey(prisma, accountId, 'expiryWarned', (cur) => ({ ...(cur || {}), [user.id]: endIso }))
+
+      const when = dateIn(new Date(endIso), await resolveAccountTimezone(prisma, accountId))
+      const daysLeft = Math.max(1, Math.ceil((new Date(endIso).getTime() - now.getTime()) / DAY_MS))
+      const title = `${user.username}’s membership ends in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`
+      const body = `Ends ${when}.`
+
+      await createNotification(prisma, accountId, {
+        type: 'user',
+        title,
+        body,
+        url: `/users/${user.id}`,
+        data: JSON.stringify({ membership: 'ending', userId: user.id, name: user.username, endsAt: endIso }),
+        dedupeKey: `user-expiring-${user.id}-${endIso}`,
+      })
+      await pushToAdmin(prisma, accountId, { title, body, url: `/users/${user.id}` })
+      await messagePerson(prisma, accountId, user.id, {
+        title: `Your SlickSync access ends ${when}`,
+        text: 'Ask the person who set you up if you want more time.',
+        url: '/user',
+        kind: 'access',
+        push: true,
+        homeLine: false, // the home page shows its own "Your access ends" line from the end date
+      })
+      try {
+        const { emitAutomationEvent } = require('./automation/engine')
+        await emitAutomationEvent(prisma, accountId, 'user.expiring', {
+          username: user.username,
+          userId: user.id,
+          email: user.email,
+          providerType: user.providerType,
+          expiresAt: endIso,
+          endsOn: when,
+          daysLeft,
+        })
+      } catch { /* emit never throws; guarding the require itself */ }
+      warned++
+    } catch (e) {
+      console.warn(`⚠️  Could not warn about ${user.username}'s membership ending:`, e?.message)
+    }
+  }
+  if (warned > 0) console.log(`⏳ Warned about ${warned} membership(s) ending soon`)
+  return warned
+}
+
+/**
+ * Archive then delete expired users (where expiresAt is not null and has
+ * passed). They wait in Recently deleted for 30 days with their watch history
+ * kept; the history goes when the Trash entry does (utils/trash.js).
  */
 async function deleteExpiredUsers(prisma, decrypt, StremioAPIClient, createProvider) {
   if (isRunning) {
@@ -66,7 +163,10 @@ async function deleteExpiredUsers(prisma, decrypt, StremioAPIClient, createProvi
   isRunning = true
   try {
     const now = new Date()
-    
+
+    try { await warnExpiringUsers(prisma, now) }
+    catch (e) { console.warn('⚠️  Membership warnings failed:', e?.message) }
+
     // Find all users with expiresAt set and in the past
     const expiredUsers = await prisma.user.findMany({
       where: {
@@ -106,21 +206,35 @@ async function deleteExpiredUsers(prisma, decrypt, StremioAPIClient, createProvi
       usersByAccount.get(accountId).push(user)
     }
 
-    // Delete users and clean up groups for each account
+    // Archive and remove users, and clean up groups, for each account
     for (const [accountId, users] of usersByAccount.entries()) {
+      // Who still carries the admin's addons after this run: the clear failed
+      // or never could be made (their provider sign-in no longer works).
+      const stillHaveAddons = []
       for (const user of users) {
         try {
-          // Reset user's addons before deletion (works for Stremio and Nuvio)
+          // Reset user's addons before the removal (works for Stremio and Nuvio)
           const userHasCreds = user.stremioAuthKey || (user.nuvioRefreshToken && user.nuvioUserId)
-          if (userHasCreds && user.isActive && decrypt) {
-            const resetResult = await resetUserAddons(user, decrypt, StremioAPIClient, createProvider)
-            if (resetResult.success) {
-              await require('./accountGuard').recordAssertedState(prisma, user.id, user.providerType, [])
-              console.log(`🔄 Reset addons for expired user: ${user.id}`)
-            } else {
-              console.warn(`⚠️  Could not reset addons for ${user.username}: ${resetResult.error}`)
+          if (userHasCreds) {
+            let cleared = false
+            if (decrypt) {
+              const resetResult = await resetUserAddons(user, decrypt, StremioAPIClient, createProvider)
+              if (resetResult.success) {
+                cleared = true
+                await require('./accountGuard').recordAssertedState(prisma, user.id, user.providerType, [])
+                console.log(`🔄 Reset addons for expired user: ${user.id}`)
+              } else {
+                console.warn(`⚠️  Could not reset addons for ${user.username}: ${resetResult.error}`)
+              }
             }
+            if (!cleared) stillHaveAddons.push(user.username)
           }
+
+          // Into Recently deleted first (the same archive a manual delete
+          // uses), so the person waits there for 30 days with their watch
+          // history kept. Archived BEFORE anything is removed: if this fails
+          // the person stays and tomorrow's run tries again.
+          const trashItem = await require('./trash').archiveUserDelete(prisma, accountId, user.id)
 
           // Remove user from all groups first. By the user's own household
           // id: looking under an empty id found no groups on a
@@ -142,58 +256,66 @@ async function deleteExpiredUsers(prisma, decrypt, StremioAPIClient, createProvi
             })
           } catch { /* emit never throws; guarding the require itself */ }
 
-          // Tell somebody. Until now this deletion was effectively silent:
-          // it logged to the console and emitted an automation event, which
-          // does nothing at all unless an operator happened to have written
-          // a matching rule. A real account was found with two users gone
-          // and 50 orphaned watch records, and no trace anywhere in the app
-          // of what had happened to them. A permanent delete should never be
-          // something you have to reconstruct from a database afterwards.
+          // Tell somebody. A removal should never be something you have to
+          // reconstruct from a database afterwards. The row carries what the
+          // bell's Bring back button needs (the Trash entry to restore from).
           try {
             const { createNotification } = require('./notificationStore')
+            const title = `${user.username}’s membership ended`
+            const body = 'Kept in Recently deleted for 30 days, with their watch history.'
             await createNotification(prisma, accountId, {
               type: 'user',
-              title: `Removed expired user: ${user.username}`,
-              body: `Their access period ended, so the user was deleted. Watch history recorded against them is kept but no longer belongs to anyone - Tasks -> Maintenance -> Watch history check can clear it up.`,
-              url: '/users',
-              dedupeKey: `user-expired-${user.id}`,
+              title,
+              body,
+              url: '/tasks',
+              data: JSON.stringify({ membership: 'ended', userId: user.id, name: user.username, trashId: trashItem.id }),
+              dedupeKey: `user-expired-${user.id}-${trashItem.id}`,
             })
-          } catch { /* notification is best-effort - it must not block the delete */ }
+            await pushToAdmin(prisma, accountId, { title, body, url: '/tasks' })
+          } catch { /* notification is best-effort - it must not block the removal */ }
 
-          // Delete the user, then clear the watch history that was pointing
-          // at them. Prisma does not cascade these, so previously every
-          // expired user left their records behind attached to an id that no
-          // longer resolves - counted in totals, displayed nowhere, and
-          // invisible until something went looking. Confirmed live: one
-          // account carried 50 such records from two long-gone users.
-          //
-          // Removed here rather than left for the maintenance check so this
-          // stops accumulating on its own; the check remains for history
-          // orphaned by anything else.
+          // Their own tidy-up: the households' rows, watch-together pacts, and
+          // the warning marker. Watch history stays with the Trash entry.
           await require('./aioProfileVariants').forgetOwnRows(prisma, decrypt, user.id)
           await require('./watchTogether').removeUserFromPacts(prisma, accountId, user.id)
           await prisma.user.delete({
             where: { id: user.id }
           })
           await require('./jellyfinProfiles').forgetPersonHousehold(prisma, user.id)
-
           try {
-            const [movies, episodes] = await Promise.all([
-              prisma.movieWatchHistory.deleteMany({ where: { accountId, userId: user.id } }),
-              prisma.episodeWatchHistory.deleteMany({ where: { accountId, userId: user.id } }),
-            ])
-            const orphaned = (movies?.count || 0) + (episodes?.count || 0)
-            if (orphaned > 0) console.log(`🧹 Cleared ${orphaned} watch record(s) belonging to ${user.username}`)
-          } catch (e) {
-            // Never fatal - the user is already gone, and the maintenance
-            // check can still find whatever is left.
-            console.warn(`⚠️  Could not clear watch history for ${user.username}: ${e?.message}`)
-          }
+            const { cfg } = await require('./screenTime').readSync(prisma, accountId)
+            if (cfg.expiryWarned && user.id in cfg.expiryWarned) {
+              await require('./accountSyncKey').updateAccountSyncKey(prisma, accountId, 'expiryWarned', (cur) => {
+                const { [user.id]: _gone, ...rest } = cur || {}
+                return rest
+              })
+            }
+          } catch { /* a stale marker is harmless */ }
 
-          console.log(`✅ Deleted expired user: ${user.id}`)
+          console.log(`✅ Moved expired user to Recently deleted: ${user.id}`)
         } catch (error) {
-          console.error(`❌ Error deleting expired user ${user.id}:`, error)
+          console.error(`❌ Error removing expired user ${user.id}:`, error)
         }
+      }
+
+      if (stillHaveAddons.length > 0) {
+        try {
+          const { createNotification } = require('./notificationStore')
+          const names = stillHaveAddons.length <= 3
+            ? stillHaveAddons.join(', ')
+            : `${stillHaveAddons.slice(0, 3).join(', ')} and ${stillHaveAddons.length - 3} more`
+          const title = `${stillHaveAddons.length === 1 ? 'One person' : `${stillHaveAddons.length} people`} still ${stillHaveAddons.length === 1 ? 'has' : 'have'} your addons`
+          const body = `${names}: their membership ended but SlickSync could not clear the addons from their Stremio or Nuvio account.`
+          const day = now.toISOString().slice(0, 10)
+          await createNotification(prisma, accountId, {
+            type: 'user',
+            title,
+            body,
+            url: '/tasks',
+            dedupeKey: `expiry-addons-left-${accountId}-${day}`,
+          })
+          await pushToAdmin(prisma, accountId, { title, body, url: '/tasks' })
+        } catch { /* best-effort */ }
       }
     }
 
@@ -284,8 +406,10 @@ function clearUserExpirationSchedule() {
 }
 
 module.exports = {
+  resetUserAddons,
   scheduleUserExpiration,
   clearUserExpirationSchedule,
-  deleteExpiredUsers
+  deleteExpiredUsers,
+  warnExpiringUsers
 }
 

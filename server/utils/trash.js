@@ -118,12 +118,53 @@ async function listTrash(prisma, accountId) {
     orderBy: { deletedAt: 'desc' },
     select: { id: true, kind: true, label: true, deletedAt: true },
   })
+  // A person whose end date has passed (their membership ended, or they were
+  // deleted after it did) comes back only with a new end date.
+  const ended = new Map()
+  const people = items.filter((i) => i.kind === 'user')
+  if (people.length > 0) {
+    const rows = await prisma.trashItem.findMany({ where: { id: { in: people.map((i) => i.id) } }, select: { id: true, payload: true } }).catch(() => [])
+    for (const r of rows) {
+      let at = null
+      try { at = JSON.parse(r.payload)?.user?.expiresAt || null } catch {}
+      if (at && new Date(at).getTime() <= Date.now()) ended.set(r.id, new Date(at).toISOString())
+    }
+  }
   return items.map((i) => ({
     ...i,
     // Surfaced so the UI can say how long is left rather than making people
     // work out the retention window themselves.
     expiresInDays: Math.max(0, RETENTION_DAYS - Math.floor((Date.now() - new Date(i.deletedAt).getTime()) / 86400000)),
+    ...(ended.has(i.id) ? { membershipEnded: true, endedOn: ended.get(i.id) } : {}),
   }))
+}
+
+const DAY_MS = 86400000
+const MAX_RESTORE_DAYS = 3650
+
+function httpError(status, message) {
+  return Object.assign(new Error(message), { status })
+}
+
+/**
+ * The end date a restore was asked to give: { days } (0 = no end date) or
+ * { expiresAt } (null = no end date). undefined = nothing was asked.
+ */
+function chosenEnd(options) {
+  if (!options || typeof options !== 'object') return undefined
+  if (options.days !== undefined && options.days !== null) {
+    const days = Number(options.days)
+    if (!Number.isFinite(days) || days < 0 || days > MAX_RESTORE_DAYS) throw httpError(400, 'Pick a length between 1 day and 10 years, or none for no end date')
+    return days === 0 ? null : new Date(Date.now() + Math.round(days) * DAY_MS)
+  }
+  if ('expiresAt' in options) {
+    if (!options.expiresAt) return null
+    const at = new Date(options.expiresAt)
+    if (Number.isNaN(at.getTime())) throw httpError(400, 'That end date is not a date')
+    if (at.getTime() <= Date.now()) throw httpError(400, 'The new end date has to be in the future')
+    return at
+  }
+  return undefined
 }
 
 /**
@@ -131,10 +172,10 @@ async function listTrash(prisma, accountId) {
  * free, so anything else referencing it (a group assignment, a share code
  * someone already holds) keeps working after a restore.
  */
-async function restoreTrashItem(prisma, accountId, trashId) {
+async function restoreTrashItem(prisma, accountId, trashId, options = {}) {
   const accountIdValue = accountId || 'default'
   const item = await prisma.trashItem.findFirst({ where: { id: trashId, accountId: accountIdValue } })
-  if (!item) throw new Error('Nothing to restore')
+  if (!item) throw httpError(404, 'Already brought back, or no longer in Recently deleted')
 
   const payload = JSON.parse(item.payload)
 
@@ -165,7 +206,7 @@ async function restoreTrashItem(prisma, accountId, trashId) {
     return { kind: 'addon', label: item.label }
   }
 
-  const extended = await restoreExtendedKind(prisma, accountIdValue, item, payload)
+  const extended = await restoreExtendedKind(prisma, accountIdValue, item, payload, options)
   if (extended) {
     await prisma.trashItem.delete({ where: { id: trashId } })
     return extended
@@ -193,12 +234,31 @@ async function purgePeopleIn(prisma, items) {
     let userId = null
     try { userId = JSON.parse(item.payload)?.user?.id || null } catch {}
     await purgePersonLeftovers(prisma, userId).catch((e) => console.error('[Trash] Could not clear a deleted person\'s history:', e?.message))
+    // Their home-page notes and the "access ends" warning marker go with them.
+    if (userId) {
+      try {
+        const { readSync } = require('./screenTime')
+        const accountId = item.accountId || 'default'
+        const gone = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } }).catch(() => null)
+        if (!gone) {
+          await require('./personMessages').forgetPersonMessages(prisma, accountId, userId)
+          const { cfg } = await readSync(prisma, accountId)
+          if (cfg.traxFollowCatalogs?.[userId]) await require('./traxCatalogFollow').setFollowing(prisma, accountId, userId, false)
+          if (cfg.expiryWarned && userId in cfg.expiryWarned) {
+            await require('./accountSyncKey').updateAccountSyncKey(prisma, accountId, 'expiryWarned', (cur) => {
+              const { [userId]: _gone, ...rest } = cur || {}
+              return rest
+            })
+          }
+        }
+      } catch { /* leftovers that stay are harmless */ }
+    }
   }
 }
 
 async function purgeTrashItem(prisma, accountId, trashId) {
   const where = { id: trashId, accountId: accountId || 'default' }
-  const items = await prisma.trashItem.findMany({ where, select: { kind: true, payload: true } }).catch(() => [])
+  const items = await prisma.trashItem.findMany({ where, select: { kind: true, payload: true, accountId: true } }).catch(() => [])
   await prisma.trashItem.deleteMany({ where })
   await purgePeopleIn(prisma, items)
 }
@@ -208,7 +268,7 @@ async function purgeExpiredTrash(prisma) {
   const cutoff = new Date(Date.now() - RETENTION_DAYS * 86400000)
   try {
     const where = { deletedAt: { lt: cutoff } }
-    const people = await prisma.trashItem.findMany({ where: { ...where, kind: { in: ['user', 'vault'] } }, select: { kind: true, payload: true } }).catch(() => [])
+    const people = await prisma.trashItem.findMany({ where: { ...where, kind: { in: ['user', 'vault'] } }, select: { kind: true, payload: true, accountId: true } }).catch(() => [])
     const res = await prisma.trashItem.deleteMany({ where })
     if (res.count > 0) console.log(`[Trash] Purged ${res.count} expired item(s)`)
     await purgePeopleIn(prisma, people)
@@ -403,9 +463,16 @@ async function archiveBellClear(prisma, accountId) {
 }
 
 /** Restore cases for the extended kinds - called from restoreTrashItem. */
-async function restoreExtendedKind(prisma, accountIdValue, item, payload) {
+async function restoreExtendedKind(prisma, accountIdValue, item, payload, options = {}) {
   if (item.kind === 'user') {
-    const { user, credentials, groupIds, groupSpots } = payload
+    const { credentials, groupIds, groupSpots } = payload
+    let user = payload.user
+    // Someone whose end date has passed would be removed again at midnight:
+    // they come back only with a new end date (or none).
+    const ended = !!user.expiresAt && new Date(user.expiresAt).getTime() <= Date.now()
+    const end = chosenEnd(options)
+    if (ended && end === undefined) throw httpError(400, 'Their membership has ended. Pick a new end date to bring them back.')
+    if (end !== undefined) user = { ...user, expiresAt: end }
     const idTaken = await prisma.user.findUnique({ where: { id: user.id } }).catch(() => null)
     if (idTaken) {
       // The id is what reattaches watch history, sessions and reactions - a
@@ -436,7 +503,20 @@ async function restoreExtendedKind(prisma, accountIdValue, item, payload) {
         } catch { /* a vanished group must not block the user coming back */ }
       }
     })
-    return { kind: 'user', label: item.label }
+    if (ended || end !== undefined) {
+      // A fresh end date is warned about afresh.
+      try {
+        const { readSync } = require('./screenTime')
+        const { cfg } = await readSync(prisma, accountIdValue)
+        if (cfg.expiryWarned && user.id in cfg.expiryWarned) {
+          await require('./accountSyncKey').updateAccountSyncKey(prisma, accountIdValue, 'expiryWarned', (cur) => {
+            const { [user.id]: _gone, ...rest } = cur || {}
+            return rest
+          })
+        }
+      } catch { /* optional */ }
+    }
+    return { kind: 'user', label: item.label, expiresAt: end === undefined ? (user.expiresAt || null) : end }
   }
 
   if (item.kind === 'userstate') {

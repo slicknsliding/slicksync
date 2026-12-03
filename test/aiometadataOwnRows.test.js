@@ -457,6 +457,9 @@ function expiringPrisma(sync) {
   prisma.user.findMany = async ({ where = {} } = {}) => (where.expiresAt ? [{ ...owner, email: 'home@example.invalid', isActive: true, expiresAt: new Date(0) }] : [])
   prisma.user.delete = async ({ where }) => { deleted.push({ id: where.id, variantStillThere: !!removedAt() }) }
   prisma.group = { findMany: async () => [], update: async () => ({}) }
+  // The expiry job archives the person into Recently deleted before removing them.
+  prisma.userProviderCredential = { findMany: async () => [] }
+  prisma.trashItem = { create: async ({ data }) => ({ id: 'trash1', ...data }) }
   prisma.movieWatchHistory = { deleteMany: async () => ({ count: 0 }) }
   prisma.episodeWatchHistory = { deleteMany: async () => ({ count: 0 }) }
   return { prisma, state, deleted }

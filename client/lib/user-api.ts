@@ -694,7 +694,74 @@ export interface AtRiskStatus {
   lastSyncedAt: string | null;
 }
 
+/** The state in words, with its reason (server/utils/memberSetup.js). */
+export interface HomeStatus {
+  state: 'ok' | 'signin' | 'server' | 'sync';
+  badge: string;
+  tone: 'success' | 'error';
+  /** Which ?app= the "Sign in again" link opens: AIOStreams people use jellyfin. */
+  app: 'stremio' | 'nuvio' | 'jellyfin';
+  reason: string | null;
+  detail: string | null;
+  signInAgain: boolean;
+}
+
+export interface HomeStatusResponse {
+  status: HomeStatus;
+  /** Set from a few days before the end date. */
+  access: { endsAt: string; daysLeft: number } | null;
+  messages: { id: string; text: string; kind: string; at: string }[];
+  lastSyncedAt: string | null;
+}
+
+export interface SetupCheckResult {
+  checkedAt: string;
+  ok: boolean;
+  results: { key: string; label: string; ok: boolean; detail: string; action?: 'signin' }[];
+  adminTold: boolean;
+  /** The last answer, because it was asked again within a couple of minutes. */
+  cooled: boolean;
+  status: HomeStatus;
+}
+
 export const userSync = {
+  /** The member home page's status, access line and notes in one call. */
+  async getHomeStatus(userId: string, authKey?: string): Promise<HomeStatusResponse> {
+    const params = new URLSearchParams({ userId });
+    return request(`/public-library/home-status?${params.toString()}`, { authKey });
+  },
+
+  /** Check my setup: looks at the sign-in, addons, server and last sync, and syncs. */
+  async checkSetup(userId: string, authKey?: string): Promise<SetupCheckResult> {
+    return request('/public-library/check-setup', {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+      authKey,
+    });
+  },
+
+  /** "Update my rows when catalogs change": offered with SlickTrax on, off to start with. */
+  async getFollowCatalogs(userId: string, authKey: string): Promise<{ available: boolean; on: boolean }> {
+    return request(`/public-library/trax-follow-catalogs?${new URLSearchParams({ userId })}`, { authKey });
+  },
+
+  async setFollowCatalogs(userId: string, authKey: string, on: boolean): Promise<{ available: boolean; on: boolean }> {
+    return request('/public-library/trax-follow-catalogs', {
+      method: 'PUT',
+      body: JSON.stringify({ userId, on }),
+      authKey,
+    });
+  },
+
+  /** Put away one of their own notes. */
+  async dismissMessage(userId: string, messageId: string, authKey?: string): Promise<{ dismissed: boolean }> {
+    return request('/public-library/home-messages/dismiss', {
+      method: 'POST',
+      body: JSON.stringify({ userId, messageId }),
+      authKey,
+    });
+  },
+
   /**
    * Sync user's addons
    */

@@ -101,15 +101,17 @@ async function notifyAddonStatusChange(prisma, addon, isOnline, errorMessage) {
       });
     } catch { /* emit never throws, but belt-and-braces around the require itself */ }
 
-    const { isDigestEnabled, queueDigestEntry } = require('./notificationDigest');
-    const digestOn = await isDigestEnabled(prisma, addon.accountId);
+    const { queueIfDigest } = require('./notificationDigest');
+    // Queued regardless of whether Discord is even configured - the digest
+    // poller decides which channels to deliver through. Only when the Addon
+    // down switch is on: with it off the instant path below does nothing.
+    const queued = await queueIfDigest(prisma, addon.accountId, {
+      switchKey: 'notifyOnAddonHealth',
+      category: 'addon_health',
+      summary: `${title.replace(/^(?:✅|⚠️)\s*/u, '')} — ${message}`,
+    });
 
-    if (digestOn) {
-      // Queued regardless of whether Discord is even configured - the
-      // digest poller decides which channels to deliver through. Push +
-      // bell are the primary channels; Discord is secondary.
-      await queueDigestEntry(prisma, addon.accountId, 'addon_health', `${title.replace(/^(?:✅|⚠️)\s*/u, '')} — ${message}`);
-    } else {
+    if (!queued) {
       const { notifyPushForType } = require('./pushNotifications');
       await notifyPushForType(prisma, addon.accountId, 'notifyOnAddonHealth', {
         title,

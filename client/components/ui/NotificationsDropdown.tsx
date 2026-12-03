@@ -16,6 +16,7 @@ import { TVFocusable } from '@/components/tv/TVFocusable';
 import { useTVModal } from '@/components/tv/useTVModal';
 import { usePageDesign } from '@/lib/arrange';
 import { NotificationsPanelV2 } from '@/components/v2/NotificationsV2';
+import { MembershipBellActions, parseMembership } from '@/components/ui/MembershipBellActions';
 import { fxOn } from '@/lib/effects';
 import { Glide } from '@/components/ui/Glide';
 import { foldBellRows, type FoldEntry } from '@/lib/bellFold';
@@ -481,7 +482,8 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
           timestamp: new Date(n.createdAt),
           read: n.read || readIds.has(id),
           poster: n.poster || undefined,
-          data: { url: n.url },
+          // `membership`: a membership row's buttons (Add 30 days, Bring back).
+          data: { url: n.url, membership: parseMembership(n.data) },
         });
       });
 
@@ -770,7 +772,9 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
       if (!target) return;
       const withinDropdown = containerRef.current?.contains(target);
       const withinButton = buttonRef.current?.contains(target);
-      if (!withinDropdown && !withinButton) {
+      // A row's lengths popup (Other length…, Bring back) sits outside the panel.
+      const withinPopup = target instanceof Element && !!target.closest('[data-anchored-popup]');
+      if (!withinDropdown && !withinButton && !withinPopup) {
         setIsOpen(false);
       }
     };
@@ -895,6 +899,9 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
                                     only caps, it doesn't reserve height. */}
                                 <p className="text-sm font-medium text-default line-clamp-3 break-words">{notification.title}</p>
                                 <p className="text-xs text-muted mt-0.5 line-clamp-2 break-words">{notification.message}</p>
+                                {notification.data?.membership && (
+                                  <MembershipBellActions rowId={notification.id} data={notification.data.membership} v2={false} inline={isTV} />
+                                )}
                                 <p className="text-xs text-subtle mt-1">{formatNotificationTime(notification.timestamp)}</p>
                               </div>
                               {/* Pending requests already clear themselves

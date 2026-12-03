@@ -15,6 +15,7 @@ import { toast, showToast } from '@/components/ui/Toast';
 import { showResetWithUndo } from '@/components/ui/undoToast';
 import { PasteButton } from '@/components/ui/PasteButton';
 import { beginSave, SavedTick } from '@/lib/savedTick';
+import { DIGEST_HOURS, digestHourOf } from '@/lib/digestHours';
 import { VaultAlertSwitches } from '@/components/settings/VaultAlertSwitches';
 import { joinNames } from '@/lib/sharedConfig';
 import { ShortcutRecipes } from '@/components/settings/ShortcutRecipes';
@@ -176,18 +177,24 @@ function SettingRow({
   description,
   children,
   disabled,
+  wrap,
 }: {
   label: string;
   description: string;
   children: React.ReactNode;
   disabled?: boolean;
+  /** Controls drop under the text on a phone, instead of squeezing beside it. */
+  wrap?: boolean;
 }) {
+  const rowClass = wrap
+    ? (disabled ? 'flex flex-wrap gap-y-3 items-center justify-between p-4 rounded-lg bg-subtle opacity-50 pointer-events-none' : 'flex flex-wrap gap-y-3 items-center justify-between p-4 rounded-lg bg-subtle')
+    : (disabled ? 'flex items-center justify-between p-4 rounded-lg bg-subtle opacity-50 pointer-events-none' : 'flex items-center justify-between p-4 rounded-lg bg-subtle');
   return (
     // data-setting carries the visible label verbatim so the command
     // palette's settings deep-search (lib/settingsIndex.ts) can scroll to
     // and flash this exact row via /settings?highlight=<label>.
-    <div data-setting={label} className={`flex items-center justify-between p-4 rounded-lg bg-subtle ${disabled ? 'opacity-50 pointer-events-none' : ''}`}>
-      <div>
+    <div data-setting={label} className={rowClass}>
+      <div className={wrap ? 'flex-1 basis-0 min-w-[12rem]' : ''}>
         <p className="font-medium text-sm text-default">{label}</p>
         <p className="text-xs text-muted">{description}</p>
       </div>
@@ -411,6 +418,7 @@ export default function SettingsPage() {
     notifyOnMosaic: false,
     notifyDigestEnabled: false,
     notifyDigestFrequency: 'daily' as 'daily' | 'weekly',
+    notifyDigestHour: 9,
     accountTimezone: '',
   });
 
@@ -728,6 +736,7 @@ export default function SettingsPage() {
           notifyOnMosaic: settings.notifyOnMosaic || false,
           notifyDigestEnabled: settings.notifyDigestEnabled || false,
           notifyDigestFrequency: settings.notifyDigestFrequency === 'weekly' ? 'weekly' : 'daily',
+          notifyDigestHour: digestHourOf(settings.notifyDigestHour),
           accountTimezone: settings.accountTimezone || '',
           tmdbApiKey: settings.tmdbApiKey || '',
           mdblistApiKey: settings.mdblistApiKey || '',
@@ -1109,6 +1118,7 @@ export default function SettingsPage() {
       notifyOnMosaic: false,
       notifyDigestEnabled: false,
       notifyDigestFrequency: 'daily',
+      notifyDigestHour: 9,
     };
     // What Undo puts back: the same settings as they were a moment ago.
     const was = Object.fromEntries(Object.keys(defaults).map((k) => [k, syncSettings[k as keyof SyncSettings]])) as Partial<SyncSettings>;
@@ -1769,17 +1779,31 @@ export default function SettingsPage() {
 
                 <SettingRow
                   label="Digest mode"
-                  description="Batch every notification above into one push + bell summary on a schedule instead of pinging instantly (also posts to Discord if a webhook is set above)"
+                  description="Every notification above in one summary at the hour you pick, in the bell and as a push (also posts to Discord if a webhook is set). Who’s watching and access requests still come right away."
+                  wrap
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
                     <select
                       value={syncSettings.notifyDigestFrequency || 'daily'}
                       onChange={(e) => handleSaveSetting('notifyDigestFrequency', e.target.value)}
                       disabled={!syncSettings.notifyDigestEnabled}
+                      aria-label="How often"
                       className="input-base px-2 py-1.5 text-sm disabled:opacity-50"
                     >
                       <option value="daily">Daily</option>
                       <option value="weekly">Weekly</option>
+                    </select>
+                    <span className="text-sm text-muted">at</span>
+                    <select
+                      value={digestHourOf(syncSettings.notifyDigestHour)}
+                      onChange={(e) => handleSaveSetting('notifyDigestHour', Number(e.target.value))}
+                      disabled={!syncSettings.notifyDigestEnabled}
+                      aria-label="Hour"
+                      className="input-base px-2 py-1.5 text-sm disabled:opacity-50"
+                    >
+                      {DIGEST_HOURS.map((h) => (
+                        <option key={h.value} value={h.value}>{h.label}</option>
+                      ))}
                     </select>
                     <ToggleSwitch
                       enabled={syncSettings.notifyDigestEnabled || false}

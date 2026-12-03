@@ -39,6 +39,7 @@ import { useDroppable } from '@dnd-kit/core';
 import type { DragEndEvent } from '@dnd-kit/core';
 import { useVaultDrag } from '@/components/providers/VaultDragContext';
 import { usePageArrangement, usePageDesign, usePinned, useSavedFilter } from '@/lib/arrange';
+import { useListRefresh } from '@/lib/listRefresh';
 import { ArrangeBar, ArrangeButton, HiddenTray } from '@/components/ui/Arrange';
 import { AddonsV2, type V2Addon, type V2AddonActions } from '@/components/v2/AddonsV2';
 import { V2SelectButton } from '@/components/v2/V2Bits';
@@ -323,6 +324,19 @@ export default function AddonsPage() {
 
     fetchData();
   }, []);
+
+  // Pages and cards → Lists refresh when you come back: the same data, quietly.
+  useListRefresh(async () => {
+    const [addonsData, groupsData, tagsData] = await Promise.all([
+      api.getAddons(),
+      api.getGroups(),
+      api.getAddonTags().catch(() => ({ tags: [], tagColors: {} })),
+    ]);
+    setAddons(addonsData);
+    setGroups(groupsData);
+    setAddonTags(tagsData.tags || []);
+    setAddonTagColors(tagsData.tagColors || {});
+  }, { busy: isLoading || selectedIds.size > 0 });
 
   // Transform addons for display
   const addonsDisplay = useMemo<AddonDisplay[]>(() => {
@@ -1228,6 +1242,7 @@ export default function AddonsPage() {
       <AddonDirectoryModal
         isOpen={isDirectoryOpen}
         onClose={() => setIsDirectoryOpen(false)}
+        existing={addons}
         onAdded={async () => {
           try {
             setAddons(await api.getAddons());
