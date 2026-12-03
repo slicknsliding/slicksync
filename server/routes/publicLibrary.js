@@ -1770,7 +1770,8 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       // one path works for either. The "does it already exist" dedup check
       // is provider-agnostic (just comparing transport URLs), unlike the
       // add itself which each provider's addAddon() handles its own way
-      // (Stremio: addonCollectionAdd; Nuvio: an insert into its own table).
+      // (Stremio: the whole list read and written back; Nuvio: an insert into
+      // its own table).
       const mockReq = { appAccountId: user.accountId };
       const provider = createProvider(user, { decrypt, req: mockReq });
       if (!provider) {
@@ -1778,27 +1779,35 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       }
 
       try {
-        console.log(`[public-library] Getting current addon collection`);
-        const { addons: rawAddons } = await provider.getAddons();
-        const currentAddons = Array.isArray(rawAddons) ? rawAddons : [];
+        // Read, add and write back in the person's own queue (utils/syncLock.js),
+        // so a sync running at the same moment cannot be overwritten with an old list.
+        const { withPersonSync, personKey } = require('../utils/syncLock');
+        await withPersonSync(personKey(user.accountId || DEFAULT_ACCOUNT_ID, userId), async () => {
+          console.log(`[public-library] Getting current addon collection`);
+          const { addons: rawAddons } = await provider.getAddons();
+          const currentAddons = Array.isArray(rawAddons) ? rawAddons : [];
 
-        console.log(`[public-library] Current addons count: ${currentAddons.length}`);
+          console.log(`[public-library] Current addons count: ${currentAddons.length}`);
 
-        // Check if addon already exists (by URL)
-        const normalizedUrl = canonicalizeManifestUrl(addonUrl);
-        const addonExists = currentAddons.some((a) => {
-          const existingUrl = a?.transportUrl || a?.manifestUrl || a?.url;
-          return existingUrl && canonicalizeManifestUrl(existingUrl) === normalizedUrl;
+          // Check if addon already exists (by URL)
+          const normalizedUrl = canonicalizeManifestUrl(addonUrl);
+          const addonExists = currentAddons.some((a) => {
+            const existingUrl = a?.transportUrl || a?.manifestUrl || a?.url;
+            return existingUrl && canonicalizeManifestUrl(existingUrl) === normalizedUrl;
+          });
+
+          if (addonExists) {
+            console.log(`[public-library] Addon already exists in collection`);
+            // Still mark as protected even if it already exists
+          } else {
+            console.log(`[public-library] Adding addon via provider: ${manifest?.name || addonUrl}`);
+            await provider.addAddon(addonUrl, manifest);
+            console.log(`[public-library] Successfully added addon`);
+            // A deliberate write, so the account guard takes the new list as ours.
+            const { addons: now } = await provider.getAddons();
+            await require('../utils/accountGuard').recordAssertedState(prisma, userId, user.providerType, now);
+          }
         });
-
-        if (addonExists) {
-          console.log(`[public-library] Addon already exists in collection`);
-          // Still mark as protected even if it already exists
-        } else {
-          console.log(`[public-library] Adding addon via provider: ${manifest?.name || addonUrl}`);
-          await provider.addAddon(addonUrl, manifest);
-          console.log(`[public-library] Successfully added addon`);
-        }
       } catch (providerError) {
         console.error('[public-library] Error adding addon:', providerError);
         console.error('[public-library] Provider error details:', JSON.stringify(providerError, null, 2));

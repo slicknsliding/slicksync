@@ -81,3 +81,34 @@ test('through a provider, getUserAddons returns what the provider read', async (
   })
   assert.deepEqual(result, { success: true, addons: { addons: [] }, error: null })
 })
+
+// Stremio's API has no call that adds one addon: addonCollectionAdd answers
+// with no result and changes nothing (seen on a real account, Dec 2026), so a
+// person's "Add addon" never reached Stremio. Adding is a read and a write of
+// the whole list, the way Stremio's own apps do it.
+test('adding an addon writes the whole list with the new one at the end', async () => {
+  answers = {
+    addonCollectionGet: { addons: [{ transportUrl: 'https://a.example/manifest.json', transportName: '', manifest: { id: 'a', name: 'A' }, flags: { official: true, protected: true } }] },
+    addonCollectionSet: {},
+    addonCollectionAdd: () => { throw new Error('response has no result') },
+  }
+  const manifest = { id: 'b', name: 'B' }
+  await createStremioProvider({ authKey: 'key' }).addAddon('https://b.example/manifest.json', manifest)
+  assert.deepEqual(methods(), ['addonCollectionGet', 'addonCollectionSet'])
+  assert.deepEqual(requests.at(-1).params.addons, [
+    { transportUrl: 'https://a.example/manifest.json', transportName: '', manifest: { id: 'a', name: 'A' }, flags: { official: true, protected: true } },
+    { transportUrl: 'https://b.example/manifest.json', transportName: '', manifest, flags: {} },
+  ])
+})
+
+test('adding an addon that is already there updates it where it is', async () => {
+  answers = {
+    addonCollectionGet: { addons: [
+      { transportUrl: 'https://a.example/manifest.json', transportName: '', manifest: { id: 'a', name: 'A old' } },
+      { transportUrl: 'https://c.example/manifest.json', transportName: '', manifest: { id: 'c', name: 'C' } },
+    ] },
+    addonCollectionSet: {},
+  }
+  await createStremioProvider({ authKey: 'key' }).addAddon('https://a.example/manifest.json', { id: 'a', name: 'A new' })
+  assert.deepEqual(requests.at(-1).params.addons.map((a) => a.manifest.name), ['A new', 'C'])
+})

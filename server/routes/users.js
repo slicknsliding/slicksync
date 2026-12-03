@@ -5572,7 +5572,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
   })
 
   // Add specific addons to user's Stremio account
-  router.post('/:id/stremio-addons/add', async (req, res) => {
+  router.post('/:id/stremio-addons/add', addonListTurn, async (req, res) => {
     try {
       const { id } = req.params
       const { addonUrls } = req.body
@@ -5641,6 +5641,12 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
               error: addonAddressProblem(error) || error.message
             })
           }
+        }
+
+        // A deliberate write, so the account guard takes the new list as ours.
+        if (addedCount > 0) {
+          const { addons: now } = await provider.getAddons()
+          await require('../utils/accountGuard').recordAssertedState(prisma, user.id, user.providerType, now)
         }
 
         res.json({
