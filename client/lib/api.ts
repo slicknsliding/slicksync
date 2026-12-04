@@ -2747,6 +2747,11 @@ class ApiClient {
     return this.fetch<Record<string, LimitsSummary>>('/users/screen-time/overview');
   }
 
+  /** Which groups set a limit, for the Limits pills on the Groups list (by group id). */
+  async getGroupLimitsOverview() {
+    return this.fetch<Record<string, LimitsSummary>>('/groups/limits/overview');
+  }
+
   /** An age limit for anyone: a real Jellyfin server's own, or SlickSync's (server/utils/ageLimits.js). */
   async getAgeLimit(id: string) {
     return this.fetch<AgeLimitView>(`/users/${encodeURIComponent(id)}/age-limit`);

@@ -16,7 +16,8 @@ import { NebulaPageHeading, NebulaCompactStatCard, NEBULA_GLASS_CLASS, nebulaGla
 import { useLayoutMode } from '@/lib/layout-mode';
 import { toast } from '@/components/ui/Toast';
 import { useSyncTitle } from '@/lib/tabTitle';
-import { api, Group, User } from '@/lib/api';
+import { api, Group, User, type LimitsSummary } from '@/lib/api';
+import { LimitsButton } from '@/components/user/LimitsButton';
 import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { useDefaultViewMode } from '@/lib/viewMode';
 import { useIsTV } from '@/lib/hooks/useIsTV';
@@ -99,6 +100,9 @@ export default function GroupsPage() {
   useLastKnown<Group[]>('/groups', (cached) => { setGroups(cached); setIsLoading(false); });
   useLastKnown<User[]>('/users', (cached) => setUsers(cached));
   const [error, setError] = useState<Error | null>(null);
+  // Which groups set a limit, for each group's Limits pill: asked once for the
+  // whole list, not once per group.
+  const [limits, setLimits] = useState<Record<string, LimitsSummary>>({});
 
   // Cards arrive in order the first time the list shows.
   const listBoxRef = useRef<HTMLDivElement>(null);
@@ -143,6 +147,7 @@ export default function GroupsPage() {
     const [groupsData, usersData] = await Promise.all([api.getGroups(), api.getUsers()]);
     setGroups(groupsData);
     setUsers(usersData);
+    api.getGroupLimitsOverview().then(setLimits).catch(() => {});
   }, { busy: isLoading || selectedIds.size > 0 || isSyncing || isDeleting });
 
   // Transform groups for display
@@ -238,6 +243,9 @@ export default function GroupsPage() {
   const [groupAddonNames, setGroupAddonNames] = useState<Record<string, string[]>>({});
   const [syncingGroupIds, setSyncingGroupIds] = useState<Set<string>>(new Set());
   const groupIdsKey = groups.map((g) => g.id).join(',');
+  useEffect(() => {
+    if (groupIdsKey) api.getGroupLimitsOverview().then(setLimits).catch(() => {});
+  }, [groupIdsKey]);
   useEffect(() => {
     if (!v2 || !groupIdsKey) return;
     let cancelled = false;
@@ -540,6 +548,7 @@ export default function GroupsPage() {
               <div className="mt-4">
                 <GroupsV2
                   groups={v2Groups}
+                  limits={limits}
                   arrange={groupArrange}
                   view={viewMode === 'list' ? 'list' : 'grid'}
                   syncing={syncingGroupIds}
@@ -598,6 +607,7 @@ export default function GroupsPage() {
                             focusable={isTV}
                             dragHandleProps={dragHandleProps}
                             syncingNow={syncingGroupIds.has(group.id)}
+                            limits={limits[group.id] || null}
                           />
                         </StaggerItem>
                           )}
@@ -696,6 +706,9 @@ export default function GroupsPage() {
                                 </span>
                               </td>
                               <td className="px-6 py-4">
+                                {/* Limits before Sync, like the Users table. */}
+                                <div className="flex items-center gap-2">
+                                <LimitsButton id={group.id} name={group.name} forGroup summary={limits[group.id] || null} />
                                 <Button
                                   variant="secondary"
                                   size="sm"
@@ -712,6 +725,7 @@ export default function GroupsPage() {
                                 >
                                   Sync
                                 </Button>
+                                </div>
                               </td>
                             </SortableGroupRow>
                           ))}
@@ -921,8 +935,11 @@ function GroupCard({
   focusable = false,
   dragHandleProps,
   syncingNow = false,
+  limits = null,
 }: {
   group: GroupDisplay;
+  /** From the page's overview: whether the group sets a limit, for its Limits pill. */
+  limits?: LimitsSummary | null;
   /** Its turn in a Sync All. */
   syncingNow?: boolean;
   isSelected: boolean;
@@ -994,8 +1011,8 @@ function GroupCard({
       <Card
         variant="interactive"
         padding="md"
-        // Two rows: picture, name and switch on top; then the member and
-        // addon counts with the sync status, and the select box at the end.
+        // Two rows: picture, name, Limits and switch on top; then the member
+        // and addon counts with the sync status, and the select box at the end.
         className={`group cursor-pointer tap-card ${isSelected ? 'ring-2 ring-primary' : ''}`}
         onClick={handleClick}
         onContextMenu={handleContextMenu}
@@ -1026,7 +1043,8 @@ function GroupCard({
           >
             {group.name}
           </Link>
-          <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+          <div className="shrink-0 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+            <LimitsButton id={group.id} name={group.name} forGroup summary={limits} />
             <ToggleSwitch
               checked={group.isActive !== false}
               onChange={async () => {

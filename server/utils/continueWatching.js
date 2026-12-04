@@ -162,14 +162,83 @@ async function getResumeStates(prisma, accountId, rows) {
     for (let i = 0; i < itemIds.length; i += RESUME_READ_CHUNK) {
       const found = await prisma.watchSession.findMany({
         where: { accountId, userId: { in: userIds }, itemId: { in: itemIds.slice(i, i + RESUME_READ_CHUNK) } },
-        select: { userId: true, itemId: true, videoId: true, lastPosition: true, totalDuration: true }
+        select: { userId: true, itemId: true, videoId: true, season: true, episode: true, startTime: true, lastPosition: true, totalDuration: true }
       })
       for (const s of found) sessions.set(keyOf(s.userId, s.itemId), s)
     }
   } catch {
     return rows.map(() => ({ inProgress: false, progressPercent: null }))
   }
-  return rows.map((r) => resumeStateOf(sessions.get(keyOf(r.userId, r.itemId)), r.videoId))
+  const cleared = await clearedResumes(prisma, accountId, [...sessions.values()])
+  return rows.map((r) => {
+    const s = sessions.get(keyOf(r.userId, r.itemId))
+    // Removed from Continue Watching in an AIOStreams app: not resumed, and
+    // not finished either - a show stays on that episode.
+    if (s && cleared.has(s) && (!r.videoId || s.videoId === r.videoId)) return { inProgress: false, progressPercent: null, cleared: true }
+    return resumeStateOf(s, r.videoId)
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Resume points cleared in an AIOStreams app
+//
+// "Remove from Continue Watching" in an app on AIOStreams sends a dismissal
+// (utils/watchState.js), and the protocol asks for the resume point to be
+// cleared and nothing else: what was watched stays watched. The position
+// itself belongs to the person's other apps' record (WatchSession, written by
+// the library poll), so it is not touched; each place that reads a resume
+// point from it - this row, SlickTrax's row, what AIOStreams reads back, the
+// episode picker - leaves it out instead. A viewing of that video that starts
+// afterwards brings its resume point back, and the clearing is forgotten.
+
+const CLEARED_RESUME_DAYS = 120 // Continue Watching's own window
+
+/** Whether a clearing is for this session's video: the movie, or that episode. */
+function sameVideo(d, s) {
+  if (d.videoId === d.itemId) return !s.videoId || s.videoId === s.itemId
+  if (s.videoId && s.videoId === d.videoId) return true
+  return d.season != null && d.episode != null && s.season === d.season && s.episode === d.episode
+}
+
+/**
+ * Which of these WatchSession rows hold a resume point that was cleared since
+ * (rows need userId, itemId, videoId, season, episode, startTime). A Set of
+ * the rows themselves.
+ */
+async function clearedResumes(prisma, accountId, sessions) {
+  const out = new Set()
+  const held = sessions.filter((s) => s && s.lastPosition)
+  if (!held.length || !prisma.resumeDismissal?.findMany) return out
+  let rows
+  try {
+    rows = await prisma.resumeDismissal.findMany({
+      where: { accountId: accountId || 'default', userId: { in: [...new Set(held.map((s) => s.userId))] }, itemId: { in: [...new Set(held.map((s) => s.itemId))] } },
+    })
+  } catch { return out }
+  if (!rows.length) return out
+  const over = []
+  for (const s of held) {
+    const d = rows.find((r) => r.userId === s.userId && r.itemId === s.itemId && sameVideo(r, s))
+    if (!d) continue
+    const startedAt = s.startTime ? new Date(s.startTime).getTime() : 0
+    if (startedAt > new Date(d.at).getTime()) over.push(d.id)
+    else out.add(s)
+  }
+  if (over.length) prisma.resumeDismissal.deleteMany({ where: { id: { in: over } } }).catch(() => {})
+  return out
+}
+
+/** Record that someone cleared a video's resume point in an AIOStreams app, at `at`. */
+async function clearResume(prisma, accountId, userId, { itemId, videoId, season = null, episode = null, at = new Date() }) {
+  const accountIdValue = accountId || 'default'
+  await prisma.resumeDismissal.upsert({
+    where: { accountId_userId_videoId: { accountId: accountIdValue, userId, videoId } },
+    create: { accountId: accountIdValue, userId, itemId, videoId, season, episode, at },
+    update: { itemId, season, episode, at },
+  })
+  invalidateContinueWatching(accountIdValue)
+  // Past Continue Watching's window there is nothing left to resume.
+  prisma.resumeDismissal.deleteMany({ where: { accountId: accountIdValue, userId, at: { lt: new Date(Date.now() - CLEARED_RESUME_DAYS * 86400000) } } }).catch(() => {})
 }
 
 /**
@@ -294,7 +363,8 @@ async function computeContinueWatching(prisma, accountId, limit = 8, onlyUserId 
 
     let target
     let isResume = false
-    if (resumeState.inProgress && watchedSeason != null && watchedEpisode != null) {
+    // Cleared in an AIOStreams app: that same episode, from the start.
+    if ((resumeState.inProgress || resumeState.cleared) && watchedSeason != null && watchedEpisode != null) {
       const current = metadata.allEpisodes.find((e) => e.season === watchedSeason && e.episode === watchedEpisode)
       target = {
         season: watchedSeason,
@@ -302,7 +372,7 @@ async function computeContinueWatching(prisma, accountId, limit = 8, onlyUserId 
         title: current?.title ?? null,
         thumbnail: current?.thumbnail ?? null
       }
-      isResume = true
+      isResume = !!resumeState.inProgress
     } else {
       const next = findNextEpisode(metadata.allEpisodes, watchedSeason, watchedEpisode)
       if (!next) continue
@@ -729,4 +799,4 @@ async function wipeBuriedShow(prisma, accountId, userId, showId) {
   return { episodesDeleted: episodes.count, moviesDeleted: movies.count }
 }
 
-module.exports = { releaseRewatched, RESUME_MIN_POSITION_MS, RESUME_MAX_RATIO, hasAired, resumeStateOf, getContinueWatching, invalidateContinueWatching, dismissContinueWatching, getAbandonedShows, getBuriedShows, unburyShow, wipeBuriedShow, ABANDONED_AFTER_DAYS, placeAbsoluteEpisode }
+module.exports = { clearedResumes, clearResume, releaseRewatched, RESUME_MIN_POSITION_MS, RESUME_MAX_RATIO, hasAired, resumeStateOf, getContinueWatching, invalidateContinueWatching, dismissContinueWatching, getAbandonedShows, getBuriedShows, unburyShow, wipeBuriedShow, ABANDONED_AFTER_DAYS, placeAbsoluteEpisode }

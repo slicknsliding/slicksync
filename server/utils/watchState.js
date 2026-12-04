@@ -45,7 +45,7 @@ const MEANINGFUL_SECONDS = 60
 // count, to absorb rounding between AIOStreams' whole-second timestamps.
 const CLOCK_SLACK_MS = 5000
 
-const PUSH_EVENTS = ['start', 'pause', 'stop', 'played', 'unplayed', 'watchlisted', 'unwatchlisted', 'dropped', 'undropped', 'rated', 'unrated']
+const PUSH_EVENTS = ['start', 'pause', 'stop', 'played', 'unplayed', 'dismissed', 'watchlisted', 'unwatchlisted', 'dropped', 'undropped', 'rated', 'unrated']
 
 function manifestBlock() {
   return {
@@ -423,6 +423,29 @@ async function applyListChange(prisma, user, type, event) {
   }
 }
 
+/**
+ * "Remove from Continue Watching" in an AIOStreams app. The protocol: clear
+ * the resume point held for that video, and nothing else - a watched video
+ * stays watched, and history, lists and ratings are untouched. SlickSync's
+ * Continue Watching, SlickTrax's row in the person's other apps and what
+ * AIOStreams reads back all leave it out until a viewing of it starts again
+ * (utils/continueWatching.js clearResume).
+ */
+async function applyDismissal(prisma, user, type, pathId, event) {
+  const itemType = itemTypeFor(type, event)
+  const videoId = itemType === 'series' ? String(event.videoId || pathId || '') : String(event.metaId || pathId || '')
+  const itemId = String(event.metaId || (itemType === 'series' ? videoId.split(':')[0] : videoId))
+  if (!itemId || !videoId) return
+  const at = Number.isFinite(Number(event.at)) && Number(event.at) > 0 ? new Date(Number(event.at) * 1000) : new Date()
+  await require('./continueWatching').clearResume(prisma, user.accountId, user.id, {
+    itemId,
+    videoId,
+    season: itemType === 'series' && Number.isInteger(event.season) ? event.season : null,
+    episode: itemType === 'series' && Number.isInteger(event.episode) ? event.episode : null,
+    at,
+  })
+}
+
 async function applyRating(prisma, user, type, event) {
   const accountId = user.accountId || 'default'
   const itemId = event.metaId
@@ -511,6 +534,9 @@ async function handlePush(prisma, user, type, pathId, event) {
         await applyMark(prisma, user, itemType, itemId, { videoId: itemType === 'series' ? (event.videoId || pathId) : undefined, season: event.season, episode: event.episode }, event.event, event.at)
         return 200
       }
+      case 'dismissed':
+        await applyDismissal(prisma, user, type, pathId, event)
+        return 200
       case 'watchlisted':
       case 'unwatchlisted':
       case 'dropped':
@@ -574,7 +600,10 @@ async function buildPull(prisma, user, since) {
       orderBy: { updatedAt: 'desc' },
       take: 50,
     })
+    // Removed from Continue Watching in an AIOStreams app: not handed back.
+    const cleared = await require('./continueWatching').clearedResumes(prisma, accountId, sessions)
     for (const s of sessions) {
+      if (cleared.has(s)) continue
       const ratio = s.lastPosition / s.totalDuration
       if (!(ratio > MIN_PROGRESS_RATIO && ratio < finishedRatio)) continue
       const isSeries = s.itemType === 'series'

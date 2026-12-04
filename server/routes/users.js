@@ -1445,14 +1445,17 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       // Continue Watching resumes from (latest viewing first, unwatched only).
       let resume = null
       try {
-        const { resumeStateOf } = require('../utils/continueWatching')
+        const { resumeStateOf, clearedResumes } = require('../utils/continueWatching')
         const sessions = await prisma.watchSession.findMany({
           where: { accountId, itemId: String(itemId), videoId: { not: null } },
           orderBy: { updatedAt: 'desc' },
           take: 10,
-          select: { videoId: true, lastPosition: true, totalDuration: true },
+          select: { userId: true, itemId: true, videoId: true, season: true, episode: true, startTime: true, lastPosition: true, totalDuration: true },
         })
+        // Not one someone removed from Continue Watching in an AIOStreams app.
+        const cleared = await clearedResumes(prisma, accountId, sessions)
         for (const s of sessions) {
+          if (cleared.has(s)) continue
           const [, se, ep] = String(s.videoId).split(':').map(Number)
           const st = resumeStateOf(s, s.videoId)
           if (st.inProgress && Number.isInteger(se) && Number.isInteger(ep) && !seen.has(`${se}:${ep}`)) {

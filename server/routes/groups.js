@@ -1521,7 +1521,9 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, assignUser
       await syncUserAddons(prisma, userId, unsafeMode, req, decrypt, getAccountId, useCustomFields, { source: 'group_change', groupName: groupName || null })
     },
   })
-  limitsRoute('get', '/:id/screen-time', (g, acc, id) => g.getGroupScreenTime(prisma, acc, id, deps), 'Could not read the group’s daily limit')
+  // Which groups set a limit, for the Limits pills on the Groups list.
+  limitsRoute('get', '/limits/overview', (g, acc) => g.groupOverview(prisma, acc), 'Could not read the limits')
+  limitsRoute('get', '/:id/screen-time',(g, acc, id) => g.getGroupScreenTime(prisma, acc, id, deps), 'Could not read the group’s daily limit')
   limitsRoute('put', '/:id/screen-time', (g, acc, id, body) => g.setGroupScreenTime(prisma, acc, id, body.limit ?? null, deps), 'Could not set the group’s daily limit')
   limitsRoute('get', '/:id/age-limit', (g, acc, id) => g.getGroupAge(prisma, acc, id), 'Could not read the group’s age limit')
   limitsRoute('put', '/:id/age-limit', (g, acc, id, body) => g.setGroupAge(prisma, acc, id, { value: body.value ?? null, blockUnrated: body.blockUnrated }, deps), 'Could not set the group’s age limit')

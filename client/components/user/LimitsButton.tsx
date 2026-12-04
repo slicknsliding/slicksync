@@ -4,12 +4,13 @@
 // cards with a switch each. On a person's page beside Caught up to, on each
 // card on the Users page (just before Synced), and under each Nuvio profile
 // and household user there, where a merged profile has limits of its own
-// (server/utils/screenSubjects.js).
+// (server/utils/screenSubjects.js). With forGroup, on a group's own page and
+// on each group on the Groups list.
 //
-// On the Users page the pill's colour comes from the page's one overview of
-// who has limits (api.getLimitsOverview), so a page of cards asks the server
-// once, not once per card; on a person's page it reads its own. Opening it
-// reads the rest.
+// On the Users and Groups lists the pill's colour comes from the page's one
+// overview of who has limits (api.getLimitsOverview, getGroupLimitsOverview),
+// so a page of cards asks the server once, not once per card; on a person's
+// or group's page it reads its own. Opening it reads the rest.
 
 import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useEffect, useRef, useState } from 'react';

@@ -229,6 +229,18 @@ async function getGroupScreenTime(prisma, accountId, groupId, deps = {}) {
   }
 }
 
+/** Which groups set a limit, for the Limits pills on the Groups list: { [groupId]: { on, paused } }. */
+async function groupOverview(prisma, accountId) {
+  const { cleanLimit, readSync } = require('./screenTime')
+  const { cleanAgeLimit } = require('./ageLimits')
+  const { cfg } = await readSync(prisma, accountId)
+  const out = {}
+  for (const id of new Set([...Object.keys(cfg[GROUP_TIME] || {}), ...Object.keys(cfg[GROUP_AGE] || {})])) {
+    if (cleanLimit(cfg[GROUP_TIME]?.[id]) || cleanAgeLimit(cfg[GROUP_AGE]?.[id])) out[id] = { on: true, paused: null }
+  }
+  return out
+}
+
 /** Bring every member's pause and schedule in line with what they now have. */
 async function reapplyMembers(prisma, accountId, group, deps = {}) {
   const { applyLimitNow, subjectFor } = require('./screenTime')
@@ -455,7 +467,7 @@ module.exports = {
   GROUP_TIME, GROUP_AGE, SWITCH_OFF, JELLYFIN_AGE,
   parseIds, loadGroups, mergeBedtimes, mergeLimits, mergeAges, groupLimitsOf, applyGroupLimits, readEffective,
   describeLimits, fromGroupsFor, serverLevelFor,
-  getGroupScreenTime, setGroupScreenTime, getGroupAge, setGroupAge, reapplyMembers,
+  getGroupScreenTime, setGroupScreenTime, getGroupAge, setGroupAge, reapplyMembers, groupOverview,
   syncJellyfinAge, enforceSwitchOff, getSwitchOff, setSwitchOff, forgetGroup, switchedOff, useSwitchAddonHooks,
   forgetForTests: () => verified.clear(),
 }

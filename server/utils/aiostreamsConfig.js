@@ -272,7 +272,34 @@ function inOneShape(config) {
  * so an instance whose AIOStreams had already moved isn't told it changed.
  */
 function isSameVersion(storedHash, config) {
-  return !!storedHash && (storedHash === hashOf(inOneShape(config)) || storedHash === hashOf(config || {}))
+  if (!storedHash) return false
+  if (storedHash === hashOf(inOneShape(config)) || storedHash === hashOf(config || {})) return true
+  // A look taken before AIOStreams renamed a service is the same version.
+  const before = withOldServiceIds(config)
+  return !!before && (storedHash === hashOf(inOneShape(before)) || storedHash === hashOf(before))
+}
+
+// Services AIOStreams has renamed: new id -> old id. AIOStreams rewrites the
+// old id everywhere in a configuration it reads (its applyMigrations), so a
+// configuration nobody touched reads back changed; it is not an outside change.
+const RENAMED_SERVICES = { nntp: 'stremio_nntp' }
+const RENAMED_SERVICE_ID = new RegExp(`\\b(?:${Object.keys(RENAMED_SERVICES).join('|')})\\b`, 'g')
+
+/** The configuration with renamed services under their old ids, as AIOStreams' rename does it in reverse - or null when nothing was renamed. */
+function withOldServiceIds(config) {
+  if (!Array.isArray(config?.services) || !config.services.some((s) => RENAMED_SERVICES[s?.id])) return null
+  const back = (value) => {
+    if (typeof value === 'string') return value.replace(RENAMED_SERVICE_ID, (id) => RENAMED_SERVICES[id])
+    if (Array.isArray(value)) return value.map(back)
+    if (value && typeof value === 'object') {
+      const out = {}
+      // Like AIOStreams' own rename, credentials are left as they are.
+      for (const [key, v] of Object.entries(value)) out[key] = key === 'credentials' ? v : back(v)
+      return out
+    }
+    return value
+  }
+  return back(config)
 }
 
 /** What a person would recognise in a configuration, and a hash of all of it. */
@@ -311,8 +338,14 @@ const SERVICE_NAMES = {
   realdebrid: 'Real-Debrid', alldebrid: 'AllDebrid', premiumize: 'Premiumize', debridlink: 'Debrid-Link',
   torbox: 'TorBox', easydebrid: 'EasyDebrid', offcloud: 'Offcloud', putio: 'put.io', pikpak: 'PikPak',
   seedr: 'Seedr', easynews: 'Easynews',
+  // Named as AIOStreams' own services page names them.
+  debrider: 'Debrider', nntp: 'NNTP', stremio_nntp: 'NNTP', nzbdav: 'NzbDAV', altmount: 'AltMount',
+  stremthru_newz: 'StremThru Newz', aiostreams: 'AIOStreams', torrin: 'Torrin', qbittorrent: 'qBittorrent',
 }
 const serviceName = (id) => SERVICE_NAMES[id] || id
+/** A service's id now, for comparing looks taken before and after AIOStreams renamed it. */
+const OLD_TO_NEW_SERVICE = Object.fromEntries(Object.entries(RENAMED_SERVICES).map(([now, was]) => [was, now]))
+const currentServiceId = (id) => OLD_TO_NEW_SERVICE[id] || id
 
 /** The changes between two looks, in words. */
 function describeChanges(before, after) {
@@ -325,8 +358,8 @@ function describeChanges(before, after) {
     const was = beforeAddons.get(id)
     if (was && was.enabled !== a.enabled) out.push(`${a.enabled ? 'turned on' : 'turned off'} ${a.name}`)
   }
-  const beforeServices = new Map((before.services || []).map((s) => [s.id, s]))
-  const afterServices = new Map((after.services || []).map((s) => [s.id, s]))
+  const beforeServices = new Map((before.services || []).map((s) => [currentServiceId(s.id), s]))
+  const afterServices = new Map((after.services || []).map((s) => [currentServiceId(s.id), s]))
   for (const [id] of afterServices) if (!beforeServices.has(id)) out.push(`added ${serviceName(id)}`)
   for (const [id] of beforeServices) if (!afterServices.has(id)) out.push(`removed ${serviceName(id)}`)
   for (const [id, s] of afterServices) {
