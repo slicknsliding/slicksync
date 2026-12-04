@@ -3489,7 +3489,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       const messages = await listPersonMessages(prisma, user.accountId || DEFAULT_ACCOUNT_ID, user.id).catch(() => []);
       res.json({
         status: homeStatusOf(user),
-        access: accessEndingOf(user),
+        access: accessEndingOf(user, Date.now(), await require('../utils/dateUtils').resolveAccountTimezone(prisma, user.accountId || DEFAULT_ACCOUNT_ID).catch(() => undefined)),
         messages: messages.map((m) => ({ id: m.id, text: m.text, kind: m.kind || 'note', at: m.at })),
         lastSyncedAt: user.lastSyncedAt,
       });

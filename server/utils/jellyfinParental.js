@@ -76,6 +76,8 @@ async function setAgeLimit(prisma, decrypt, accountId, userId, { value, blockUnr
     method: 'POST',
     body: { ...policy, MaxParentalRating: limit, MaxParentalSubRating: null, BlockUnratedItems: [...blocked] },
   })
+  // A group holding this person's limit looks again at its next check.
+  require('./groupLimits').recheckJellyfinAge(userId)
   return getAgeLimit(prisma, decrypt, accountId, userId)
 }
 

@@ -221,7 +221,11 @@ async function clearedResumes(prisma, accountId, sessions) {
     const d = rows.find((r) => r.userId === s.userId && r.itemId === s.itemId && sameVideo(r, s))
     if (!d) continue
     const startedAt = s.startTime ? new Date(s.startTime).getTime() : 0
-    if (startedAt > new Date(d.at).getTime()) over.push(d.id)
+    // A viewing stays open a while after it stops, so playing it again
+    // straight away carries on the same row: its position moving from where
+    // it was cleared counts as a new viewing too.
+    const moved = d.position != null && s.lastPosition != null && Number(s.lastPosition) !== Number(d.position)
+    if (startedAt > new Date(d.at).getTime() || moved) over.push(d.id)
     else out.add(s)
   }
   if (over.length) prisma.resumeDismissal.deleteMany({ where: { id: { in: over } } }).catch(() => {})
@@ -231,10 +235,17 @@ async function clearedResumes(prisma, accountId, sessions) {
 /** Record that someone cleared a video's resume point in an AIOStreams app, at `at`. */
 async function clearResume(prisma, accountId, userId, { itemId, videoId, season = null, episode = null, at = new Date() }) {
   const accountIdValue = accountId || 'default'
+  // Where it was cleared, so playing it again before that viewing closes can
+  // be told apart from the row merely being written again (clearedResumes).
+  let position = null
+  try {
+    const [s] = await prisma.watchSession.findMany({ where: { accountId: accountIdValue, userId, itemId }, select: { itemId: true, videoId: true, season: true, episode: true, lastPosition: true }, take: 1 })
+    if (s && s.lastPosition != null && sameVideo({ itemId, videoId, season, episode }, s)) position = s.lastPosition
+  } catch { /* the start time alone still decides */ }
   await prisma.resumeDismissal.upsert({
     where: { accountId_userId_videoId: { accountId: accountIdValue, userId, videoId } },
-    create: { accountId: accountIdValue, userId, itemId, videoId, season, episode, at },
-    update: { itemId, season, episode, at },
+    create: { accountId: accountIdValue, userId, itemId, videoId, season, episode, at, position },
+    update: { itemId, season, episode, at, position },
   })
   invalidateContinueWatching(accountIdValue)
   // Past Continue Watching's window there is nothing left to resume.

@@ -66,12 +66,19 @@ function homeStatusOf(user) {
   return { state: 'ok', badge: 'All good', tone: 'success', app, reason: null, detail: null, signInAgain: false }
 }
 
-/** The "Your access ends ..." line: from ACCESS_WARN_DAYS before the end date, never stored. */
-function accessEndingOf(user, now = Date.now()) {
+/**
+ * The "Your access ends ..." line: from ACCESS_WARN_DAYS before the end date,
+ * never stored. Counted in calendar days on the account's clock, the way the
+ * warning (userExpiration.warnExpiringUsers) counts them, so the line is up
+ * by the time the person's push about it arrives.
+ */
+function accessEndingOf(user, now = Date.now(), timeZone) {
   if (!user.expiresAt) return null
   const ends = new Date(user.expiresAt).getTime()
   if (!Number.isFinite(ends) || ends <= now) return null
-  const daysLeft = Math.ceil((ends - now) / DAY_MS)
+  const { getAccountDayKey, DEFAULT_TIMEZONE } = require('./dateUtils')
+  const dayNo = (ms) => Date.parse(`${getAccountDayKey(new Date(ms), timeZone || DEFAULT_TIMEZONE)}T00:00:00Z`) / DAY_MS
+  const daysLeft = Math.max(1, Math.round(dayNo(ends) - dayNo(now)))
   if (daysLeft > ACCESS_WARN_DAYS) return null
   return { endsAt: new Date(ends).toISOString(), daysLeft }
 }

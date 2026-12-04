@@ -54,6 +54,18 @@ test('the access line shows only inside the warning window, from the end date', 
   assert.equal(accessEndingOf({ expiresAt: inDays(-1) }, now), null)
 })
 
+test('the access line counts calendar days on the account clock, like the warning', () => {
+  // Three calendar days away but 3 days 20 hours in hours: the warning goes
+  // out today, so the line has to be there today too.
+  const now = Date.parse('2026-12-02T01:00:00Z')
+  const ends = '2026-12-05T21:00:00Z'
+  assert.equal(accessEndingOf({ expiresAt: ends }, now, 'UTC').daysLeft, 3)
+  // The same instants in New York are Dec 1, 8pm and Dec 5, 4pm: four days.
+  assert.equal(accessEndingOf({ expiresAt: ends }, now, 'America/New_York'), null)
+  // Later the same day: still within the window, never zero.
+  assert.equal(accessEndingOf({ expiresAt: '2026-12-02T23:00:00Z' }, now, 'UTC').daysLeft, 1)
+})
+
 // A prisma stand-in: records the bell rows it is asked for.
 function fakePrisma(row = {}) {
   const bell = new Map()

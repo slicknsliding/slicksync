@@ -96,6 +96,22 @@ test('a viewing that starts after the dismissal brings the resume point back, an
   assert.equal(db.dismissals.length, 0)
 })
 
+test('playing it again while the earlier viewing is still open brings it back too', async () => {
+  // A viewing stays open for a while after it stops, so a film removed by
+  // mistake and started again straight away carries on the same row: its
+  // start time does not move, only its position does.
+  const db = fakePrisma({ sessions: [film] })
+  await handlePush(db, user, 'movie', 'tt0111161', { id: 'e|tt0111161|dismissed|5', event: 'dismissed', scope: 'movie', at: sec(T), metaId: 'tt0111161' })
+  assert.equal(db.dismissals[0].position, film.lastPosition)
+  // The row closing on its own (written again, same position) changes nothing.
+  const closed = { ...film, updatedAt: new Date(T + 900e3) }
+  assert.ok((await clearedResumes(db, 'default', [closed])).has(closed))
+  const replayed = { ...film, lastPosition: 3 * 60e3, updatedAt: new Date(T + 300e3) }
+  assert.equal((await clearedResumes(db, 'default', [replayed])).size, 0)
+  await new Promise((r) => setImmediate(r))
+  assert.equal(db.dismissals.length, 0)
+})
+
 test('a dismissal for someone else, or with no resume point held, clears nothing', async () => {
   const db = fakePrisma({ sessions: [film] })
   await handlePush(db, { ...user, id: 'u2' }, 'movie', 'tt0111161', { id: 'e|tt0111161|dismissed|3', event: 'dismissed', scope: 'movie', at: sec(T), metaId: 'tt0111161' })

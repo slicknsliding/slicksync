@@ -551,7 +551,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'group-limits',
     title: 'Limits for a whole group, and switching everyone off',
     category: 'Users & Groups',
-    keywords: ['group limits', 'group screen time', 'group bedtime', 'group age limit', 'limit a group', 'limit everyone', 'groups list limits', 'kids group', 'whole group', 'switch everyone off', 'turn off a group', 'group off', 'stricter limit', 'two groups'],
+    keywords: ['group limits', 'group screen time', 'group bedtime', 'group age limit', 'limit a group', 'limit everyone', 'groups list limits', 'kids group', 'whole group', 'switch everyone off', 'turn off a group', 'group off', 'stricter limit'],
     answer: 'Press Limits on the group, on the Groups list or on the group’s own page. A daily limit, bedtime and age limit set there cover everyone in the group, and anyone who joins later. Switch everyone off, at the bottom of the same popup, takes every member’s addons off until you switch it back on.',
     steps: [
       'Groups → Limits on the group: beside its switch on a card, before Sync in the list, beside Sync in the newer design. Or open the group → Limits (next to Sync Group). Both open the same popup.',
@@ -560,7 +560,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Switch everyone off: each member is switched off and their addons come off their Stremio or Nuvio account, until you switch it back on.',
     ],
     details: [
-      'Someone who has limits of their own and is also in a group with limits gets the stricter of each: the smaller daily limit, the longer bedtime, the lower age rating. The same goes for someone in two groups with limits. Their own Limits popup shows a From the Kids group box for each group that sets limits.',
+      'Someone who has limits of their own and is also in a group with limits gets the stricter of each: the smaller daily limit, the longer bedtime, the lower age rating. Their own Limits popup shows a From the Kids group box when their group sets limits.',
       'Anyone who joins the group is covered at once. Anyone who leaves stops being covered within a minute, though a pause already running carries on until its end time.',
       'On a real Jellyfin server a group’s age limit is written to their account there when it is stricter than what the account has, and what it had is put back when the group no longer asks for it.',
       'Switch everyone off only switches back on the people it switched off: anyone already off stays off. Someone who joins while it is on is switched off too, and someone who leaves is switched back on unless another switched-off group still holds them. Switching it back on syncs them, which puts their addons back. A Jellyfin account SlickSync made for them is switched off within ten minutes, as when you switch one person off.',

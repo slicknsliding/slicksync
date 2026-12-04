@@ -197,6 +197,33 @@ test('deleting a group takes its limits and brings its switched-off people back'
   assert.equal(w.cfg.groupSwitchOff.kids, undefined)
 })
 
+test('after a person’s own age limit is changed by hand, the group’s is looked at again at the next check', async () => {
+  gl.forgetForTests()
+  let server = { current: null, blockUnrated: false }
+  const parental = {
+    getAgeLimit: async () => ({ available: true, levels: [{ value: 7, label: 'PG' }, { value: 13, label: 'PG-13' }], current: server.current, blockUnrated: server.blockUnrated }),
+    setAgeLimit: async (_p, _d, _a, _id, { value, blockUnrated }) => { server = { current: value, blockUnrated } },
+  }
+  const w = world({ sync: {}, users: [], groups: [] })
+  const person = { id: 'mia', providerType: 'jellyfin', jellyfinServerKind: 'jellyfin' }
+  const sync = () => gl.syncJellyfinAge(w.prisma, 'acc', person, { maxAge: 13 }, w.cfg.groupJellyfinAge?.mia, { parental })
+  await sync()
+  assert.equal(server.current, 13)
+  // Their own stricter PG, set in their Limits popup: theirs stands.
+  server = { current: 7, blockUnrated: false }
+  gl.recheckJellyfinAge('mia')
+  await sync()
+  await sync()
+  assert.equal(server.current, 7)
+  assert.equal(w.cfg.groupJellyfinAge?.mia, undefined)
+  // Their own taken off again: the group’s PG-13 is back at the next check.
+  server = { current: null, blockUnrated: false }
+  assert.equal(await sync(), 'unchanged')
+  gl.recheckJellyfinAge('mia')
+  await sync()
+  assert.equal(server.current, 13)
+})
+
 test('a real Jellyfin server’s age limit is held at the group’s, then put back', async () => {
   gl.forgetForTests()
   const calls = []

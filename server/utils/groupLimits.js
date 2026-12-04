@@ -360,6 +360,13 @@ async function syncJellyfinAge(prisma, accountId, person, groupAge, state, deps 
   return 'done'
 }
 
+/**
+ * Their server's age limit was just set by hand (their own Limits popup):
+ * the next check looks at the server again instead of trusting its last look,
+ * so a group's limit comes back within a minute of their own being taken off.
+ */
+function recheckJellyfinAge(personId) { verified.delete(personId) }
+
 // ---------------------------------------------------------------------------
 // Switch everyone off
 
@@ -468,6 +475,6 @@ module.exports = {
   parseIds, loadGroups, mergeBedtimes, mergeLimits, mergeAges, groupLimitsOf, applyGroupLimits, readEffective,
   describeLimits, fromGroupsFor, serverLevelFor,
   getGroupScreenTime, setGroupScreenTime, getGroupAge, setGroupAge, reapplyMembers, groupOverview,
-  syncJellyfinAge, enforceSwitchOff, getSwitchOff, setSwitchOff, forgetGroup, switchedOff, useSwitchAddonHooks,
+  syncJellyfinAge, recheckJellyfinAge, enforceSwitchOff, getSwitchOff, setSwitchOff, forgetGroup, switchedOff, useSwitchAddonHooks,
   forgetForTests: () => verified.clear(),
 }

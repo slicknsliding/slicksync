@@ -1009,6 +1009,7 @@ model ResumeDismissal {
   season    Int?
   episode   Int?
   at        DateTime
+  position  Int? // The viewing's position (ms) when it was cleared; a later move is a new viewing
   createdAt DateTime @default(now())
 
   @@unique([accountId, userId, videoId])
