@@ -22,9 +22,11 @@ export function ageLimitLabel(state: AgeLimitView | null): string | null {
   return state.levels?.find((l) => l.value === state.current)?.label?.split(' · ')[0] || null;
 }
 
-export function AgeLimitCard({ userId, name, onChange, onClose }: {
+export function AgeLimitCard({ userId, name, onChange, onClose, forGroup = false }: {
   userId: string;
   name: string;
+  /** userId is a group's id: the limit covers everyone in it. */
+  forGroup?: boolean;
   onChange?: (state: AgeLimitView) => void;
   onClose?: () => void;
 }) {
@@ -35,7 +37,7 @@ export function AgeLimitCard({ userId, name, onChange, onClose }: {
   const lastLevel = useRef<number | null>(null);
 
   useEffect(() => {
-    api.getAgeLimit(userId).then(setState).catch((e: any) => setError(e?.message || 'Could not read the age limit'));
+    (forGroup ? api.getGroupAgeLimit(userId) : api.getAgeLimit(userId)).then(setState).catch((e: any) => setError(e?.message || 'Could not read the age limit'));
   }, [userId]);
   useEffect(() => {
     if (!state) return;
@@ -46,7 +48,7 @@ export function AgeLimitCard({ userId, name, onChange, onClose }: {
   const save = async (value: number | null, blockUnrated?: boolean) => {
     setSaving(true);
     try {
-      setState(await api.setAgeLimit(userId, value, blockUnrated));
+      setState(await (forGroup ? api.setGroupAgeLimit(userId, value, blockUnrated) : api.setAgeLimit(userId, value, blockUnrated)));
     } catch (e: any) {
       toast.error(e?.message || 'Could not set the age limit');
     } finally {
@@ -124,7 +126,7 @@ export function AgeLimitCard({ userId, name, onChange, onClose }: {
             </p>
           )}
           {streams && !state?.needsAddress && (
-            <p className="text-xs text-muted leading-snug">{name}’s app needs reopening once, the first time a limit is set for them. Catalogs stay; only playing is stopped.</p>
+            <p className="text-xs text-muted leading-snug">{forGroup ? 'Each person’s' : `${name}’s`} app needs reopening once, the first time a limit is set for them. Catalogs stay; only playing is stopped.</p>
           )}
         </>
       )}

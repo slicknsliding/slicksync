@@ -128,6 +128,7 @@ function TestActionLine({ action, registry, triggerType, names }: {
   let text: React.ReactNode;
   switch (action.type) {
     case 'notify': text = <>Sends a push and a bell notice{cfg.title ? <>: “{fill(cfg.title)}”</> : null}</>; break;
+    case 'person.message': text = <>Would message the person{cfg.title ? <>: “{fill(cfg.title)}”</> : null}. A test run messages nobody</>; break;
     case 'webhook': text = <>Calls <b>{host || 'the webhook address'}</b> with made-up details</>; break;
     case 'addon.disable': text = <>Turns off {addon(cfg.addonId)}</>; break;
     case 'addon.enable': text = <>Turns on {addon(cfg.addonId)}</>; break;

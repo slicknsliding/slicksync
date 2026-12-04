@@ -28,6 +28,8 @@ export type SettingsV2Props = {
   groupName?: string | null;
   memberSince: string;
   expires: string | null;
+  /** "Update my rows when catalogs change" - renders nothing without SlickTrax. */
+  followCatalogs?: ReactNode;
   // Appearance
   themeName: string;
   themeGrid: ReactNode;
@@ -72,6 +74,7 @@ export function MeSettingsV2(p: SettingsV2Props) {
               <MeRow title="Access" line={p.expires ? 'When your access ends' : 'Your access doesn’t run out'}>
                 {p.expires ? <b className="text-[14px]" style={{ color: 'var(--color-warning)' }}>{p.expires}</b> : <span className="text-muted text-[13px]">Never ends</span>}
               </MeRow>
+              {p.followCatalogs}
             </MeRows>
             <p className="text-muted text-[12.5px] mt-2.5">Your name and email come from your {p.providerLabel} account. To change them, change them in {p.providerLabel}.</p>
           </ArrangeSection>

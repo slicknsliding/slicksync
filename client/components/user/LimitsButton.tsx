@@ -4,12 +4,13 @@
 // cards with a switch each. On a person's page beside Caught up to, on each
 // card on the Users page (just before Synced), and under each Nuvio profile
 // and household user there, where a merged profile has limits of its own
-// (server/utils/screenSubjects.js).
+// (server/utils/screenSubjects.js). With forGroup, on a group's own page and
+// on each group on the Groups list.
 //
-// On the Users page the pill's colour comes from the page's one overview of
-// who has limits (api.getLimitsOverview), so a page of cards asks the server
-// once, not once per card; on a person's page it reads its own. Opening it
-// reads the rest.
+// On the Users and Groups lists the pill's colour comes from the page's one
+// overview of who has limits (api.getLimitsOverview, getGroupLimitsOverview),
+// so a page of cards asks the server once, not once per card; on a person's
+// or group's page it reads its own. Opening it reads the rest.
 
 import { useBackCloses } from '@/lib/hooks/useBackCloses';
 import { useEffect, useRef, useState } from 'react';
@@ -21,9 +22,11 @@ import { AgeLimitCard, ageLimitLabel } from '@/components/user/AgeLimitCard';
 import { api, type AgeLimitView, type LimitsSummary, type ScreenTimeView } from '@/lib/api';
 import { placePopup, popupStyle, useFitPopup, useFollowAnchor, type PopupPlacement } from '@/lib/anchoredPopup';
 
-export function LimitsButton({ id, name, summary, size = 'sm', onPickGroup, onReconnect }: {
-  /** A person's id, or a merged profile's (its limitId). */
+export function LimitsButton({ id, name, summary, size = 'sm', onPickGroup, onReconnect, forGroup = false }: {
+  /** A person's id, or a merged profile's (its limitId) - or, with forGroup, a group's id. */
   id: string;
+  /** The limits cover everyone in the group (on the group page, before Sync). */
+  forGroup?: boolean;
   name: string;
   /** From the page's overview; left out, the pill reads its own state. */
   summary?: LimitsSummary | null;
@@ -41,9 +44,9 @@ export function LimitsButton({ id, name, summary, size = 'sm', onPickGroup, onRe
 
   useEffect(() => {
     if (summary !== undefined) return;
-    api.getScreenTime(id).then(setScreen).catch(() => {});
-    api.getAgeLimit(id).then(setAge).catch(() => {});
-  }, [id, summary === undefined]);
+    (forGroup ? api.getGroupScreenTime(id) : api.getScreenTime(id)).then(setScreen).catch(() => {});
+    (forGroup ? api.getGroupAgeLimit(id) : api.getAgeLimit(id)).then(setAge).catch(() => {});
+  }, [id, forGroup, summary === undefined]);
 
   const open = !!anchor;
   const close = () => setAnchor(null);
@@ -80,7 +83,7 @@ export function LimitsButton({ id, name, summary, size = 'sm', onPickGroup, onRe
   const paused = screen ? screen.paused : summary?.paused || null;
   const limitMinutes = screen?.limit?.minutes || 0;
   const reached = !!limitMinutes && !!screen?.appliesToday && (screen?.todayMinutes ?? 0) >= limitMinutes;
-  const on = screen || age ? !!screen?.limit || age?.current != null : !!summary?.on;
+  const on = screen || age ? !!screen?.limit || !!screen?.fromGroups?.length || age?.current != null : !!summary?.on;
   const tone: ActionPillTone = paused || reached ? 'warn' : on ? 'on' : 'neutral';
   const title = paused ? `Paused until ${paused.untilLabel}` : reached ? 'Past today’s limit' : on ? 'Limits are on' : 'No limits';
   const ageLabel = ageLimitLabel(age);
@@ -117,12 +120,13 @@ export function LimitsButton({ id, name, summary, size = 'sm', onPickGroup, onRe
             <ScreenTimePanel
               userId={id}
               name={name}
+              forGroup={forGroup}
               onPickGroup={onPickGroup}
               onReconnect={onReconnect}
               onClose={close}
               onChange={setScreen}
               alsoOn={ageLabel ? `nothing rated above ${ageLabel}` : null}
-              after={<AgeLimitCard userId={id} name={name} onChange={setAge} onClose={close} />}
+              after={<AgeLimitCard userId={id} name={name} forGroup={forGroup} onChange={setAge} onClose={close} />}
             />
           </div>
         </>,

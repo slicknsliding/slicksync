@@ -38,7 +38,7 @@ test('the three motions are in the Effects list, on by default and after the ear
 })
 
 test('the helpers are on by default, each once, and a choice is only kept where it differs', opts, () => {
-  const ids = ['clear', 'rowtap', 'paste', 'tabtitle', 'back', 'swipe', 'shiftrange', 'topbar', 'firstfield', 'recent', 'nextperson', 'drafts']
+  const ids = ['clear', 'rowtap', 'paste', 'tabtitle', 'back', 'swipe', 'shiftrange', 'topbar', 'firstfield', 'recent', 'listrefresh', 'nextperson', 'drafts']
   assert.deepEqual(q.HELPERS.map((h) => h.id), ids)
   assert.equal(new Set(q.HELPERS.map((h) => h.id)).size, ids.length)
   for (const h of q.HELPERS) {

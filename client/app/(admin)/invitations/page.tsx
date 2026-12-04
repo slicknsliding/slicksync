@@ -32,6 +32,7 @@ import { helperOn } from '@/lib/effects';
 import { dropDraft, readDraft, useDraftSaver } from '@/lib/drafts';
 import { DraftBar } from '@/components/ui/DraftBar';
 import { useHelperOn, usePageArrangement, usePageDesign } from '@/lib/arrange';
+import { useListRefresh } from '@/lib/listRefresh';
 import { ArrangeBar, ArrangeButton, ArrangePanel, HiddenTray } from '@/components/ui/Arrange';
 import { InvitationsV2, INVITE_SECTIONS, type V2Invite, type V2Request } from '@/components/v2/InvitationsV2';
 import {
@@ -129,11 +130,7 @@ export default function InvitationsPage() {
   const [qrTarget, setQrTarget] = useState<V2Invite | null>(null);
 
   // Fetch invitations, groups, and requests
-  useEffect(() => {
-    const fetchData = async () => {
-      setIsLoading(true);
-      setError(null);
-      try {
+  const fetchAll = useCallback(async () => {
         const [invitationsData, groupsData] = await Promise.all([
           api.getInvitations(),
           api.getGroups(),
@@ -166,6 +163,14 @@ export default function InvitationsPage() {
           }
         }
         setRequests(allRequests);
+  }, []);
+
+  useEffect(() => {
+    const fetchData = async () => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        await fetchAll();
       } catch (err) {
         setError(err as Error);
       } finally {
@@ -174,7 +179,10 @@ export default function InvitationsPage() {
     };
 
     fetchData();
-  }, []);
+  }, [fetchAll]);
+
+  // Pages and cards → Lists refresh when you come back: the same data, quietly.
+  useListRefresh(fetchAll, { busy: isLoading || selectedIds.size > 0 });
 
   // Transform invitations for display
   const invitationsDisplay = useMemo<InvitationDisplay[]>(() => {

@@ -16,14 +16,20 @@
 // Optional extras for a confirm-style popup (Automations' Test): a small
 // caret pointing at the trigger, no X (the popup's own Cancel closes it), and
 // which control takes focus first.
+//
+// `remote`: on a TV, the remote moves between its controls and Back closes it
+// first (a popup opened from inside a window, like Recently deleted's Bring
+// back, which the window's own remote handling cannot reach).
 
 import { useBackCloses } from '@/lib/hooks/useBackCloses';
+import { useIsTV } from '@/lib/hooks/useIsTV';
+import { useTVModal } from '@/components/tv/useTVModal';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import { usePopEffect } from '@/lib/effects';
 
-export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 'start', label, caret = false, closeButton = true, initialFocusRef, children }: {
+export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 'start', label, caret = false, closeButton = true, initialFocusRef, remote = false, children }: {
   /** The thing it opens from. */
   anchorRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
@@ -40,6 +46,8 @@ export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 
   closeButton?: boolean;
   /** What takes focus when it opens, instead of the panel itself. */
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  /** On a TV, the remote moves between its controls (see the top). */
+  remote?: boolean;
   children: React.ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -49,6 +57,8 @@ export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 
   useEffect(() => { closeRef.current = onClose; });
   // Pages and cards → Back closes the open window.
   useBackCloses(true, () => closeRef.current());
+  const isTV = useIsTV();
+  useTVModal(isTV && remote, panelRef, () => closeRef.current());
 
   const fit = useCallback(() => {
     const panel = panelRef.current;

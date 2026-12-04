@@ -913,6 +913,13 @@ async function bootstrap() {
       console.error('⚠️ Failed to initialize screen-time limits:', err)
     }
 
+    // Catalog changes reach the people who chose to follow them (every half minute)
+    try {
+      require('./utils/traxCatalogFollow').scheduleCatalogFollow(prisma)
+    } catch (err) {
+      console.error('⚠️ Failed to initialize catalog follow:', err)
+    }
+
     // Profile pictures from people's own Jellyfin, AIOStreams and AIOMetadata servers
     try {
       require('./utils/serverAvatars').scheduleServerAvatars(prisma, require('./utils/encryption').decrypt)

@@ -50,6 +50,7 @@ import { fxCollapseRow, fxOn } from '@/lib/effects';
 import { mergeWithRemoved } from '@/lib/motionRules';
 import { WatchStateRow } from '@/components/user/WatchStateRow';
 import { TraxRowsEditor } from '@/components/user/TraxRowsEditor';
+import { TraxFollowCatalogsRow } from '@/components/user/TraxFollowCatalogsRow';
 import {
   ArrowLeftIcon,
   ArrowPathIcon,
@@ -88,6 +89,7 @@ import { DraggableList } from '@/components/ui/DragSortable';
 import { addDays, format } from 'date-fns';
 import dynamic from 'next/dynamic';
 import { ScrollRow } from '@/components/ui/ScrollRow';
+import { MEMBERSHIP_PICKS } from '@/lib/membershipPicks';
 import { CHART_TOOLTIP_STYLE, CHART_TOOLTIP_LABEL_STYLE } from '@/lib/chartTooltip';
 
 // recharts is large: it loads after the page, inside the chart's fixed-height box.
@@ -1316,6 +1318,10 @@ export default function UserDetailPage() {
                   </div>
 
                   {user.traxAddonEnabled && (
+                    <TraxFollowCatalogsRow userId={user.id} name={user.username || user.name || 'them'} isTV={isTV} />
+                  )}
+
+                  {user.traxAddonEnabled && (
                     <div className="pl-13">
                       <TraxRowsEditor userId={user.id} />
                     </div>
@@ -2390,6 +2396,8 @@ export default function UserDetailPage() {
                 Trakt's own free export and needs no app and no VIP. */}
             <PageSection className="mb-6">
               <Card padding="lg">
+                {/* TV: Up and Down go a row at a time inside the card (TVFocusable). */}
+                <div data-tv-rows={isTV ? '' : undefined}>
                 {tvFocus(
                   <button
                     type="button"
@@ -2417,6 +2425,7 @@ export default function UserDetailPage() {
 
                 {renderTrackingBody()}
                 </div></Glide>
+                </div>
 
               </Card>
             </PageSection>
@@ -2483,6 +2492,7 @@ export default function UserDetailPage() {
                 and needs no API app, which the removed OAuth route did. */}
             <PageSection className="mb-6">
               <Card padding="lg">
+                <div data-tv-rows={isTV ? '' : undefined}>
                 {tvFocus(
                   <button
                     type="button"
@@ -2511,6 +2521,7 @@ export default function UserDetailPage() {
                 <Glide open={openSections.history}><div className="mt-4">
                 {renderHistoryBody()}
                 </div></Glide>
+                </div>
               </Card>
             </PageSection>
             </>
@@ -3214,15 +3225,6 @@ function SimklLinkModal({
 }
 
 // Edit User Details Modal
-// Edit User Details → Membership Expiration: the lengths a new invitation offers, but 1 day (they fit one line on a computer).
-const MEMBERSHIP_PICKS = [
-  { label: '7 days', days: 7 },
-  { label: '30 days', days: 30 },
-  { label: '90 days', days: 90 },
-  { label: '1 year', days: 365 },
-  { label: 'Lifetime', days: 0 },
-];
-
 function EditUserDetailsModal({
   isOpen,
   onClose,

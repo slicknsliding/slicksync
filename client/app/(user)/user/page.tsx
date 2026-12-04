@@ -1,7 +1,7 @@
 'use client';
 
 import { LoadError } from '@/components/ui/LoadState';
-import { Fragment, useState, useEffect } from 'react';
+import { Fragment, useState, useEffect, useRef } from 'react';
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
 import { motion } from 'framer-motion';
 import {
@@ -14,7 +14,9 @@ import {
 import { useUserAuth, useUserAuthHeaders } from '@/lib/hooks/useUserAuth';
 import { ProfileAvatar } from '@/components/user/NuvioProfileSwitcher';
 import { ContinueWatchingRow } from '@/components/user/ContinueWatchingRow';
-import { userActivity, userSync, UserActivityData, AtRiskStatus, getOwnScreenTime } from '@/lib/user-api';
+import { userActivity, userSync, UserActivityData, HomeStatusResponse, SetupCheckResult, getOwnScreenTime } from '@/lib/user-api';
+import { HomeStatusBanners, signInAgainUrl } from '@/components/user/home/HomeStatusBanners';
+import { SetupCheckPopup } from '@/components/user/home/SetupCheckPopup';
 import { MoonIcon as PausedMoonIcon, PauseCircleIcon as PausedIcon } from '@heroicons/react/24/outline';
 import { providerTypeLabel } from '@/lib/providers';
 import { NowPlayingBanner } from '@/components/user/home/NowPlayingBanner';
@@ -34,7 +36,7 @@ const HOME_LABELS: Record<string, string> = {
 };
 
 export default function UserHomePage() {
-  const { userId, userInfo, provider } = useUserAuth();
+  const { userId, userInfo, provider, logout } = useUserAuth();
   const providerLabel = providerTypeLabel(provider);
   const isTV = useIsTV();
   const Wrapper = isTV ? TVPageProvider : Fragment;
@@ -54,11 +56,15 @@ export default function UserHomePage() {
   }, [userId, authKey, isReady]);
   
   const [activityData, setActivityData] = useState<UserActivityData | null>(null);
-  const [atRiskStatus, setAtRiskStatus] = useState<AtRiskStatus | null>(null);
+  // The state in words, the access line and their notes (server/utils/memberSetup.js).
+  const [home, setHome] = useState<HomeStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  // Check my setup: what it found, shown under its button until closed.
+  const [checkResult, setCheckResult] = useState<SetupCheckResult | null>(null);
+  const checkBtnRef = useRef<HTMLButtonElement>(null);
 
   // Fetch activity data and at-risk status
   useEffect(() => {
@@ -71,7 +77,7 @@ export default function UserHomePage() {
         // Fetch activity and risk status in parallel, but handle failures gracefully
         const [activityResult, riskResult] = await Promise.allSettled([
           userActivity.getActivity(userId, authKey || undefined),
-          userSync.getAtRiskStatus(userId, authKey || undefined),
+          userSync.getHomeStatus(userId, authKey || undefined),
         ]);
         
         if (activityResult.status === 'fulfilled') {
@@ -83,7 +89,7 @@ export default function UserHomePage() {
         }
         
         if (riskResult.status === 'fulfilled') {
-          setAtRiskStatus(riskResult.value);
+          setHome(riskResult.value);
         } else {
           // Optional, and it fails for anyone with no app connected (nothing to
           // check), so it stays out of the console's errors.
@@ -111,53 +117,68 @@ export default function UserHomePage() {
     return () => clearInterval(id);
   }, [watchingNow, userId, authKey, isReady]);
 
-  // Handle sync
-  const handleSync = async () => {
+  // Check my setup: their sign-in, addons, server and last sync, then a sync;
+  // what it found opens under the button. Asked again within a couple of
+  // minutes, the server answers with the last result.
+  const handleCheck = async () => {
     if (!userId || syncing) return;
-    
+
     setSyncing(true);
     setSyncMessage(null);
+    setCheckResult(null);
     try {
-      const result = await userSync.sync(userId, authKey || undefined);
-      setSyncMessage(result.success ? 'Sync completed!' : result.message || 'Sync failed');
-      
-      // Refresh at-risk status after sync
-      const riskStatus = await userSync.getAtRiskStatus(userId, authKey || undefined);
-      setAtRiskStatus(riskStatus);
+      const result = await userSync.checkSetup(userId, authKey || undefined);
+      setCheckResult(result);
+      setHome((prev) => (prev ? { ...prev, status: result.status } : prev));
+      // The banner and notes follow what the check found.
+      userSync.getHomeStatus(userId, authKey || undefined).then(setHome).catch(() => {});
     } catch (err: any) {
-      setSyncMessage(err.message || 'Sync failed');
+      setSyncMessage(err.message || 'Could not check just now. Try again in a minute.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setSyncing(false);
-      // Clear message after 3 seconds
-      setTimeout(() => setSyncMessage(null), 3000);
     }
   };
 
-  // Get risk badge color and icon
+  // Their stored sign-in is dead: this device's sign-in goes, and the page
+  // starts again on the right app (the login page sends a signed-in person
+  // straight back here otherwise).
+  const handleSignInAgain = (app: string) => {
+    logout();
+    window.location.assign(signInAgainUrl(app));
+  };
+
+  const handleDismissNote = (id: string) => {
+    if (!userId) return;
+    setHome((prev) => (prev ? { ...prev, messages: prev.messages.filter((m) => m.id !== id) } : prev));
+    userSync.dismissMessage(userId, id, authKey || undefined).catch(() => {});
+  };
+
+  // The state in words: a real problem says what it is; being idle never counts.
   const getRiskBadge = () => {
-    if (!atRiskStatus) return null;
-    
-    if (atRiskStatus.riskLevel === 'critical') {
+    if (!home) return null;
+    const { status } = home;
+    if (status.state !== 'ok') {
       return {
         color: 'var(--color-error)',
         bg: 'var(--color-error-muted)',
         icon: <ExclamationCircleIcon className="w-4 h-4" />,
-        text: 'At Risk',
+        text: status.badge,
       };
     }
-    if (atRiskStatus.riskLevel === 'warning') {
+    if (paused) {
       return {
         color: 'var(--color-warning)',
         bg: 'var(--color-warning-muted)',
         icon: <ExclamationTriangleIcon className="w-4 h-4" />,
-        text: 'Warning',
+        text: 'Paused',
       };
     }
     return {
       color: 'var(--color-success)',
       bg: 'var(--color-success-muted)',
       icon: <CheckCircleIcon className="w-4 h-4" />,
-      text: 'Healthy',
+      text: status.badge,
     };
   };
 
@@ -173,20 +194,21 @@ export default function UserHomePage() {
 
   const syncBtn = (
     <button
-      onClick={handleSync}
+      ref={checkBtnRef}
+      onClick={handleCheck}
       disabled={syncing}
       className="flex items-center gap-2 px-4 py-2 rounded-full font-medium whitespace-nowrap transition-all hover:opacity-90 disabled:opacity-50"
       style={{ background: 'var(--color-primary)', color: 'white' }}
     >
       <ArrowPathIcon className={`w-5 h-5 ${syncing ? 'animate-spin' : ''}`} />
-      <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
+      <span>{syncing ? 'Checking...' : 'Check my setup'}</span>
     </button>
   );
 
   return (
     <Wrapper>
     <div className="p-4 sm:p-8">
-      {/* Hello, their picture, health, group and Sync Now. */}
+      {/* Hello, their picture, health, group and Check my setup. */}
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="flex flex-wrap items-center gap-4 mb-6">
         {/* Their picture; a Nuvio login with several profiles makes it the button that switches between them. */}
         <ProfileAvatar className="w-12 h-12 sm:w-14 sm:h-14 shrink-0" />
@@ -196,7 +218,7 @@ export default function UserHomePage() {
           </h1>
           <div className="flex flex-wrap items-center gap-2 mt-1">
             {riskBadge && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium" style={{ background: riskBadge.bg, color: riskBadge.color }} title={atRiskStatus?.riskReason || undefined}>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium" style={{ background: riskBadge.bg, color: riskBadge.color }}>
                 {riskBadge.icon}
                 {riskBadge.text}
               </span>
@@ -207,13 +229,20 @@ export default function UserHomePage() {
         <div className="flex flex-col items-end gap-1 shrink-0">
           <div className="flex items-center gap-2">
           {!isTV && <ArrangeButton arrange={homeArrange} />}
-          {isTV ? <TVFocusable onEnterPress={handleSync}>{syncBtn}</TVFocusable> : syncBtn}
+          {isTV ? <TVFocusable onEnterPress={handleCheck}>{syncBtn}</TVFocusable> : syncBtn}
           </div>
           {syncMessage && (
-            <p className={`text-xs ${syncMessage.includes('completed') ? 'text-success' : 'text-error'}`}>{syncMessage}</p>
+            <p className="text-xs text-muted">{syncMessage}</p>
           )}
         </div>
       </motion.div>
+
+      {checkResult && (
+        <SetupCheckPopup anchorRef={checkBtnRef} result={checkResult} onClose={() => setCheckResult(null)} onSignInAgain={handleSignInAgain} />
+      )}
+
+      {/* What is wrong, how to fix it, when access ends, and their notes: all plain lines. */}
+      <HomeStatusBanners home={home} onSignInAgain={handleSignInAgain} onDismiss={handleDismissNote} />
 
       {paused && (
         <div

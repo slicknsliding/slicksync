@@ -2,14 +2,16 @@
 
 // Groups in the v2 page design: a card per group with who is in it (pictures
 // side by side), the addons it gives, whether it is in step (Synced, Unsynced,
-// Syncing), and Sync. A ⋯ on each holds Open, Sync, Clone, Switch off and
-// Delete. In Arrange mode each group can be dragged, moved or hidden on this
-// page.
+// Syncing), and Limits and Sync. A ⋯ on each holds Open, Sync, Clone, Switch
+// off and Delete. In Arrange mode each group can be dragged, moved or hidden
+// on this page.
 
 import { useRouter } from 'next/navigation';
 import { ArrowPathIcon, ArrowTopRightOnSquareIcon, PowerIcon, Square2StackIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { UserAvatar } from '@/components/ui';
+import { LimitsButton } from '@/components/user/LimitsButton';
+import type { LimitsSummary } from '@/lib/api';
 import { GroupPicture, groupWash } from './GroupPicture';
 import { ArrangeControls } from '@/components/ui/Arrange';
 import type { PageArrange } from '@/lib/arrange';
@@ -57,8 +59,10 @@ function GroupState({ g, syncing }: { g: V2GroupCard; syncing: boolean }) {
   return w ? <V2Status tone={w.tone}>{w.words}</V2Status> : null;
 }
 
-export function GroupsV2({ groups, arrange, view, syncing, onSync, onClone, onToggleActive, onDelete }: {
+export function GroupsV2({ groups, limits, arrange, view, syncing, onSync, onClone, onToggleActive, onDelete }: {
   groups: V2GroupCard[];
+  /** Which groups set a limit, for their Limits pills (by group id). */
+  limits: Record<string, LimitsSummary>;
   arrange: PageArrange;
   view: 'grid' | 'list';
   syncing: Set<string>;
@@ -91,9 +95,17 @@ export function GroupsV2({ groups, arrange, view, syncing, onSync, onClone, onTo
     if (arrange.arranging) return <span className="flex items-center gap-1.5 shrink-0"><V2Grip label={`Drag ${g.name}`} /><ArrangeControls arrange={arrange} id={g.id} label={g.name} /></span>;
     const busy = syncing.has(g.id);
     return (
-      <V2Button onClick={() => onSync(g)} disabled={busy || !g.isActive} icon={<ArrowPathIcon className={`w-4 h-4${busy ? ' animate-spin' : ''}`} />}>
-        {busy ? 'Syncing' : 'Sync'}
-      </V2Button>
+      <span className="inline-flex items-center gap-2 shrink-0">
+        {/* The card is a link: a press on the pill opens its popup, not the
+            group. Only the pill's own press - the popup is in a portal, and
+            its switches and fields keep their clicks. */}
+        <span className="inline-flex" onClickCapture={(e) => { if (e.currentTarget.contains(e.target as Node)) e.preventDefault(); }}>
+          <LimitsButton id={g.id} name={g.name} forGroup size="md" summary={limits[g.id] || null} />
+        </span>
+        <V2Button onClick={() => onSync(g)} disabled={busy || !g.isActive} icon={<ArrowPathIcon className={`w-4 h-4${busy ? ' animate-spin' : ''}`} />}>
+          {busy ? 'Syncing' : 'Sync'}
+        </V2Button>
+      </span>
     );
   };
   const chips = (g: V2GroupCard, max?: number) => {

@@ -159,8 +159,8 @@ async function gateFor(prisma, accountId, user) {
     traxToken = row.traxToken
   }
   if (providerType === 'jellyfin') return null
-  const { readSync } = require('./screenTime')
-  const { cfg } = await readSync(prisma, accountId)
+  // Their groups' limits count too (utils/groupLimits.js).
+  const { cfg } = await require('./groupLimits').readEffective(prisma, accountId)
   if (!wantsGateFor(cfg, user.id)) return null
   const usable = await gateUsable(prisma, accountId)
   if (!usable.ok) return null
@@ -387,8 +387,8 @@ async function resolveGate(prisma, token, addonId) {
 
 /** What the gate answers a stream request with right now: 'pass', 'paused', or 'age' (rated above their limit). */
 async function streamVerdict(prisma, found, resourcePath, deps = {}) {
-  const { readSync, pauseInForce } = require('./screenTime')
-  const { cfg } = await readSync(prisma, found.accountId)
+  const { pauseInForce } = require('./screenTime')
+  const { cfg } = await require('./groupLimits').readEffective(prisma, found.accountId)
   if (pauseInForce(cfg.screenTimePauses?.[found.subjectId])) return 'paused'
   const { cleanAgeLimit, mayPlay } = require('./ageLimits')
   const age = cleanAgeLimit(cfg.ageLimits?.[found.subjectId])

@@ -764,6 +764,9 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, assignUser
       // Into the Trash first (30-day undo) - archive failure aborts the delete.
       const trashed = await require('../utils/trash').archiveGroupDelete(prisma, getAccountId(req), id)
 
+      // Its limits go, and anyone its "Switch everyone off" took off comes back.
+      const gone = await require('../utils/groupLimits').forgetGroup(prisma, getAccountId(req), id).catch((e) => { console.warn('[groups] limits kept after delete:', e?.message); return null })
+
       await prisma.$transaction([
         // GroupMember model removed - using JSON arrays instead
         prisma.groupAddon.deleteMany({ where: { groupId: id } }),
@@ -775,6 +778,9 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, assignUser
           }
         }),
       ])
+
+      // Members stop being covered by it: their pauses follow what's left.
+      if (gone) require('../utils/groupLimits').reapplyMembers(prisma, getAccountId(req), gone).catch(() => {})
 
       // trashId: the page's Undo restores it from the Trash.
       return res.json({ message: 'Group deleted and users/addons detached', trashId: trashed?.id ?? null })
@@ -1470,6 +1476,59 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, assignUser
       res.status(500).json({ error: 'Failed to toggle group status', details: publicMessage(error, 'Failed to toggle group status') })
     }
   });
+
+  // Limits for everyone in a group (utils/groupLimits.js): a daily limit and
+  // bedtime, an age limit, and one switch that takes everyone off.
+  const limitsRoute = (method, path, fn, fallback) => router[method](path, async (req, res) => {
+    try {
+      res.json(await fn(require('../utils/groupLimits'), getAccountId(req), String(req.params.id), req.body || {}))
+    } catch (error) {
+      console.error(`Error on group limits ${path}:`, error)
+      res.status(error.status || 500).json({ message: error.status ? error.message : fallback })
+    }
+  })
+  const deps = { decrypt }
+  // What Switch everyone off does to addons (groupLimits.useSwitchAddonHooks):
+  // off clears them from Stremio or Nuvio like an ended membership; back on
+  // syncs the person, which puts their groups' addons back. Syncs skip anyone
+  // switched off, so nothing returns while the switch is on.
+  require('../utils/groupLimits').useSwitchAddonHooks({
+    clear: async (accountId, userId) => {
+      const user = await prisma.user.findFirst({
+        where: { id: userId, accountId },
+        select: { id: true, accountId: true, providerType: true, stremioAuthKey: true, nuvioRefreshToken: true, nuvioUserId: true },
+      })
+      if (!user || user.providerType === 'jellyfin') return
+      const { resetUserAddons } = require('../utils/userExpiration')
+      const r = await resetUserAddons(user, decrypt, null, createProvider)
+      if (!r?.success && r?.error !== 'User not connected to a provider') console.warn(`[GroupSwitch] could not clear ${userId}:`, r?.error)
+    },
+    restore: async (accountId, userId, groupName) => {
+      const user = await prisma.user.findFirst({ where: { id: userId, accountId }, select: { providerType: true, isActive: true } })
+      if (!user || user.isActive === false || user.providerType === 'jellyfin') return
+      let unsafeMode = false
+      let useCustomFields = true
+      try {
+        const acct = await prisma.appAccount.findFirst({ where: { id: accountId }, select: { sync: true } })
+        let cfg = acct?.sync
+        if (typeof cfg === 'string') { try { cfg = JSON.parse(cfg) } catch { cfg = null } }
+        if (cfg && typeof cfg.safe === 'boolean') unsafeMode = !cfg.safe
+        if (cfg && typeof cfg.useCustomFields === 'boolean') useCustomFields = cfg.useCustomFields
+        else if (cfg && typeof cfg.useCustomNames === 'boolean') useCustomFields = cfg.useCustomNames
+      } catch {}
+      const { syncUserAddons } = require('./users')
+      const req = { appAccountId: accountId, headers: {}, body: {} }
+      await syncUserAddons(prisma, userId, unsafeMode, req, decrypt, getAccountId, useCustomFields, { source: 'group_change', groupName: groupName || null })
+    },
+  })
+  // Which groups set a limit, for the Limits pills on the Groups list.
+  limitsRoute('get', '/limits/overview', (g, acc) => g.groupOverview(prisma, acc), 'Could not read the limits')
+  limitsRoute('get', '/:id/screen-time',(g, acc, id) => g.getGroupScreenTime(prisma, acc, id, deps), 'Could not read the group’s daily limit')
+  limitsRoute('put', '/:id/screen-time', (g, acc, id, body) => g.setGroupScreenTime(prisma, acc, id, body.limit ?? null, deps), 'Could not set the group’s daily limit')
+  limitsRoute('get', '/:id/age-limit', (g, acc, id) => g.getGroupAge(prisma, acc, id), 'Could not read the group’s age limit')
+  limitsRoute('put', '/:id/age-limit', (g, acc, id, body) => g.setGroupAge(prisma, acc, id, { value: body.value ?? null, blockUnrated: body.blockUnrated }, deps), 'Could not set the group’s age limit')
+  limitsRoute('get', '/:id/switch-off', (g, acc, id) => g.getSwitchOff(prisma, acc, id), 'Could not read the switch')
+  limitsRoute('put', '/:id/switch-off', (g, acc, id, body) => g.setSwitchOff(prisma, acc, id, body.on === true), 'Could not switch the group')
 
   // Update activity visibility for a group
   router.patch('/:id/activity-visibility', async (req, res) => {

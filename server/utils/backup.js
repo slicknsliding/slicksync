@@ -58,12 +58,13 @@ async function notifyBackupProblem(prisma, title, message) {
     const accountId = 'default'
 
     const { notifyPushForType } = require('./pushNotifications')
-    await notifyPushForType(prisma, accountId, 'notifyOnBackup', {
+    const handled = await notifyPushForType(prisma, accountId, 'notifyOnBackup', {
       title,
       body: message,
       icon: '/android-chrome-192x192.png',
       url: '/tasks',
     })
+    if (handled === 'digest') return // queued for the digest, which posts to Discord too
 
     const target = await getBackupNotifyTarget(prisma, accountId)
     if (target.enabled && target.webhookUrl) {

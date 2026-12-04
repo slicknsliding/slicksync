@@ -1208,6 +1208,7 @@ class ApiClient {
     return this.fetch<{
       addons: Array<{
         id: string | null;
+        manifestId?: string | null;
         name: string;
         description: string;
         version: string | null;
@@ -2007,11 +2008,17 @@ class ApiClient {
   async getTrash() {
     return this.fetch<Array<{
       id: string; kind: string; label: string; deletedAt: string; expiresInDays: number;
+      /** A person whose end date has passed: they come back only with a new one. */
+      membershipEnded?: boolean; endedOn?: string;
     }>>('/settings/trash');
   }
 
-  async restoreFromTrash(trashId: string) {
-    return this.fetch<{ kind: string; label: string }>(`/settings/trash/${encodeURIComponent(trashId)}/restore`, { method: 'POST' });
+  /** `days` (0 = no end date) is for a person whose membership ended. */
+  async restoreFromTrash(trashId: string, options?: { days: number }) {
+    return this.fetch<{ kind: string; label: string; expiresAt?: string | null }>(`/settings/trash/${encodeURIComponent(trashId)}/restore`, {
+      method: 'POST',
+      ...(options ? { body: JSON.stringify(options) } : {}),
+    });
   }
 
   /** Permanent - the one delete with nothing behind it. */
@@ -2552,6 +2559,15 @@ class ApiClient {
   }
 
   // Opt-in: Vault key changes also update this AIOStreams person's debrid keys.
+  // "Update their rows when catalogs change" (server/utils/traxCatalogFollow.js): per person, off to start with.
+  async getTraxFollowCatalogs(userId: string) {
+    return this.fetch<{ on: boolean }>(`/users/${encodeURIComponent(userId)}/trax-follow-catalogs`);
+  }
+
+  async setTraxFollowCatalogs(userId: string, on: boolean) {
+    return this.fetch<{ on: boolean }>(`/users/${encodeURIComponent(userId)}/trax-follow-catalogs`, { method: 'PUT', body: JSON.stringify({ on }) });
+  }
+
   async getAioRotateKeys(userId: string) {
     return this.fetch<{ available: boolean; canWrite?: boolean; enabled?: boolean }>(`/jellyfin/users/${encodeURIComponent(userId)}/aio-rotate-keys`);
   }
@@ -2700,9 +2716,40 @@ class ApiClient {
     return this.fetch<ScreenTimeView>(`/users/${encodeURIComponent(userId)}/screen-time/resume`, { method: 'POST' });
   }
 
+  // Limits for everyone in a group (server/utils/groupLimits.js): same shapes as a person's.
+  async getGroupScreenTime(groupId: string) {
+    return this.fetch<ScreenTimeView>(`/groups/${encodeURIComponent(groupId)}/screen-time`);
+  }
+
+  async setGroupScreenTime(groupId: string, limit: ScreenTimeLimit | null) {
+    return this.fetch<ScreenTimeView>(`/groups/${encodeURIComponent(groupId)}/screen-time`, { method: 'PUT', body: JSON.stringify({ limit }) });
+  }
+
+  async getGroupAgeLimit(groupId: string) {
+    return this.fetch<AgeLimitView>(`/groups/${encodeURIComponent(groupId)}/age-limit`);
+  }
+
+  async setGroupAgeLimit(groupId: string, value: number | null, blockUnrated?: boolean) {
+    return this.fetch<AgeLimitView>(`/groups/${encodeURIComponent(groupId)}/age-limit`, { method: 'PUT', body: JSON.stringify({ value, ...(blockUnrated === undefined ? {} : { blockUnrated }) }) });
+  }
+
+  /** "Switch everyone off": whether it is on, and how many people it switched off. */
+  async getGroupSwitchOff(groupId: string) {
+    return this.fetch<{ on: boolean; count: number }>(`/groups/${encodeURIComponent(groupId)}/switch-off`);
+  }
+
+  async setGroupSwitchOff(groupId: string, on: boolean) {
+    return this.fetch<{ on: boolean; count: number }>(`/groups/${encodeURIComponent(groupId)}/switch-off`, { method: 'PUT', body: JSON.stringify({ on }) });
+  }
+
   /** Who has a limit or a pause, for the Limits pills on the Users page (by person or profile id). */
   async getLimitsOverview() {
     return this.fetch<Record<string, LimitsSummary>>('/users/screen-time/overview');
+  }
+
+  /** Which groups set a limit, for the Limits pills on the Groups list (by group id). */
+  async getGroupLimitsOverview() {
+    return this.fetch<Record<string, LimitsSummary>>('/groups/limits/overview');
   }
 
   /** An age limit for anyone: a real Jellyfin server's own, or SlickSync's (server/utils/ageLimits.js). */
@@ -4213,6 +4260,12 @@ export interface ScreenTimeView {
   instant?: boolean | null;
   /** Why devices can't reach the gate, in words. */
   gateProblem?: string | null;
+  /** What is enforced: their own limits with their groups' laid over, the stricter of each. */
+  effective?: ScreenTimeLimit | null;
+  /** Groups that set limits for them - one line each, ready to show. */
+  fromGroups?: { id: string; name: string; text: string | null }[];
+  /** For a group's own popup: who it covers and who a limit can't reach. */
+  group?: { name: string; covers: string[]; skipped: { name: string; why: string }[] };
   /** A profile or household user merged into someone: whose it is. */
   profileOf?: { name: string | null; kind: 'nuvio-profile' | 'household' } | null;
 }
@@ -4846,6 +4899,7 @@ export interface SyncSettings {
   notifyOnBackup?: boolean;
   notifyOnProxyHealth?: boolean;
   notifyOnConnectionHealth?: boolean;
+  notifyOnMembership?: boolean;
   notifyOnUpdateAvailable?: boolean;
   /** Opt-in nudge when the Disaster Recovery Kit is stale/missing while the
    * Vault holds credentials. Nothing is ever uploaded - see
@@ -4856,6 +4910,8 @@ export interface SyncSettings {
   notifyOnMosaic?: boolean;
   notifyDigestEnabled?: boolean;
   notifyDigestFrequency?: 'daily' | 'weekly';
+  /** Hour of the day (0-23, the account's timezone) the digest goes out; 9 when never saved. */
+  notifyDigestHour?: number;
   accountTimezone?: string;
   accountTimezoneIsDefault?: boolean;
   vaultCurrency?: string;
@@ -5631,7 +5687,7 @@ export interface LiveTvSource {
 
 export interface StoredNotification {
   id: string;
-  type: 'activity' | 'sync' | 'invite' | 'vault' | 'task' | 'mismatch' | 'recap';
+  type: 'activity' | 'sync' | 'invite' | 'vault' | 'task' | 'mismatch' | 'recap' | 'user';
   title: string;
   body: string;
   poster: string | null;

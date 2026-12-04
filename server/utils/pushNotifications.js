@@ -167,6 +167,18 @@ async function sendPushToAccount(prisma, accountId, payload) {
   return { sent, pruned }
 }
 
+// Switches whose notifications go into the digest when digest mode is on.
+// Not listed: someone starts watching (notifyOnActivity) and invites / access
+// requests (notifyOnInvite) stay instant; sync, addon health, vault, episodes,
+// connections, monthly recap and automation queue at their own call sites.
+const DIGEST_CATEGORY_BY_TOGGLE = {
+  notifyOnNewDevice: 'device',
+  notifyOnBackup: 'backup',
+  notifyOnProxyHealth: 'proxy',
+  notifyOnUpdateAvailable: 'update',
+  notifyOnRecoveryKitStale: 'recovery_kit',
+}
+
 /**
  * Toggle-aware push: sends `payload` to an account's devices only when that
  * account has the matching notification type enabled (the same
@@ -184,6 +196,17 @@ async function notifyPushForType(prisma, accountId, typeKey, payload) {
     let cfg = account?.sync
     if (typeof cfg === 'string') { try { cfg = JSON.parse(cfg) } catch { cfg = {} } }
     if (!cfg || typeof cfg !== 'object' || cfg[typeKey] !== true) return
+
+    // Digest mode batches these kinds into the one summary instead (switch
+    // already checked above). Returns 'digest' so a caller that also posts to
+    // Discord can skip it - the digest posts there too.
+    const digestCategory = DIGEST_CATEGORY_BY_TOGGLE[typeKey]
+    if (digestCategory && cfg.notifyDigestEnabled === true) {
+      const { queueDigestEntry } = require('./notificationDigest')
+      const head = String(payload?.title || '').replace(/^[^\p{L}\p{N}]+/u, '')
+      await queueDigestEntry(prisma, accountId, digestCategory, payload?.body ? `${head} — ${payload.body}` : head)
+      return 'digest'
+    }
 
     // Persist an in-app bell notification FIRST - the bell is a primary
     // channel (alongside push), so it must record the event whether or not

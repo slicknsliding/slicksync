@@ -18,6 +18,7 @@ import { useRouter } from 'next/navigation';
 import { ClockIcon, MinusIcon, PlusIcon, BellAlertIcon, PauseCircleIcon, LockClosedIcon, MoonIcon, StopCircleIcon } from '@heroicons/react/24/outline';
 import { toast } from '@/components/ui/Toast';
 import { api, type ScreenTimeView, type ScreenTimeLimit, type ScreenTimeBedtime } from '@/lib/api';
+import { GroupLimitsFooter } from '@/components/user/GroupLimitsFooter';
 
 const WEEKDAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -100,11 +101,14 @@ export const chipClass = (active: boolean) =>
  * The Daily limit and bedtime controls, with `after` (the age limit card)
  * under Bedtime. Reads its own state when it opens; onChange hears every
  * change, for the pill that opened it. `alsoOn` adds to the "On - ..." line
- * for what `after` has switched on.
+ * for what `after` has switched on. `forGroup`: userId is a group's id, the
+ * limits cover everyone in it (no "Watched today"), and the foot says who
+ * they cover and has "Switch everyone off".
  */
-export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClose, onChange, title = 'Limits', after, alsoOn }: {
+export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClose, onChange, title = 'Limits', after, alsoOn, forGroup = false }: {
   userId: string;
   name: string;
+  forGroup?: boolean;
   onPickGroup?: () => void;
   onReconnect?: () => void;
   onClose?: () => void;
@@ -114,6 +118,8 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
   alsoOn?: string | null;
 }) {
   const router = useRouter();
+  const who = forGroup ? `everyone in ${name}` : name;
+  const read = () => (forGroup ? api.getGroupScreenTime(userId) : api.getScreenTime(userId));
   const [state, setState] = useState<ScreenTimeView | null>(null);
   // What the controls show: minutes while the daily limit is on, a bedtime
   // while that is on. The rest (days, what happens at the limit) is kept
@@ -135,7 +141,7 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
 
   // Read when it opens: today's minutes move while it's closed.
   useEffect(() => {
-    api.getScreenTime(userId).then((s) => {
+    read().then((s) => {
       setState(s);
       adopt(s.limit);
     }).catch(() => {});
@@ -146,10 +152,10 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
   const save = async (limit: Limit | null) => {
     setSaving(true);
     try {
-      setState(await api.setScreenTime(userId, limit));
+      setState(await (forGroup ? api.setGroupScreenTime(userId, limit) : api.setScreenTime(userId, limit)));
     } catch (e) {
       toast.error((e as Error)?.message || 'Could not save the daily limit');
-      api.getScreenTime(userId).then(setState).catch(() => {});
+      read().then(setState).catch(() => {});
     } finally {
       setSaving(false);
     }
@@ -199,8 +205,13 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
   const today = state?.todayMinutes ?? 0;
   const limit = state?.limit;
   const limitMinutes = limit?.minutes || 0;
-  const reached = !!limitMinutes && !!state?.appliesToday && today >= limitMinutes;
-  const share = limitMinutes ? Math.min(1, today / limitMinutes) : 0;
+  // The bar counts against what is enforced: their own limit or a group's, the smaller.
+  const barMinutes = state?.effective ? state.effective.minutes || 0 : limitMinutes;
+  const reached = !!barMinutes && !!state?.appliesToday && today >= barMinutes;
+  const share = barMinutes ? Math.min(1, today / barMinutes) : 0;
+  const fromGroups = state?.fromGroups || [];
+  const groupNames = fromGroups.map((g) => g.name);
+  const groupsLine = groupNames.length > 1 ? `the ${groupNames.slice(0, -1).join(', ')} and ${groupNames[groupNames.length - 1]} groups` : `the ${groupNames[0]} group`;
 
   const paused = state?.paused || null;
   const pausing = !!limitMinutes && limit?.onReach === 'pause';
@@ -254,7 +265,7 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
   );
 
   const summary = [
-    limitMinutes ? `${pausing ? 'pauses streaming' : 'alerts you'} when ${name} passes ${formatMinutes(limitMinutes)} ${limit?.days.length ? `on ${describeDays(limit.days)}` : 'on any day'}` : null,
+    limitMinutes ? `${pausing ? 'pauses streaming' : 'alerts you'} when ${who} passes ${formatMinutes(limitMinutes)} ${limit?.days.length ? `on ${describeDays(limit.days)}` : 'on any day'}` : null,
     limit?.bedtime ? `no streaming ${clock(limit.bedtime.from)}–${clock(limit.bedtime.to)} ${limit.bedtime.days.length ? `on ${describeDays(limit.bedtime.days, NIGHT_PRESETS)}` : 'every night'}` : null,
     alsoOn || null,
   ].filter(Boolean).join(', and ');
@@ -264,7 +275,7 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
       <div className="min-w-0">
         <p className="text-sm font-semibold text-default">{title}</p>
         <p className="text-xs text-muted mt-0.5">
-          {summary ? <>On - {summary}.</> : <>Off - {name} has no limits.</>}
+          {summary ? <>On - {summary}.</> : fromGroups.length ? <>On - from {groupsLine}.</> : <>Off - {who} has no limits.</>}
         </p>
         {state?.profileOf && (
           <p className="text-xs text-muted mt-1">
@@ -272,6 +283,14 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
           </p>
         )}
       </div>
+
+      {/* What their groups set for them: one box per group. */}
+      {fromGroups.map((g) => (
+        <div key={g.id} className="rounded-xl px-3 py-2.5" style={{ background: 'var(--color-surface-hover)' }}>
+          <p className="text-sm font-medium text-default">From the {g.name} group</p>
+          <p className="text-xs text-muted mt-0.5">{g.text ? `${g.text}. ` : ''}Their own limits below count too: the stricter one wins.</p>
+        </div>
+      ))}
 
       {/* Paused right now - with the way back. */}
       {paused && (
@@ -292,15 +311,16 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
       )}
 
       {/* Today, as a bar against the limit when one applies today. */}
+      {!forGroup && (
       <div className="rounded-xl px-3 py-2.5" style={{ background: 'var(--color-surface-hover)' }}>
         <div className="flex items-baseline justify-between text-xs">
           <span className="text-muted">Watched today</span>
           <span className={reached ? 'text-warning font-medium' : 'text-default font-medium'}>
             {formatMinutes(today)}
-            {limitMinutes && state?.appliesToday ? <span className="text-subtle font-normal"> of {formatMinutes(limitMinutes)}</span> : null}
+            {barMinutes && state?.appliesToday ? <span className="text-subtle font-normal"> of {formatMinutes(barMinutes)}</span> : null}
           </span>
         </div>
-        {limitMinutes > 0 && state?.appliesToday && (
+        {barMinutes > 0 && state?.appliesToday && (
           <div className="mt-2 h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--color-bg-subtle)' }}>
             <div
               className={`h-full rounded-full transition-all ${reached ? 'bg-warning' : 'bg-primary'}`}
@@ -308,10 +328,11 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
             />
           </div>
         )}
-        {limitMinutes > 0 && state && !state.appliesToday && (
+        {barMinutes > 0 && state && !state.appliesToday && (
           <p className="text-xs text-muted mt-1">No limit today.</p>
         )}
       </div>
+      )}
 
       <div className="space-y-3">
         {/* Daily limit: so many minutes a day, on chosen days. */}
@@ -551,13 +572,15 @@ export function ScreenTimePanel({ userId, name, onPickGroup, onReconnect, onClos
           A pause takes hold when their app is next reopened, not at once. {state.gateProblem || 'Phones and TVs can’t reach this instance yet.'}
         </p>
       )}
-      <p className="text-xs text-muted leading-relaxed">
+      {forGroup && <GroupLimitsFooter groupId={userId} groupName={name} covers={state?.group?.covers || []} skipped={state?.group?.skipped || []} />}
+      {!forGroup && <p className="text-xs text-muted leading-relaxed">
         {saving ? 'Saving…'
           : !limit ? 'A daily limit tells you when they pass a set time each day, or pauses their streaming then. A bedtime switches streaming off overnight. An age limit keeps out anything rated too high. Use any of them, or all three.'
           : pausesSomething
             ? `Counted in every app. When it pauses, what plays streams is switched off${draft.stopPlaying && state?.canStopPlaying ? ' and what’s playing stops' : '; what’s already playing carries on'}. Changes save as you make them.`
             : 'Bell and push alert when they reach it, in any app. Nothing is stopped. Changes save as you make them.'}
-      </p>
+      </p>}
+      {forGroup && saving && <p className="text-xs text-muted">Saving…</p>}
     </div>
   );
 }

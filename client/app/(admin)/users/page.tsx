@@ -46,6 +46,7 @@ import { useVaultDrag } from '@/components/providers/VaultDragContext';
 import { formatLastSync, formatRelativeTime } from '@/lib/relativeTime';
 import { showPersonDeletedWithUndo } from '@/components/ui/undoToast';
 import { usePageArrangement, usePageDesign, usePinned, useSavedFilter, useSyncAllPreview } from '@/lib/arrange';
+import { useListRefresh } from '@/lib/listRefresh';
 import { Highlight, HighlightQuery } from '@/components/ui/Highlight';
 import { CardsSkeleton } from '@/components/ui/Skeleton';
 import { ResetSaved } from '@/components/ui/ResetSaved';
@@ -459,6 +460,14 @@ export default function UsersPage() {
   const refreshUsersQuietly = useCallback(async () => {
     try { setUsers(await api.getUsers()); setUsersAt(Date.now()); } catch { /* keep last known list */ }
   }, []);
+
+  // Pages and cards → Lists refresh when you come back: the people and groups again, quietly.
+  useListRefresh(async () => {
+    const [usersData, groupsData] = await Promise.all([api.getUsers(), api.getGroups()]);
+    setUsers(usersData);
+    setGroups(groupsData);
+    setUsersAt(Date.now());
+  }, { busy: isLoading || selectMode || selectedIds.size > 0 });
 
   // People signed in to an AIOStreams or AIOMetadata configuration, whose
   // household may have come along as profiles.

@@ -22,6 +22,7 @@ import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { SortableItem, usePageArrangement, usePageDesign } from '@/lib/arrange';
+import { useListRefresh } from '@/lib/listRefresh';
 import { ArrangeBar, ArrangeButton, ArrangeGrip, HiddenTray } from '@/components/ui/Arrange';
 import { CatalogsV2 } from '@/components/v2/CatalogsV2';
 import { useDefaultViewMode } from '@/lib/viewMode';
@@ -198,6 +199,12 @@ export default function ListsPage() {
       .finally(() => setLoaded(true));
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  // Pages and cards → Lists refresh when you come back: the lists again, quietly (a failed fetch keeps what shows).
+  useListRefresh(async () => {
+    const r = await api.getLists();
+    setLists(Array.isArray(r) ? r : []);
+  }, { busy: !loaded });
 
   useEffect(() => {
     if (!showImport || simklUsersLoaded) return;

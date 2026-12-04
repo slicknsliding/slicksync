@@ -1770,7 +1770,8 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       // one path works for either. The "does it already exist" dedup check
       // is provider-agnostic (just comparing transport URLs), unlike the
       // add itself which each provider's addAddon() handles its own way
-      // (Stremio: addonCollectionAdd; Nuvio: an insert into its own table).
+      // (Stremio: the whole list read and written back; Nuvio: an insert into
+      // its own table).
       const mockReq = { appAccountId: user.accountId };
       const provider = createProvider(user, { decrypt, req: mockReq });
       if (!provider) {
@@ -1778,27 +1779,35 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       }
 
       try {
-        console.log(`[public-library] Getting current addon collection`);
-        const { addons: rawAddons } = await provider.getAddons();
-        const currentAddons = Array.isArray(rawAddons) ? rawAddons : [];
+        // Read, add and write back in the person's own queue (utils/syncLock.js),
+        // so a sync running at the same moment cannot be overwritten with an old list.
+        const { withPersonSync, personKey } = require('../utils/syncLock');
+        await withPersonSync(personKey(user.accountId || DEFAULT_ACCOUNT_ID, userId), async () => {
+          console.log(`[public-library] Getting current addon collection`);
+          const { addons: rawAddons } = await provider.getAddons();
+          const currentAddons = Array.isArray(rawAddons) ? rawAddons : [];
 
-        console.log(`[public-library] Current addons count: ${currentAddons.length}`);
+          console.log(`[public-library] Current addons count: ${currentAddons.length}`);
 
-        // Check if addon already exists (by URL)
-        const normalizedUrl = canonicalizeManifestUrl(addonUrl);
-        const addonExists = currentAddons.some((a) => {
-          const existingUrl = a?.transportUrl || a?.manifestUrl || a?.url;
-          return existingUrl && canonicalizeManifestUrl(existingUrl) === normalizedUrl;
+          // Check if addon already exists (by URL)
+          const normalizedUrl = canonicalizeManifestUrl(addonUrl);
+          const addonExists = currentAddons.some((a) => {
+            const existingUrl = a?.transportUrl || a?.manifestUrl || a?.url;
+            return existingUrl && canonicalizeManifestUrl(existingUrl) === normalizedUrl;
+          });
+
+          if (addonExists) {
+            console.log(`[public-library] Addon already exists in collection`);
+            // Still mark as protected even if it already exists
+          } else {
+            console.log(`[public-library] Adding addon via provider: ${manifest?.name || addonUrl}`);
+            await provider.addAddon(addonUrl, manifest);
+            console.log(`[public-library] Successfully added addon`);
+            // A deliberate write, so the account guard takes the new list as ours.
+            const { addons: now } = await provider.getAddons();
+            await require('../utils/accountGuard').recordAssertedState(prisma, userId, user.providerType, now);
+          }
         });
-
-        if (addonExists) {
-          console.log(`[public-library] Addon already exists in collection`);
-          // Still mark as protected even if it already exists
-        } else {
-          console.log(`[public-library] Adding addon via provider: ${manifest?.name || addonUrl}`);
-          await provider.addAddon(addonUrl, manifest);
-          console.log(`[public-library] Successfully added addon`);
-        }
       } catch (providerError) {
         console.error('[public-library] Error adding addon:', providerError);
         console.error('[public-library] Provider error details:', JSON.stringify(providerError, null, 2));
@@ -3411,7 +3420,10 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
           accountId: true,
           lastSyncedAt: true,
           syncStatus: true,
-          syncErrorMessage: true
+          syncErrorMessage: true,
+          providerType: true,
+          jellyfinServerKind: true,
+          providerConnectionError: true
         }
       });
 
@@ -3432,22 +3444,12 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
         ? Math.floor((now.getTime() - new Date(lastActivityDate).getTime()) / (1000 * 60 * 60 * 24))
         : null;
 
-      // Determine risk level
-      let riskLevel = 'healthy'; // healthy, warning, critical
-      let riskReason = null;
-
-      if (user.syncStatus === 'error' || user.syncStatus === 'failed') {
-        riskLevel = 'critical';
-        riskReason = user.syncErrorMessage || 'Sync is failing';
-      } else if (daysSinceActivity !== null) {
-        if (daysSinceActivity >= 14) {
-          riskLevel = 'critical';
-          riskReason = `No activity for ${daysSinceActivity} days`;
-        } else if (daysSinceActivity >= 7) {
-          riskLevel = 'warning';
-          riskReason = `No activity for ${daysSinceActivity} days`;
-        }
-      }
+      // Kept for older cached pages: being idle no longer counts, only a
+      // real problem does (the same one /home-status says in words).
+      const { homeStatusOf } = require('../utils/memberSetup');
+      const said = homeStatusOf(user);
+      const riskLevel = said.state === 'ok' ? 'healthy' : 'critical';
+      const riskReason = said.state === 'ok' ? null : said.reason;
 
       res.json({
         userId,
@@ -3462,6 +3464,89 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     } catch (error) {
       console.error('Error checking at-risk status:', error);
       res.status(500).json({ error: 'Failed to check status', message: publicMessage(error, 'Failed to check status') });
+    }
+  });
+
+  // The member home page in one call: the state in words with its reason,
+  // the "access ends" line and the notes left for them (utils/memberSetup.js,
+  // utils/personMessages.js).
+  router.get('/home-status', async (req, res) => {
+    try {
+      const userId = req.query.userId;
+      if (!userId) return res.status(400).json({ error: 'User ID is required' });
+      if (!(await requireSelf(req, res, userId))) return;
+      const user = await prisma.user.findUnique({
+        where: { id: String(userId) },
+        select: {
+          id: true, isActive: true, accountId: true, username: true, expiresAt: true,
+          providerType: true, jellyfinServerKind: true, providerConnectionError: true,
+          syncStatus: true, syncErrorMessage: true, lastSyncedAt: true,
+        },
+      });
+      if (!user || !user.isActive) return res.status(404).json({ error: 'User not found or inactive' });
+      const { homeStatusOf, accessEndingOf } = require('../utils/memberSetup');
+      const { listPersonMessages } = require('../utils/personMessages');
+      const messages = await listPersonMessages(prisma, user.accountId || DEFAULT_ACCOUNT_ID, user.id).catch(() => []);
+      res.json({
+        status: homeStatusOf(user),
+        access: accessEndingOf(user, Date.now(), await require('../utils/dateUtils').resolveAccountTimezone(prisma, user.accountId || DEFAULT_ACCOUNT_ID).catch(() => undefined)),
+        messages: messages.map((m) => ({ id: m.id, text: m.text, kind: m.kind || 'note', at: m.at })),
+        lastSyncedAt: user.lastSyncedAt,
+      });
+    } catch (error) {
+      console.error('Error reading home status:', error);
+      res.status(500).json({ error: 'Failed to check status', message: publicMessage(error, 'Failed to check status') });
+    }
+  });
+
+  // A person puts away one of their own notes. Only the signed-in person's
+  // own list is ever touched: the id comes from their session, not the body.
+  router.post('/home-messages/dismiss', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const messageId = String(req.body?.messageId || '');
+      if (!messageId) return res.status(400).json({ error: 'Message is required' });
+      const { dismissPersonMessage } = require('../utils/personMessages');
+      await dismissPersonMessage(prisma, user.accountId || DEFAULT_ACCOUNT_ID, user.id, messageId);
+      res.json({ dismissed: true });
+    } catch (error) {
+      pushError(res, error, 'Could not put that away');
+    }
+  });
+
+  // "Check my setup": looks at this one person's sign-in, addons, server and
+  // last sync, runs the same sync Sync Now ran, and answers with a short list
+  // (utils/memberSetup.js). Repeated presses inside a couple of minutes get
+  // the last answer, so it can't be used to hammer Stremio or Nuvio.
+  router.post('/check-setup', async (req, res) => {
+    try {
+      const { userId } = req.body || {};
+      if (!userId) return res.status(400).json({ error: 'User ID is required' });
+      if (!(await requireSelf(req, res, userId))) return;
+      const user = await prisma.user.findUnique({
+        where: { id: String(userId) },
+        select: {
+          id: true, username: true, accountId: true, isActive: true, providerType: true,
+          stremioAuthKey: true, nuvioRefreshToken: true, jellyfinServerUrl: true, jellyfinServerKind: true, jellyfinToken: true,
+          providerConnectionError: true, providerConnectionErrorAt: true,
+          syncStatus: true, syncErrorMessage: true, lastSyncedAt: true,
+        },
+      });
+      if (!user || !user.isActive) return res.status(404).json({ error: 'User not found or inactive' });
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      const { checkMySetup } = require('../utils/memberSetup');
+      const { syncUserAddons } = require('./users');
+      const { shouldSkipLiveRead } = require('../utils/deadSignInBackoff');
+      const { serverAnswers } = require('../utils/connectionAlerts');
+      const result = await checkMySetup(prisma, user, {
+        runSync: () => syncUserAddons(prisma, user.id, false, req, decrypt, () => accountId, true, { source: 'self' }),
+        serverAnswers,
+        shouldSkip: shouldSkipLiveRead,
+      });
+      res.json(result);
+    } catch (error) {
+      console.error('Error checking setup:', error);
+      res.status(500).json({ error: 'Failed to check', message: publicMessage(error, 'Failed to check') });
     }
   });
 
@@ -3501,6 +3586,35 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     const message = error?.status ? error.message : fallback;
     res.status(error?.status || 500).json({ error: message, message });
   };
+
+  // "Update my rows when catalogs change" (utils/traxCatalogFollow.js): their
+  // own choice, off by default. Only offered with SlickTrax on, on Stremio or
+  // Nuvio - the only apps that keep a copy of the rows.
+  const followAvailable = (u) => !!u.traxAddonEnabled && (u.providerType === 'stremio' || u.providerType === 'nuvio');
+  router.get('/trax-follow-catalogs', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.query.userId);
+      const row = await prisma.user.findUnique({ where: { id: user.id }, select: { traxAddonEnabled: true, providerType: true } });
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      res.json({ available: followAvailable(row || {}), on: await require('../utils/traxCatalogFollow').isFollowing(prisma, accountId, user.id) });
+    } catch (error) {
+      pushError(res, error, 'Could not read that setting');
+    }
+  });
+  router.put('/trax-follow-catalogs', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const row = await prisma.user.findUnique({ where: { id: user.id }, select: { traxAddonEnabled: true, providerType: true } });
+      if (!followAvailable(row || {})) return res.status(400).json({ error: 'SlickTrax is not on for you', message: 'SlickTrax is not on for you' });
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      const follow = require('../utils/traxCatalogFollow');
+      const on = await follow.setFollowing(prisma, accountId, user.id, req.body?.on === true);
+      follow.syncSoon(accountId, user.id);
+      res.json({ available: true, on });
+    } catch (error) {
+      pushError(res, error, 'Could not save that setting');
+    }
+  });
 
   // Whether they're paused right now (a daily limit or bedtime), for the note
   // on their own home page.

@@ -70,9 +70,24 @@ const TRIGGERS = {
       { name: 'message', label: 'Why the primary failed', type: 'string' },
     ],
   },
+  // Fired by utils/userExpiration.js, once per person per end date, the same
+  // night the admin and the person get their own warning.
+  'user.expiring': {
+    label: 'Someone’s access is ending soon',
+    description: 'Three days before a membership ends (the same day you get your own warning).',
+    fields: [
+      { name: 'username', label: 'Their name', type: 'string' },
+      { name: 'userId', label: 'User ID', type: 'string' },
+      { name: 'email', label: 'Email', type: 'string' },
+      { name: 'providerType', label: 'Provider', type: 'string' },
+      { name: 'expiresAt', label: 'End date and time', type: 'string' },
+      { name: 'endsOn', label: 'End date', type: 'string' },
+      { name: 'daysLeft', label: 'Days left', type: 'number' },
+    ],
+  },
   'user.expired': {
     label: 'A user\'s access expires',
-    description: 'Fires when the expiration job retires a user whose expiresAt has passed.',
+    description: 'Fires when the expiration job retires a user whose expiresAt has passed. They wait in Recently deleted for 30 days.',
     fields: [
       { name: 'username', label: 'Username', type: 'string' },
       { name: 'userId', label: 'User ID', type: 'string' },
@@ -347,6 +362,33 @@ const ACTIONS = {
       const { notifyGeneric } = require('./notify')
       await notifyGeneric(prisma, accountId, title, message)
       return `Sent notification "${title}"`
+    },
+  },
+
+  // The person on the event (a trigger that carries a userId) hears from you:
+  // a push to the devices they turned notifications on for, and a line on their
+  // own home page. A test run never messages anyone.
+  'person.message': {
+    label: 'Message the person',
+    description: 'A push to the devices they turned notifications on for, and a line on their home page. The run says how many it reached.',
+    configFields: [
+      { name: 'title', label: 'Title', type: 'string', required: true },
+      { name: 'message', label: 'Message', type: 'text', required: true, hint: 'Use {{username}}, {{endsOn}} and {{daysLeft}} where the trigger has them.' },
+    ],
+    async run({ prisma, accountId, config, payload, test }) {
+      const title = interpolate(config.title, payload)
+      const text = interpolate(config.message, payload)
+      if (!payload.userId) throw new Error('This event has no person to message - use a trigger about someone')
+      if (test) return `Test run: would message ${payload.username || 'the person'} "${title}". Nobody was messaged.`
+      const user = await prisma.user.findFirst({ where: { id: payload.userId, accountId }, select: { id: true, username: true } })
+      if (!user) throw new Error('That person is no longer here')
+      if (!text.trim()) throw new Error('The message is empty')
+      const { messagePerson } = require('../personMessages')
+      const { reached, pushed } = await messagePerson(prisma, accountId, user.id, { title, text, url: '/user', kind: 'note' })
+      if (pushed > 0) return `Reached ${user.username}: ${pushed} device${pushed === 1 ? '' : 's'}, and a line on their home page`
+      return reached
+        ? `Couldn’t reach ${user.username}: no devices with notifications on, line added to their home page`
+        : `Couldn’t reach ${user.username}: no devices with notifications on, and the home page line was not saved`
     },
   },
 

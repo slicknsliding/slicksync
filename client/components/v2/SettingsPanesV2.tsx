@@ -21,6 +21,7 @@ import { openOnboardingWizard } from '@/components/onboarding/OnboardingWizard';
 import { invalidatePersonalFeatures } from '@/lib/hooks/usePersonalFeatures';
 import { api, type PasskeyRow, type PushDevice, type SyncSettings } from '@/lib/api';
 import { toast } from '@/components/ui/Toast';
+import { DIGEST_HOURS, digestHourOf } from '@/lib/digestHours';
 import { NEEDS_KIND_NAMES, useNeedsDismiss, type PageArrange } from '@/lib/arrange';
 import { V2Tiles } from './V2Detail';
 import { V2Button } from './V2Bits';
@@ -198,6 +199,8 @@ const PEOPLE_TILES: Tile[] = [
   { key: 'notifyOnNewDevice', title: 'New device', also: 'New device notifications', line: 'A stream from somewhere new',
     hint: 'When a person’s stream is seen from an IP address we haven’t confirmed for them before.' },
   { key: 'notifyOnInvite', title: 'Invites', also: 'Invite notifications', line: 'Requests and joins' },
+  { key: 'notifyOnMembership', title: 'Memberships ending', also: 'Membership notifications', line: 'A few days before, and when it ends', def: true,
+    hint: 'A push a few days before someone’s access ends, and when it ends. The bell shows these either way.' },
 ];
 const SYNCING_TILES: Tile[] = [
   { key: 'notifyOnSync', title: 'Sync finished', also: 'Sync notifications', line: 'When a sync completes' },
@@ -327,13 +330,25 @@ export function NotificationsV2({ arrange, sync, setSync, save, saveMany, webhoo
           <V2SetRow
             title="Digest"
             also="Digest mode"
-            line="Bundle everything into one summary on a schedule instead of right away (also posts to Discord if a webhook is set)."
+            line="Every notification above in one summary at the hour you pick, in the bell and as a push (also posts to Discord if a webhook is set). Who’s watching and access requests still come right away."
             control={(
-              <select value={digest} onChange={(e) => onDigest(e.target.value)} aria-label="Digest" className={V2_SELECT_CLASS}>
-                <option value="off">Off</option>
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-              </select>
+              <div className="flex items-center gap-2 flex-nowrap">
+                <select value={digest} onChange={(e) => onDigest(e.target.value)} aria-label="Digest" className={V2_SELECT_CLASS}>
+                  <option value="off">Off</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                </select>
+                {digest !== 'off' && (
+                  <>
+                    <span className="text-[13px] text-muted">at</span>
+                    <select value={digestHourOf(sync.notifyDigestHour)} onChange={(e) => save('notifyDigestHour', Number(e.target.value))} aria-label="Hour" className={V2_SELECT_CLASS}>
+                      {DIGEST_HOURS.map((h) => (
+                        <option key={h.value} value={h.value}>{h.label}</option>
+                      ))}
+                    </select>
+                  </>
+                )}
+              </div>
             )}
           />
         </V2Rows>

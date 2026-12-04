@@ -55,8 +55,16 @@ function createStremioProvider({ authKey }) {
       await client.request('addonCollectionSet', { addons })
     },
 
+    // Stremio's API has no call that adds one addon (addonCollectionAdd
+    // answers with no result and changes nothing - seen on a real account),
+    // so this reads the list and writes it back, as Stremio's apps do. An
+    // addon already there is updated where it sits.
     async addAddon(url, manifest) {
-      await client.request('addonCollectionAdd', { addonId: url, manifest })
+      const { addons } = await this.getAddons()
+      const entry = { transportUrl: url, transportName: '', manifest, flags: {} }
+      const at = addons.findIndex((a) => a?.transportUrl === url)
+      const next = at === -1 ? [...addons, entry] : addons.map((a, i) => (i === at ? { ...a, manifest } : a))
+      await client.request('addonCollectionSet', { addons: next })
     },
 
     async clearAddons() {

@@ -216,7 +216,7 @@ export const HistoryImportFlow = forwardRef<HistoryImportFlowHandle, {
       />
 
       {open && (
-        <AnchoredPopup anchorRef={anchorRef} onClose={close} title={title} width={width}>
+        <AnchoredPopup anchorRef={anchorRef} onClose={close} title={title} width={width} remote>
           {step === 'pick' && pickStep}
 
           {(step === 'reading' || step === 'importing') && (

@@ -22,6 +22,7 @@ import { ArrangeBar, ArrangeButton, ArrangeSection, HiddenTray } from '@/compone
 import { usePageArrangement } from '@/lib/arrange';
 import { formatLastSync } from '@/lib/relativeTime';
 import type { Addon, Group, User } from '@/lib/api';
+import { LimitsButton } from '@/components/user/LimitsButton';
 import { V2Button, V2Status } from './V2Bits';
 import { V2TitleEdit, type TitlePatch } from './V2TitleEdit';
 import { V2DetailHead, V2MoreMenu, V2Numbers, V2Tiles, type V2MenuItem } from './V2Detail';
@@ -156,6 +157,8 @@ export function GroupV2(p: Props) {
       actions={(
         <>
           <ArrangeButton arrange={arrange} />
+          {/* Daily limit, bedtime and age limit for everyone in the group, in one popup. */}
+          {group?.id && <LimitsButton id={group.id} name={group.name || 'this group'} forGroup size="md" />}
           <V2Button
             primary
             onClick={p.onSync}

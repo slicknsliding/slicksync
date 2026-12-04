@@ -17,7 +17,8 @@ import { NebulaPageHeading } from '@/components/layout/NebulaTopbar';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
-import { TaskCategoryTiles } from '@/components/tasks/TaskCategoryTiles';
+import { TVControlZone } from '@/components/tv/TVControlZone';
+import { TaskCategoryTiles, taskTileTVKey } from '@/components/tasks/TaskCategoryTiles';
 import { usePageArrangement, usePageDesign } from '@/lib/arrange';
 import { ArrangeBar, ArrangeButton, ArrangePanel, HiddenTray } from '@/components/ui/Arrange';
 import { TasksV2, TASK_SECTIONS } from '@/components/v2/TasksV2';
@@ -133,6 +134,9 @@ function ActionButton({
 }
 
 // Counts are the cards in each group below - keep them in step when one moves.
+/** TV: the remote area holding the open category's tools. */
+const TASKS_TV_CONTENT = 'tasks-content';
+
 const TASK_CATEGORIES = [
   { key: 'daily', label: 'Everyday tools', description: 'People, addons, and automation', icon: BoltIcon, count: 5 },
   { key: 'data', label: 'Data & templates', description: 'Libraries, history, and configuration', icon: DocumentDuplicateIcon, count: 4 },
@@ -1310,6 +1314,9 @@ export default function TasksPage() {
         {/* Every category stays mounted and is only hidden, so switching
             between them keeps a half-done import, the chosen user in a
             dialog and the file inputs exactly as they were. */}
+        {/* On a TV, the tools under the tiles are one remote area: Down from a
+            tile goes in, the remote moves between the buttons, Back returns to the tile. */}
+        <TVControlZone enabled={isTV} focusKey={TASKS_TV_CONTENT} backKey={taskTileTVKey(taskCategory)} memoryKey={taskCategory}>
         <div hidden={taskCategory !== 'daily'} className="lg:grid lg:grid-cols-2 lg:gap-x-5 lg:items-start">
         {classicArrange.shown.filter((id) => CLASSIC_CATEGORY[id] === 'daily').map((id) => (<Fragment key={id}>
         {/* Users */}
@@ -2134,6 +2141,7 @@ export default function TasksPage() {
         </PageSection></ArrangePanel>)}
         </Fragment>))}
         </div>
+        </TVControlZone>
         <HiddenTray arrange={classicArrange} labelOf={(id) => CLASSIC_LABEL[id] || id} />
       </>)}
       </div>

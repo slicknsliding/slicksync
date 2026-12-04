@@ -31,6 +31,7 @@ import { useIsTV } from '@/lib/hooks/useIsTV';
 import { useCwFirst, useOutNow, useCwProgress, useCwTime, useCwWho, useFoldArrows, useNameFolds, useNowPlayingProgress, useNowPlayingWho, usePageArrangement, usePageDesign } from '@/lib/arrange';
 import { useDefaultViewMode } from '@/lib/viewMode';
 import { MeSettingsV2, SETTINGS_SECTIONS } from '@/components/v2/MeSettingsV2';
+import { FollowCatalogsSetting } from '@/components/user/FollowCatalogsSetting';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 
@@ -515,6 +516,7 @@ export default function UserSettingsPage() {
           groupName={userInfo?.groupName}
           memberSince={formatDate(userInfo?.createdAt)}
           expires={userInfo?.expiresAt ? formatDate(userInfo.expiresAt) : null}
+          followCatalogs={<FollowCatalogsSetting userId={userId} authKey={authKey} variant="v2" />}
           themeName={(themeMeta as Record<string, { name: string }>)[themeId]?.name || 'Custom'}
           themeGrid={(
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -555,7 +557,8 @@ export default function UserSettingsPage() {
         subtitle="Manage your account preferences"
       />
 
-      <div className="space-y-6" style={{ maxWidth: '768px' }}>
+      {/* A TV has the width: the cards fill it in two columns instead of one narrow one. */}
+      <div className={isTV ? 'tv-settings-columns' : 'space-y-6'} style={isTV ? undefined : { maxWidth: '768px' }}>
         {/* Profile Info */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -619,6 +622,7 @@ export default function UserSettingsPage() {
                 </div>
               )}
             </div>
+            <FollowCatalogsSetting userId={userId} authKey={authKey} variant="classic" wrap={tv} />
           </div>
         </motion.div>
 

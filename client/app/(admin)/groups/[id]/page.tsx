@@ -21,6 +21,7 @@ import { Button, Card, Avatar, AvatarColorSwatches, AvatarGroup, Badge, Modal, C
 import { AvatarPickerModal } from '@/components/modals/AvatarPickerModal';
 import { PageSection, StaggerContainer, StaggerItem } from '@/components/layout/PageContainer';
 import { toast } from '@/components/ui/Toast';
+import { LimitsButton } from '@/components/user/LimitsButton';
 import { showUndoable } from '@/components/ui/undoToast';
 import { ArmedButton, ArmedFloat, findMenuButton } from '@/components/ui/ArmedButton';
 import {
@@ -999,6 +1000,8 @@ export default function GroupDetailPage() {
         </div>,
         handleToggleActive,
       )}
+      {/* Daily limit, bedtime and age limit for everyone in the group, in one popup. */}
+      {group?.id && <LimitsButton id={group.id} name={group.name || 'this group'} forGroup size="md" />}
       {tv(
         <Button
           variant="glass"
@@ -1112,7 +1115,8 @@ export default function GroupDetailPage() {
         <PageSection className="mb-8">
           <Card padding="lg">
             <div className="relative">
-              <div className="flex items-start gap-4">
+              {/* On a phone the member avatars drop under the title, or they squeeze the description to a syllable a line. */}
+              <div className="flex items-start gap-4 max-md:flex-wrap">
                 {/* Group Icon with Color Picker */}
                 <motion.div
                   ref={colorPickerRef}
@@ -1217,7 +1221,7 @@ export default function GroupDetailPage() {
                 </div>
 
                 {/* Avatar stack - show on mobile too */}
-                <div className="flex items-start shrink-0 mt-4 md:mt-0">
+                <div className="flex items-start shrink-0 mt-4 md:mt-0 max-md:basis-full">
                   <AvatarGroup
                     users={groupUsers.map(u => ({ name: u.name || u.username || 'Unknown', email: u.email, id: u.id, src: u.avatarUrl ?? undefined, useGravatar: u.useGravatar }))}
                     max={5}

@@ -2,6 +2,7 @@
 
 import { RecentSearches } from '@/components/ui/RecentSearches';
 import { usePageArrangement, usePageDesign, useSavedFilter, useVaultOpensOn } from '@/lib/arrange';
+import { useListRefresh } from '@/lib/listRefresh';
 import { ArrangeBar, ArrangeButton, ArrangePanel, HiddenTray } from '@/components/ui/Arrange';
 import { VaultV2, VAULT_SECTIONS } from '@/components/v2/VaultV2';
 import { VaultHistoryButton, VaultHistoryPopup } from '@/components/vault/VaultHistory';
@@ -529,6 +530,16 @@ function VaultPageContent() {
   }, [activeCategory]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Pages and cards → Lists refresh when you come back: the entries again, quietly.
+  // Nothing happens while the tab is hidden (the hook only runs when it is shown).
+  useListRefresh(async () => {
+    const data = await api.getVaultEntries(activeCategory);
+    setEntries(data.entries);
+    setCategoryCounts(data.categories);
+    setTotal(data.total);
+    setCostRefreshKey((k) => k + 1);
+  }, { busy: isLoading });
 
   const openAddModal = () => {
     setEditingEntry(null);

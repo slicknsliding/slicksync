@@ -144,8 +144,14 @@ async function generateAndPostMosaic(prisma, accountId, webhookUrl, yearMonth, t
     // Not notifyPushForType: that checks the switch, and Generate now has to
     // work before the switch is turned on. The scheduler checks it itself.
     try {
-      await persistBellNotification(prisma, accountId, 'notifyOnMosaic', payload)
-      if (isPushEnabled()) await sendPushToAccount(prisma, accountId, payload)
+      // Digest mode with the switch on: the recap goes into the digest. (The
+      // collage below still posts to Discord on its own.)
+      const { queueIfDigest } = require('./notificationDigest')
+      const queued = await queueIfDigest(prisma, accountId, { switchKey: 'notifyOnMosaic', category: 'recap', summary: `${payload.title} — ${payload.body}` })
+      if (!queued) {
+        await persistBellNotification(prisma, accountId, 'notifyOnMosaic', payload)
+        if (isPushEnabled()) await sendPushToAccount(prisma, accountId, payload)
+      }
     } catch (e) {
       console.warn('[PosterMosaic] Recap notice failed:', e?.message)
     }

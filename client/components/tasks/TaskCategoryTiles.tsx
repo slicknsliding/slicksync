@@ -6,6 +6,9 @@
 
 import { TVFocusable } from '@/components/tv/TVFocusable';
 
+/** A tile's remote stop: where Back and Left come to from the tools under it. */
+export const taskTileTVKey = (key: string) => `tasks-tile-${key}`;
+
 export interface TaskCategory {
   key: string;
   label: string;
@@ -45,7 +48,7 @@ export function TaskCategoryTiles({ categories, active, onSelect, isTV }: {
           </button>
         );
         return isTV
-          ? <TVFocusable key={c.key} onEnterPress={() => onSelect(c.key)} className="h-full">{tile}</TVFocusable>
+          ? <TVFocusable key={c.key} focusKey={taskTileTVKey(c.key)} onEnterPress={() => onSelect(c.key)} className="h-full">{tile}</TVFocusable>
           : <div key={c.key} className="h-full">{tile}</div>;
       })}
     </nav>

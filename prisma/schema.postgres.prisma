@@ -863,6 +863,27 @@ model WatchStateCursor {
   @@map("watch_state_cursors")
 }
 
+/// A resume point someone cleared in an AIOStreams app ("remove from Continue
+/// Watching"). That video is not resumed anywhere SlickSync shows Continue
+/// Watching, nor handed back to AIOStreams, until a viewing of it starts after
+/// this (utils/watchState.js, utils/continueWatching.js).
+model ResumeDismissal {
+  id        String   @id @default(cuid())
+  accountId String   @default("default")
+  userId    String
+  itemId    String
+  videoId   String
+  season    Int?
+  episode   Int?
+  at        DateTime
+  position  Int? // The viewing's position (ms) when it was cleared; a later move is a new viewing
+  createdAt DateTime @default(now())
+
+  @@unique([accountId, userId, videoId])
+  @@index([accountId, userId])
+  @@map("resume_dismissals")
+}
+
 /// Who a Nuvio profile's viewing counts for, when that is not the default.
 /// The default: a profile with its own person here counts for them, any other
 /// profile counts for the account's main person. A row exists only to say
