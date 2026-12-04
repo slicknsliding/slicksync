@@ -1,5 +1,31 @@
 [
   {
+    "version": "1.113.0",
+    "date": "2026-12-03",
+    "title": "1.113.0 - Membership reminders, limits for a whole group, home rows that follow your catalogs, a clearer home for the people you share with, and a digest at the hour you pick",
+    "features": [
+      "Three days before someone’s membership ends, the bell shows a notice such as “Sam’s membership ends in 3 days”, with Add 30 days and Other length… right on it. A push goes with it when Settings → Notifications → Membership notifications is on (Memberships ending in the newer design); it starts on, and the bell notices show either way. The person hears about it too: their own page says when their access ends, and a push reaches any device they turned notifications on for. The count is in calendar days on your account’s clock, so it matches the date shown.",
+      "When a membership ends, the person moves to Recently deleted for 30 days with their watch history kept, their addons are taken off their Stremio or Nuvio account, and the bell says “Priya’s membership ended”, with Bring back. Bring back asks how long the new membership lasts and returns them as the same person, with their history and their group. It works the same for Stremio, Nuvio, Jellyfin and AIOStreams people.",
+      "Automation has a new trigger, Someone’s access is ending soon, and a new action, Message the person, which sends a push to their devices and adds a line to their own page. Tasks → Automation → Recipes has Warn people before their access ends.",
+      "The home page of the people you share with says how things are in words (All good, Sign-in needed and so on), with a line saying why when something is wrong and Sign in again when their sign-in stopped working. Check my setup replaces Sync Now: it looks at their sign-in, addons, the server (on Jellyfin and AIOStreams) and their last sync, runs a sync, and shows a tick or a cross for each.",
+      "Limits for a whole group: Limits on each group, on the Groups list or the group’s page, sets a daily limit, bedtime and age limit for everyone in it and anyone who joins. Someone with limits of their own gets the stricter of each, and their own Limits popup shows a From the Kids group box. Daily limits and bedtimes cover Stremio, Nuvio, Jellyfin and AIOStreams people; age limits cover Stremio, Nuvio, Nuvio profiles, AIOMetadata and real Jellyfin servers, where the rating is written to the account and put back afterwards. AIOStreams has no age limit, and the popup says so.",
+      "Switch everyone off, at the bottom of a group’s Limits, switches every member off and takes their addons off their Stremio or Nuvio account until it is switched back on. Someone who joins meanwhile is switched off too, someone who leaves is switched back on, and deleting the group switches its people back on.",
+      "Update their rows when catalogs change: a switch for each person, off to start with, on their page under SlickTrax Addon and in their own Settings. With it on, adding, renaming or removing a catalog changes the rows on their Stremio or Nuvio home within about a minute.",
+      "Removing a film or episode from Continue Watching in an app on AIOStreams takes its resume point away everywhere SlickSync shows Continue Watching, SlickTrax’s row included. A film leaves the row and a show stays on that episode, from the start; nothing else changes, and playing it again brings it back.",
+      "AIOStreams change notes name its newer services (NNTP, qBittorrent, NzbDAV, AltMount and others) instead of their ids, and AIOStreams renaming its Usenet service no longer reads as a change made outside SlickSync.",
+      "Digest at the hour you pick, in your account’s time zone, with Weekly on Mondays. The summary lands in the bell as one entry as well as one push.",
+      "A Vault or metadata API key that stops working is checked again after 5, 10, 20, 40 and 80 minutes and every 2 hours for up to a day, so the original key takes back over within minutes once it works again. Sign-ins and debrid or usenet logins are left to the regular check.",
+      "Pull down to refresh on a phone or in the installed app: on Users, Groups, Addons, Invitations, the Vault and Catalogs the list is fetched again, and any other page reloads. Those lists also refresh when you come back to SlickSync after a little while away (Settings → Themes → Layout → Pages and cards, on to start with).",
+      "Addons → Browse shows a green Added tag on addons you already have, even when yours has your own options."
+    ],
+    "bugFixes": [
+      "Adding an addon to a Stremio person, from their own Addons page or from the admin side, reaches their Stremio account again, and an addon already there is updated in place.",
+      "Addon down alerts stay out of the digest while their switch is off.",
+      "In the bell, Escape in the Other length or Bring back popup closes that popup and leaves the bell open.",
+      "On a phone, Recently deleted rows put their buttons under the name instead of squeezing it, and on a Classic group page the member pictures drop under the title so the description has room."
+    ]
+  },
+  {
     "version": "1.112.0",
     "date": "2026-12-02",
     "title": "1.112.0 - Next and previous person, one notification for several episodes, windows that come back, Back closes windows, recent searches, and a top bar that tucks away",
