@@ -35,7 +35,7 @@ test('changes: addons, services, keys and household users, in words; secrets nev
     encryptedPassword: 'y',
   })
   assert.deepEqual(describeChanges(before, after), [
-    'added Comet', 'turned off Torrentio', 'changed the Real-Debrid key', 'added household user Sam',
+    'added Comet', 'turned off Torrentio', 'changed the Real-Debrid key', 'added profile Sam',
   ])
 })
 
@@ -76,9 +76,9 @@ test('changes: keeping a household user separate, stopping, and a new address ar
   const apart = persona({ hidden: true, address: 'k3j9x0q7ab' })
   const renewed = persona({ hidden: true, address: 'zz11yy22xx' })
   assert.equal(JSON.stringify(apart).includes('k3j9x0q7ab'), false, 'the address itself is not kept')
-  assert.deepEqual(describeChanges(plain, apart), ['kept household user Mia separate'])
-  assert.deepEqual(describeChanges(apart, plain), ['stopped keeping household user Mia separate'])
-  assert.deepEqual(describeChanges(apart, renewed), ['gave household user Mia a new sign-in address'])
+  assert.deepEqual(describeChanges(plain, apart), ['kept profile Mia separate'])
+  assert.deepEqual(describeChanges(apart, plain), ['stopped keeping profile Mia separate'])
+  assert.deepEqual(describeChanges(apart, renewed), ['gave profile Mia a new sign-in address'])
   const old = { ...plain }
   delete old.apart
   assert.deepEqual(describeChanges(old, apart), ['changed other settings'])

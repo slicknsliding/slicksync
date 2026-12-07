@@ -82,9 +82,9 @@ test('add: a shared one never gets trackers; refusals before anything is written
   try {
     await hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Guest', history: 'shared' })
     assert.deepEqual(s.saved[0].jellyfin.personas[0], { id: 'guest', name: 'Guest', history: 'shared' })
-    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Ada' }), /allows 1 household users/)
-    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'guest' }), /already a household user called guest/)
-    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Sam' }), /already a household user/)
+    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Ada' }), /allows 1 profiles/)
+    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'guest' }), /already a profile called guest/)
+    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Sam' }), /already a profile/)
     await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Bo', pin: '12' }), /4 to 12 digits/)
     await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner({ aioConfigPassword: null }), { name: 'Bo' }), /configuration password/)
     assert.equal(s.saved.length, 1)

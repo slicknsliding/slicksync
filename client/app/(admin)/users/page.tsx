@@ -1322,15 +1322,18 @@ export default function UsersPage() {
           A card only shows when there is a household - see HouseholdCard. */}
       {!isLoading && extrasReady && householdOwners.length > 0 && (
         <div className="mt-4">
-          <HouseholdsCard
-            owners={householdOwners.map((owner) => ({
-              id: owner.id,
-              name: (owner as { username?: string }).username || owner.name || 'This person',
-              kindLabel: owner.jellyfinServerLabel || (owner.jellyfinServerKind === 'aiometadata' ? 'AIOMetadata' : 'AIOStreams'),
-            }))}
-            onPeopleChanged={refreshUsersQuietly}
-            limits={limits}
-          />
+          {/* TV: the whole card is one remote area (its fold, each person's tiles); Back goes to Sync All. */}
+          <TVControlZone enabled={isTV} focusKey="households" backKey={USERS_SYNC_ALL_TV} memoryKey="households">
+            <HouseholdsCard
+              owners={householdOwners.map((owner) => ({
+                id: owner.id,
+                name: (owner as { username?: string }).username || owner.name || 'This person',
+                kindLabel: owner.jellyfinServerLabel || (owner.jellyfinServerKind === 'aiometadata' ? 'AIOMetadata' : 'AIOStreams'),
+              }))}
+              onPeopleChanged={refreshUsersQuietly}
+              limits={limits}
+            />
+          </TVControlZone>
         </div>
       )}
       </div>

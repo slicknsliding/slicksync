@@ -370,17 +370,17 @@ function describeChanges(before, after) {
   }
   const beforeUsers = new Set(before.users || [])
   const afterUsers = new Set(after.users || [])
-  for (const u of afterUsers) if (!beforeUsers.has(u)) out.push(`added household user ${u}`)
-  for (const u of beforeUsers) if (!afterUsers.has(u)) out.push(`removed household user ${u}`)
+  for (const u of afterUsers) if (!beforeUsers.has(u)) out.push(`added profile ${u}`)
+  for (const u of beforeUsers) if (!afterUsers.has(u)) out.push(`removed profile ${u}`)
   // Looks taken before this was recorded carry no `apart`; nothing to compare.
   if (before.apart && after.apart) {
     for (const u of afterUsers) {
       if (!beforeUsers.has(u)) continue
       const was = before.apart[u] ?? null
       const now = after.apart[u] ?? null
-      if (was === null && now !== null) out.push(`kept household user ${u} separate`)
-      else if (was !== null && now === null) out.push(`stopped keeping household user ${u} separate`)
-      else if (was !== null && was !== now) out.push(`gave household user ${u} a new sign-in address`)
+      if (was === null && now !== null) out.push(`kept profile ${u} separate`)
+      else if (was !== null && now === null) out.push(`stopped keeping profile ${u} separate`)
+      else if (was !== null && was !== now) out.push(`gave profile ${u} a new sign-in address`)
     }
   }
   // Looks taken before catalogOrder existed carry none; nothing to compare.

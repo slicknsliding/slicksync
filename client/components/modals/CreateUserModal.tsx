@@ -699,7 +699,7 @@ export function CreateUserModal({
                                 </p>
                                 {waiting.length > 0 && (
                                   <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                                    {waiting.join(', ')} {waiting.length === 1 ? 'needs' : 'need'} a PIN or the password - finish {waiting.length === 1 ? 'it' : 'them'} from the household card on the Users page.
+                                    {waiting.join(', ')} {waiting.length === 1 ? 'needs' : 'need'} a PIN or the password - finish {waiting.length === 1 ? 'it' : 'them'} from the profiles card on the Users page.
                                   </p>
                                 )}
                                 <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>

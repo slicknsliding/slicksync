@@ -323,7 +323,7 @@ async function pushAiometadata(prisma, decrypt, accountId, person, address) {
     else delete config.jellyfinUserAvatar
   } else {
     const user = (Array.isArray(config.jellyfinUsers) ? config.jellyfinUsers : []).find((u) => typeof u?.id === 'string' && aiom.userIdFor(access.uuid, u.id) === plainId(person.jellyfinUserId))
-    if (!user) throw fail(`${person.username} isn't a household user in this AIOMetadata configuration any more.`)
+    if (!user) throw fail(`${person.username} isn't a profile in this AIOMetadata configuration any more.`)
     if (address) user.avatar = address
     else delete user.avatar
   }

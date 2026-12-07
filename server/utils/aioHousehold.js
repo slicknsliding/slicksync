@@ -191,9 +191,9 @@ async function addPersona(prisma, decrypt, encrypt, owner, { name, pin, history,
   const uuid = config.uuid || owner.aioConfigId
   const personas = othersOf(config)
   const taken = [ownerOf(config)?.name, ...personas.map((p) => p.name)].filter(Boolean).map((n) => String(n).toLowerCase())
-  if (taken.includes(clean.toLowerCase())) throw fail(`There is already a household user called ${clean}`)
+  if (taken.includes(clean.toLowerCase())) throw fail(`There is already a profile called ${clean}`)
   const max = await maxPersonas(owner)
-  if (max > 0 && personas.length >= max) throw fail(`This AIOStreams allows ${max} household users, and there are ${personas.length} already.`, 409)
+  if (max > 0 && personas.length >= max) throw fail(`This AIOStreams allows ${max} profiles, and there are ${personas.length} already.`, 409)
 
   let id = clean.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'user'
   if (!ID.test(id) || personas.some((p) => p.id === id)) id = `${id.slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`.replace(/^-+/, '')
@@ -221,7 +221,7 @@ async function setPersonaSeparation(prisma, decrypt, owner, profile, mode) {
   const uuid = config.uuid || owner.aioConfigId
   const personas = othersOf(config)
   const persona = personas.find((p) => personaUserId(uuid, p.id) === profile.jellyfinUserId)
-  if (!persona) throw fail(`${profile.name} isn't a household user in this AIOStreams configuration any more.`, 409)
+  if (!persona) throw fail(`${profile.name} isn't a profile in this AIOStreams configuration any more.`, 409)
   if (mode === 'renew' && persona.hidden !== true) throw fail(`${persona.name} isn't kept separate, so there is no address to renew.`, 409)
 
   const already = persona.hidden === true && !!persona.address
@@ -248,7 +248,7 @@ async function setPersonaPin(prisma, decrypt, encrypt, owner, profile, pin) {
   const uuid = config.uuid || owner.aioConfigId
   const personas = othersOf(config)
   const persona = personas.find((p) => personaUserId(uuid, p.id) === profile.jellyfinUserId)
-  if (!persona) throw fail(`${profile.name} isn't a household user in this AIOStreams configuration any more.`, 409)
+  if (!persona) throw fail(`${profile.name} isn't a profile in this AIOStreams configuration any more.`, 409)
   if (lock) persona.lock = lock
   else delete persona.lock
   await save(prisma, owner, access, config)

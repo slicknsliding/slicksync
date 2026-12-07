@@ -174,7 +174,7 @@ async function restore(prisma, decrypt, accountId, userId, snapshotId, options =
   const variants = Array.isArray(next.variants) ? next.variants.length : 0
   if (limits.variants && variants > limits.variants) throw fail(`That version has ${variants} variants, and this AIOStreams allows ${limits.variants} now.`, 409)
   const personas = othersOf(next).length
-  if (limits.personas && personas > limits.personas) throw fail(`That version has ${personas} household users, and this AIOStreams allows ${limits.personas} now.`, 409)
+  if (limits.personas && personas > limits.personas) throw fail(`That version has ${personas} profiles, and this AIOStreams allows ${limits.personas} now.`, 409)
 
   // Anything changed since the last look is reported, and kept, first.
   try {

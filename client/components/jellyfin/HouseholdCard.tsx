@@ -22,6 +22,8 @@ import { Badge, Button, Card, ConfirmModal, Modal, PasswordToggleButton, ToggleS
 import { toast } from '@/components/ui/Toast';
 import { Glide } from '@/components/ui/Glide';
 import { MENU_ITEM, POPOVER_WIDTH, placeUnder, type Placement } from '@/components/user/ProfilesCard';
+import { useIsTV } from '@/lib/hooks/useIsTV';
+import { useTVModal } from '@/components/tv/useTVModal';
 
 // A PIN or password field with the eye to show what was typed.
 function HiddenField(props: InputHTMLAttributes<HTMLInputElement>) {
@@ -145,6 +147,9 @@ export function HouseholdCard({ userId, personName, kindLabel, onPeopleChanged, 
   const [addressFor, setAddressFor] = useState<HouseholdProfile | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => { setSelected(null); setPlacement(null); }, []);
+  // TV: the remote stays inside a tile's menu while it is open, OK presses its rows, Back closes it.
+  const isTV = useIsTV();
+  useTVModal(isTV && selected !== null && placement !== null, popoverRef, closeMenu, true);
 
   const load = useCallback(async () => {
     try {
@@ -402,7 +407,7 @@ export function HouseholdCard({ userId, personName, kindLabel, onPeopleChanged, 
           </div>
         </button>
         {open && (
-          <Link href="/guides/add-jellyfin-account" className="text-muted hover:text-default transition-colors shrink-0" title="How households work" aria-label="How households work">
+          <Link href="/guides/add-jellyfin-account" className="text-muted hover:text-default transition-colors shrink-0" title="How profiles work" aria-label="How profiles work">
             <QuestionMarkCircleIcon className="w-5 h-5" />
           </Link>
         )}
@@ -507,7 +512,7 @@ export function HouseholdCard({ userId, personName, kindLabel, onPeopleChanged, 
                 <ArrowTopRightOnSquareIcon className="w-6 h-6" />
               </span>
               <span className="text-sm font-medium text-default text-center">Add on {kindLabel}</span>
-              <span className="inline-flex items-center rounded-full px-2 py-0.5 bg-surface-hover text-[11px] text-muted">Household user</span>
+              <span className="inline-flex items-center rounded-full px-2 py-0.5 bg-surface-hover text-[11px] text-muted">Profile</span>
             </a>
           )}
           {canManage && !managedOn && (
@@ -520,7 +525,7 @@ export function HouseholdCard({ userId, personName, kindLabel, onPeopleChanged, 
                 <PlusIcon className="w-6 h-6" />
               </span>
               <span className="text-sm font-medium text-default">Add</span>
-              <span className="inline-flex items-center rounded-full px-2 py-0.5 bg-surface-hover text-[11px] text-muted">Household user</span>
+              <span className="inline-flex items-center rounded-full px-2 py-0.5 bg-surface-hover text-[11px] text-muted">Profile</span>
             </button>
           )}
         </div>
@@ -528,7 +533,7 @@ export function HouseholdCard({ userId, personName, kindLabel, onPeopleChanged, 
 
       {isOpen && canManage && managedOn && (
         <p className="text-xs text-muted mt-1">
-          Your {kindLabel} only takes new household users, PINs and sign-in addresses on its own page, under <span className="text-default">Users, trackers and playback</span>. They show up here by themselves.
+          Your {kindLabel} only takes new profiles, PINs and sign-in addresses on its own page, under <span className="text-default">AIOStreams app → Profiles</span>. They show up here by themselves.
         </p>
       )}
 
@@ -557,7 +562,7 @@ export function HouseholdCard({ userId, personName, kindLabel, onPeopleChanged, 
           <Link href={`/users/${userId}`} className={MENU_ITEM} onClick={closeMenu} autoFocus>
             <ArrowTopRightOnSquareIcon className="w-4 h-4 text-muted" /> <span className="truncate">Open {personName}</span>
           </Link>
-          <p className="px-3 py-2 text-xs text-subtle">The main user always stays its own person.</p>
+          <p className="px-3 py-2 text-xs text-subtle">The main profile always stays its own person.</p>
         </motion.div>,
         document.body,
       )}
@@ -858,7 +863,7 @@ export function HouseholdsCard({ owners, onPeopleChanged, limits }: {
           </div>
         </button>
         {open && (
-          <Link href="/guides/add-jellyfin-account" className="text-muted hover:text-default transition-colors shrink-0" title="How households work" aria-label="How households work">
+          <Link href="/guides/add-jellyfin-account" className="text-muted hover:text-default transition-colors shrink-0" title="How profiles work" aria-label="How profiles work">
             <QuestionMarkCircleIcon className="w-5 h-5" />
           </Link>
         )}

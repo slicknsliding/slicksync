@@ -70,7 +70,7 @@ test('off: removes only SlickSync\'s variant', async () => {
 test('refuses clearly when it cannot be done', async () => {
   fakeAioStreams(baseConfig())
   await assert.rejects(setProfileVariant(prisma, decrypt, { ...owner, aioConfigPassword: null }, kid, true), /configuration password/)
-  await assert.rejects(setProfileVariant(prisma, decrypt, owner, { id: 'p', name: 'Nobody' }, true), /isn't a household user/)
+  await assert.rejects(setProfileVariant(prisma, decrypt, owner, { id: 'p', name: 'Nobody' }, true), /isn't a profile/)
   const noLink = baseConfig()
   noLink.presets = noLink.presets.filter((p) => p.instanceId !== 'slk')
   fakeAioStreams(noLink)

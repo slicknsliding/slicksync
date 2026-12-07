@@ -65,7 +65,7 @@ async function setProfileVariant(prisma, decrypt, owner, profile, on) {
   }
   const config = await readConfig(access)
   const persona = othersOf(config).find((p) => String(p.name || '').trim().toLowerCase() === String(profile.name || '').trim().toLowerCase())
-  if (!persona) throw fail(`${profile.name} isn't a household user in this AIOStreams configuration any more.`, 409)
+  if (!persona) throw fail(`${profile.name} isn't a profile in this AIOStreams configuration any more.`, 409)
 
   const variantId = variantIdFor(persona.id)
   const variants = Array.isArray(config.variants) ? config.variants : []
@@ -392,7 +392,7 @@ async function applyOwnRows(prisma, decrypt, owner, profile, mode) {
   const config = await readConfig(access)
   const persona = personaFor(config, owner, profile)
   if (!persona) {
-    if (mode === 'on') throw fail(`${profile.name} isn't a household user in this AIOStreams configuration any more.`, 409)
+    if (mode === 'on') throw fail(`${profile.name} isn't a profile in this AIOStreams configuration any more.`, 409)
     return
   }
   const variantId = aiometadataVariantId(persona.id)
