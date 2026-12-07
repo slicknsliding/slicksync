@@ -87,6 +87,19 @@ function createStremioProvider({ authKey }) {
       return client.request('datastoreGet', { collection: 'libraryItem', ids, all: false })
     },
 
+    // Which titles exist and when each last changed: [[id, mtimeMs], ...].
+    // Stremio's own apps ask this first and pull only what is newer
+    // (stremio-core update_library.rs: datastoreMeta, then datastoreGet with
+    // ids and all:false). utils/stremioLibraryCache.js treats any surprise in
+    // the answer as "read everything".
+    async getLibraryMeta() {
+      return client.request('datastoreMeta', { collection: 'libraryItem' })
+    },
+
+    // A short, non-secret name for this sign-in, so a cached library is never
+    // handed to a different key.
+    libraryCacheId: require('crypto').createHash('sha256').update(String(authKey || '')).digest('hex').slice(0, 16),
+
     // Capability flag: Stremio supports library writes via datastorePut
     supportsLibraryWrite: true,
 

@@ -4,6 +4,7 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
 
 import type { HistoryImportFileResult } from './user-api';
+import { loginUrlFor } from './safeNextPath';
 
 // One entry in a cast member's filmography, as /api/discover/person returns it.
 /** One of a person's SlickTrax rows - see server/routes/traxAddon.js orderedTraxRows. */
@@ -79,6 +80,62 @@ interface FetchOptions extends RequestInit {
   // needs: a 401 stays an answer for the caller and never clears the sign-in
   // or sends anyone to the login page.
   quiet401?: boolean;
+}
+
+// A read that fails because the connection blipped, or because the server is
+// restarting for an update, quietly tries again before it is called a failure.
+// Reads only (GET/HEAD): nothing that changes anything is ever sent twice.
+const READ_RETRY_DELAYS_MS = [1000, 3000];
+
+/** The reverse proxy's own answer while a container is being recreated: plain text, not SlickSync's JSON. */
+async function isProxyNotFound(response: Response): Promise<boolean> {
+  if (response.status !== 404) return false;
+  const type = response.headers.get('content-type') || '';
+  if (type.includes('json') || type.includes('html')) return false;
+  try {
+    return (await response.clone().text()).trim().toLowerCase() === '404 page not found';
+  } catch {
+    return false;
+  }
+}
+
+/** A wait that ends early, and says so, when the caller aborts. */
+function waitOrAbort(ms: number, signal?: AbortSignal | null): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(false);
+    const done = (ok: boolean) => { clearTimeout(t); signal?.removeEventListener('abort', onAbort); resolve(ok); };
+    const onAbort = () => done(false);
+    const t = setTimeout(() => done(true), ms);
+    signal?.addEventListener('abort', onAbort);
+  });
+}
+
+async function fetchWithReadRetry(url: string, init: RequestInit, method: string): Promise<Response> {
+  if (method !== 'GET' && method !== 'HEAD') return fetch(url, init);
+  const signal = init.signal;
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt >= READ_RETRY_DELAYS_MS.length;
+    let response: Response | null = null;
+    let failure: unknown = null;
+    try {
+      response = await fetch(url, init);
+    } catch (err) {
+      failure = err;
+    }
+    if (response) {
+      const blip = response.status === 502 || response.status === 503 || response.status === 504 || (await isProxyNotFound(response));
+      if (!blip || last) return response;
+    } else {
+      // A caller's own abort, a browser that says it is offline (the offline strip
+      // handles that), or the last try: the failure is the answer.
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (last || signal?.aborted || offline || (failure as { name?: string })?.name === 'AbortError') throw failure;
+    }
+    if (!(await waitOrAbort(READ_RETRY_DELAYS_MS[attempt], signal))) {
+      if (response) return response;
+      throw failure;
+    }
+  }
 }
 
 // Helper to get CSRF token from cookies (for non-GET requests)
@@ -377,12 +434,12 @@ class ApiClient {
     }
 
     try {
-      const response = await fetch(`${API_BASE}${endpoint}`, {
+      const response = await fetchWithReadRetry(`${API_BASE}${endpoint}`, {
         cache: 'no-store',
         credentials: 'include',
         ...options,
         headers,
-      });
+      }, method);
 
       if (!response.ok) {
         let errorData: any;
@@ -440,8 +497,11 @@ class ApiClient {
 
           if (!isAuthEndpoint) {
             this.clearToken();
-            const isUserRoute = window.location.pathname.startsWith('/user') || window.location.pathname.startsWith('/invite');
-            window.location.href = `/login?mode=${isUserRoute ? 'user' : 'admin'}`;
+            // The member area is /user and what is under it - not /users, which is the admin's people page.
+            const path = window.location.pathname;
+            const isUserRoute = path === '/user' || path.startsWith('/user/') || path.startsWith('/invite');
+            // Carries the page they were on, so signing in again lands back on it.
+            window.location.href = loginUrlFor(isUserRoute ? 'user' : 'admin');
           }
         }
 
@@ -601,6 +661,11 @@ class ApiClient {
   // Users
   async getUsers() {
     return this.fetch<User[]>('/users');
+  }
+
+  /** Just what the Dashboard's Needs you tiles read (see NeedsYouAnswer). */
+  async getNeedsYou() {
+    return this.fetch<NeedsYouAnswer>('/users/needs');
   }
 
   async getUser(id: string) {
@@ -4775,6 +4840,18 @@ export interface CreateAddonData {
   manifestUrl: string;
   name?: string;
   manifestData?: any; // Optional pre-fetched manifest data
+}
+
+/** GET /users/needs: the Needs you tiles' whole input. The Vault rules stay in lib/vaultStatus.ts (judgeEntry). */
+export interface NeedsYouAnswer {
+  /** Every person's app, for the Now Playing banners. */
+  people: { id: string; providerType: string }[];
+  /** People whose sign-in stopped. */
+  failing: { id: string; username: string; email: string; providerType: string; providerConnectionError: string; colorIndex?: number | null; avatarUrl?: string | null; useGravatar?: boolean }[];
+  /** Join requests still waiting for an answer. */
+  requests: { id: string; invitationId: string; username: string; email: string; status: 'pending'; createdAt: string; groupName: string | null }[];
+  /** Active Vault entries, with the fields judgeEntry reads. */
+  vault: Pick<VaultEntry, 'id' | 'name' | 'category' | 'costCycle' | 'expiresAt' | 'autoRenew' | 'snoozedUntil' | 'notifyDaysBefore' | 'lastCheckStatus' | 'lastCheckMessage' | 'isActive' | 'testType'>[];
 }
 
 export interface Invitation {

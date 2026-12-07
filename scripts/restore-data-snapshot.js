@@ -86,6 +86,23 @@ function restoreKey(dataDir, keys) {
   console.log(`This folder already has a different encryption key. The snapshot's key is in ${aside} - swap it in (keep the old one) if Vault entries will not open.`)
 }
 
+// One snapshot file's bytes -> { db, keys }. Shared with scripts/boot-restore.js.
+function readSnapshotBytes(file, passphrase) {
+  let buf = fs.readFileSync(file)
+  let keys = null
+  const head = buf.subarray(0, MAGIC.length)
+  if (head.equals(MAGIC) || head.equals(MAGIC_V1)) {
+    const v2 = head.equals(MAGIC)
+    buf = decrypt(buf, passphrase)
+    if (v2) {
+      const len = buf.readUInt32BE(0)
+      keys = JSON.parse(buf.subarray(4, 4 + len).toString('utf8')).keys || []
+      buf = buf.subarray(4 + len)
+    }
+  }
+  return { db: zlib.gunzipSync(buf), keys }
+}
+
 function main() {
   const args = parseArgs(process.argv)
   if (args.help || !args.file) {
@@ -144,4 +161,8 @@ function main() {
   console.log('Start the container again - and check Activity to confirm the history is back.')
 }
 
-main()
+// Also loaded by scripts/boot-restore.js, which reuses the decrypt and
+// key-restore code; only run the command line when started directly.
+if (require.main === module) main()
+
+module.exports = { decrypt, restoreKey, readSnapshotBytes, MAGIC, MAGIC_V1 }

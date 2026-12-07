@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { validateBackupData } = require('./backupValidation');
+const { zoneFromConfig, nextMidnightIn, dayKeyIn, addDaysToKey, startOfDayIn } = require('./zonedClock');
 
 // Persist backups under data/backup so Docker mount ./data captures them
 const BACKUP_DIR = path.join(process.cwd(), 'data', 'backup')
@@ -79,10 +80,10 @@ async function notifyBackupProblem(prisma, title, message) {
 /**
  * Calculate next midnight from a given timestamp
  */
-function nextMidnight(fromTs = Date.now()) {
-  const d = new Date(fromTs)
-  d.setHours(24, 0, 0, 0) // next local midnight
-  return d.getTime()
+function nextMidnight(fromTs = Date.now(), zone = null) {
+  // No zone: the server's own midnight, as before. With the account's zone:
+  // that zone's midnight (utils/zonedClock.js).
+  return nextMidnightIn(fromTs, zone)
 }
 
 /**
@@ -140,13 +141,39 @@ function writeLastScheduledRun(at) {
  * The midnight the next scheduled backup is due: `days` after the day of the
  * last one that worked. Overdue, or never run, means the coming midnight.
  */
-function nextBackupAt(days, lastRunAt, now = Date.now()) {
-  const soonest = nextMidnight(now)
+function nextBackupAt(days, lastRunAt, now = Date.now(), zone = null) {
+  const soonest = nextMidnight(now, zone)
   if (days <= 1 || !lastRunAt) return soonest
+  if (zone) {
+    const dueDay = addDaysToKey(dayKeyIn(new Date(lastRunAt), zone), days)
+    return Math.max(startOfDayIn(dueDay, zone), soonest)
+  }
   const due = new Date(lastRunAt)
   due.setHours(0, 0, 0, 0)
   due.setDate(due.getDate() + days)
   return Math.max(due.getTime(), soonest)
+}
+
+// The account's own time zone (Settings -> Timezone), remembered so the
+// scheduler can stay synchronous. null = none set = the server clock. When it
+// changes, the pending timer is re-aimed at the new zone's midnight; the last
+// run is a plain instant, so a switch neither repeats nor skips a night (at
+// worst the gap between two backups is shorter or longer than 24 hours once).
+let backupZone = null
+let lastSchedule = null // { days, prisma, opts } of the live schedule
+
+async function refreshBackupZone(prisma) {
+  if (!prisma?.appAccount?.findFirst) return backupZone
+  let zone = null
+  try {
+    const account = await prisma.appAccount.findFirst({ select: { sync: true } })
+    zone = zoneFromConfig(account?.sync)
+  } catch { /* keep what we had */ return backupZone }
+  if (zone !== backupZone) {
+    backupZone = zone
+    if (lastSchedule && backupTimer) scheduleBackups(lastSchedule.days, lastSchedule.prisma, lastSchedule.opts)
+  }
+  return backupZone
 }
 
 // Write one export payload to disk + its validation sidecar, notifying on
@@ -340,9 +367,13 @@ function scheduleBackups(days, prisma, opts = {}) {
   clearBackupSchedule()
   if (!days || days <= 0) return
   const generation = ++scheduleGeneration
+  lastSchedule = { days, prisma, opts }
+  // Private instances only: public backups stay on the server clock. A zone
+  // found now re-aims the timer below (refreshBackupZone calls back in).
+  if (opts.INSTANCE_TYPE !== 'public') refreshBackupZone(prisma).catch(() => {})
 
   const scheduleNext = () => {
-    const nextRun = nextBackupAt(days, readLastScheduledRun())
+    const nextRun = nextBackupAt(days, readLastScheduledRun(), Date.now(), opts.INSTANCE_TYPE === 'public' ? null : backupZone)
 
     const wait = async () => {
       // No backup starts while the server is stopping; it stays due.
@@ -367,6 +398,7 @@ function scheduleBackups(days, prisma, opts = {}) {
 
 module.exports = {
   nextBackupAt,
+  refreshBackupZone,
   writeSafetyCopy,
   BACKUP_DIR,
   pruneAccountBackups,

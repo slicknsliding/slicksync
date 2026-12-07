@@ -261,7 +261,11 @@ async function readAccountActivity(prisma, accountId, decrypt, getAccountId, onl
             return getCachedLibrary(accountId, user, { allowLegacyEmailFile: canUseLegacyCache(user) }) || []
           }
 
-          const libraryItems = await provider.getLibrary()
+          // Stremio: ask what changed and fetch only that (utils/stremioLibraryCache.js);
+          // it reads everything whenever in doubt. Others read in full as before.
+          const libraryItems = (provider.type === 'stremio' && typeof provider.getLibraryMeta === 'function')
+            ? await require('./stremioLibraryCache').readLibrary(`${accountId}:${user.id}:${provider.libraryCacheId}`, provider)
+            : await provider.getLibrary()
           const readLibrary = Array.isArray(libraryItems) ? libraryItems : (libraryItems?.result || libraryItems?.library || [])
           // A Stremio profile read for the person it counts for: every title
           // carries the profile's name (utils/stremioProfiles.js).

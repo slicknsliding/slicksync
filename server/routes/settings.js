@@ -1064,7 +1064,10 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           // it hydrated from simply never arrived on this branch.
           keyHealth: (syncCfg && typeof syncCfg === 'object' && syncCfg.keyHealth && typeof syncCfg.keyHealth === 'object') ? syncCfg.keyHealth : {},
           autoUpdateEnabled: (syncCfg && typeof syncCfg === 'object' && syncCfg.autoUpdateEnabled === true),
+          autoRestartEnabled: !(syncCfg && typeof syncCfg === 'object' && syncCfg.autoRestartEnabled === false),
           autoUpdateHour: (syncCfg && typeof syncCfg === 'object' && Number.isInteger(syncCfg.autoUpdateHour)) ? syncCfg.autoUpdateHour : 4,
+          // { line, kind, at, version } for the card's one status line, and the zone the hour is read in (null = server clock)
+          ...require('../utils/selfUpdate').autoUpdateView(syncCfg),
           keyPoolQuotaWeighting: (syncCfg && typeof syncCfg === 'object' && syncCfg.keyPoolQuotaWeighting === true),
           quotaAutopilot: (syncCfg && typeof syncCfg === 'object' && syncCfg.quotaAutopilot === true),
           animeSeasonalRow: (syncCfg && typeof syncCfg === 'object' && syncCfg.animeSeasonalRow === true),
@@ -1134,6 +1137,7 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           // check ever runs.
           keyHealth: (syncCfg.keyHealth && typeof syncCfg.keyHealth === 'object') ? syncCfg.keyHealth : {},
           autoUpdateEnabled: syncCfg.autoUpdateEnabled === true,
+          autoRestartEnabled: syncCfg.autoRestartEnabled !== false,
           autoUpdateHour: Number.isInteger(syncCfg.autoUpdateHour) ? syncCfg.autoUpdateHour : 4,
           keyPoolQuotaWeighting: syncCfg.keyPoolQuotaWeighting === true,
           quotaAutopilot: syncCfg.quotaAutopilot === true,
@@ -1310,6 +1314,9 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
             ? req.body.rpdbApiKeyPool.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean).slice(0, 10)
             : (Array.isArray(baseCfg.rpdbApiKeyPool) ? baseCfg.rpdbApiKeyPool : []),
           autoUpdateEnabled: req.body?.autoUpdateEnabled !== undefined ? req.body.autoUpdateEnabled === true : (baseCfg.autoUpdateEnabled === true),
+          // Restart itself when the health check keeps failing (start.sh). On by
+          // default; start.sh reads the mirror file written below.
+          autoRestartEnabled: req.body?.autoRestartEnabled !== undefined ? req.body.autoRestartEnabled === true : (baseCfg.autoRestartEnabled !== false),
           autoUpdateHour: Number.isInteger(req.body?.autoUpdateHour) ? Math.min(23, Math.max(0, req.body.autoUpdateHour)) : (Number.isInteger(baseCfg.autoUpdateHour) ? baseCfg.autoUpdateHour : 4),
           keyPoolQuotaWeighting: req.body?.keyPoolQuotaWeighting !== undefined ? req.body.keyPoolQuotaWeighting === true : (baseCfg.keyPoolQuotaWeighting === true),
           keyPoolAutoRetire: req.body?.keyPoolAutoRetire !== undefined ? req.body.keyPoolAutoRetire === true : (baseCfg.keyPoolAutoRetire === true),
@@ -1335,6 +1342,7 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           })(),
         }
 
+        require('../utils/bootNotes').writeAutoRestartFlag(nextCfg.autoRestartEnabled)
         try {
           await prisma.appAccount.update({ where: { id: DEFAULT_ACCOUNT_ID }, data: { sync: nextCfg } })
         } catch {
@@ -1345,6 +1353,7 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
         const scopedWhere = require('../utils/helpers').scopedWhere
         const decrypt = require('../utils/encryption').decrypt
         const schedulerReq = { appAccountId: DEFAULT_ACCOUNT_ID }
+        if (INSTANCE_TYPE !== 'public') require('../utils/backup').refreshBackupZone(prisma).catch(() => {})
         scheduleSyncs(nextMinutes, prisma, getAccountId, scopedWhere, decrypt, reloadGroupAddons, schedulerReq, INSTANCE_TYPE)
         return res.json({ message: 'Sync settings updated' })
       }
@@ -1413,6 +1422,8 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
       } catch {
         await prisma.appAccount.update({ where: { id: req.appAccountId }, data: { sync: JSON.stringify(nextCfg) } })
       }
+      // The nightly backup follows the Timezone setting: re-aim it if that changed.
+      if (INSTANCE_TYPE !== 'public') require('../utils/backup').refreshBackupZone(prisma).catch(() => {})
       // Reschedule heap with new config (scheduler will re-seed on next scheduleSyncs call)
       const { reloadGroupAddons } = require('../routes/users');
       const scopedWhere = require('../utils/helpers').scopedWhere;

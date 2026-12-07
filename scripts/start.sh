@@ -47,6 +47,13 @@ if echo "$DATABASE_URL" | grep -q '^file:'; then
   }
 fi
 
+# If Full-data backups are on and the SQLite file is damaged, start from the
+# newest snapshot that verifies (never touches a missing/empty file, Postgres,
+# or an instance with backups off). Before anything opens the database.
+if [ "$INSTANCE" != "public" ]; then
+  bun scripts/boot-restore.js || true
+fi
+
 echo "📊 Prisma client already generated in Docker build..."
 # Skip Prisma generation since it's already done in the Docker build stage
 # bunx prisma generate --schema "$PRISMA_SCHEMA_PATH"
@@ -151,7 +158,7 @@ echo "🔧 Starting backend server on port ${BACKEND_PORT:-4000}..."
 cd /app && HOST=0.0.0.0 PORT=${BACKEND_PORT:-4000} INSTANCE_TYPE=${INSTANCE_TYPE} DATABASE_URL=${DATABASE_URL} stdbuf -oL -eL bun server/index.js &
 BACKEND_PID=$!
 
-cleanup() {
+stop_children() {
   echo "🛑 Shutting down services..."
   kill $BACKEND_PID 2>/dev/null || true
   kill $FRONTEND_PID 2>/dev/null || true
@@ -177,9 +184,123 @@ cleanup() {
     sleep 5
     kill -9 $BACKEND_PID 2>/dev/null || true ) &
   wait $BACKEND_PID $FRONTEND_PID 2>/dev/null || true
+}
+
+# docker stop: clean exit.
+cleanup() {
+  stop_children
   exit 0
 }
 
 trap cleanup SIGTERM SIGINT
 
-wait $BACKEND_PID $FRONTEND_PID
+# ---------------------------------------------------------------------------
+# Supervision. This script used to end with "wait $BACKEND_PID $FRONTEND_PID",
+# which only returns when BOTH have died: a dead backend with a live web
+# server kept the container "up" (and Docker's restart policy idle) forever.
+# Now either one dying ends the script with a non-zero exit, and Docker's
+# restart: unless-stopped brings the whole container back. A freeze watchdog
+# does the same when the app's own health check (the Dockerfile HEALTHCHECK:
+# backend /health with its database round trip, plus the web page) keeps
+# failing for FREEZE_SECONDS.
+#
+# Everything here runs under set -e, so every test, curl and kill is inside
+# an if / || true: a failing probe must never end this script by accident.
+# Waits are "sleep & wait $!" so a docker stop (SIGTERM -> trap) is handled at
+# once instead of after the sleep or a hung curl finishes.
+# ---------------------------------------------------------------------------
+DATA_DIR=${SLICKSYNC_DATA_DIR:-/app/data}
+FREEZE_SECONDS=${SLICKSYNC_FREEZE_SECONDS:-300}
+BOOT_GRACE_SECONDS=${SLICKSYNC_BOOT_GRACE_SECONDS:-900}
+TICK_SECONDS=${SLICKSYNC_TICK_SECONDS:-5}
+PROBE_EVERY=${SLICKSYNC_PROBE_EVERY:-15}
+
+# A process still in the table as a zombie counts as dead.
+is_alive() {
+  kill -0 "$1" 2>/dev/null || return 1
+  if [ -r "/proc/$1/status" ]; then
+    case "$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "/proc/$1/status" 2>/dev/null)" in
+      Z|X) return 1 ;;
+    esac
+  fi
+  return 0
+}
+
+# Leaves a note for the server's next boot (utils/bootNotes.js).
+leave_restart_note() {
+  printf '{"reason":"%s","at":"%s"}' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$DATA_DIR/self-restart.json" 2>/dev/null || true
+}
+
+restart_exit() {
+  echo "🔁 $2 - stopping everything so the container restarts"
+  leave_restart_note "$1"
+  stop_children
+  exit 1
+}
+
+# The same two checks as the Dockerfile HEALTHCHECK.
+probe_health() {
+  curl -fsS -m 8 -o /dev/null "http://127.0.0.1:${BACKEND_PORT:-4000}/health" &&
+    curl -fsS -m 8 -o /dev/null "http://127.0.0.1:${FRONTEND_PORT:-3000}/"
+}
+
+# A self-update is running (or just ran): the update helper has its own
+# two-minute health gate and rollback, and writes this marker first.
+update_in_progress() {
+  [ -f "$DATA_DIR/pending-update-check.json" ] || return 1
+  [ -n "$(find "$DATA_DIR/pending-update-check.json" -mmin -15 2>/dev/null)" ]
+}
+
+watchdog_enabled() {
+  [ "$(cat "$DATA_DIR/auto-restart" 2>/dev/null)" != "off" ]
+}
+
+STARTED_AT=$(date +%s)
+SEEN_HEALTHY=0
+FAILING_SINCE=0
+LAST_PROBE=0
+
+while true; do
+  sleep "$TICK_SECONDS" &
+  wait $! || true
+
+  if ! is_alive "$BACKEND_PID"; then
+    restart_exit backend-exited "The backend process exited"
+  fi
+  if ! is_alive "$FRONTEND_PID"; then
+    restart_exit web-exited "The web server process exited"
+  fi
+
+  NOW=$(date +%s)
+  if [ $((NOW - LAST_PROBE)) -lt "$PROBE_EVERY" ]; then
+    continue
+  fi
+  LAST_PROBE=$NOW
+
+  # Never count anything during a self-update or with the switch off.
+  if update_in_progress || ! watchdog_enabled; then
+    FAILING_SINCE=0
+    continue
+  fi
+
+  probe_health >/dev/null 2>&1 &
+  PROBE_PID=$!
+  if wait $PROBE_PID; then
+    SEEN_HEALTHY=1
+    FAILING_SINCE=0
+    continue
+  fi
+
+  # Not healthy. Boot gets a long grace: until the app has been healthy once,
+  # failures only count after BOOT_GRACE_SECONDS (schema update, big database).
+  if [ "$SEEN_HEALTHY" = "0" ] && [ $((NOW - STARTED_AT)) -lt "$BOOT_GRACE_SECONDS" ]; then
+    continue
+  fi
+  if [ "$FAILING_SINCE" = "0" ]; then
+    FAILING_SINCE=$NOW
+    echo "⚠️  Health check failing; will restart if it is still failing in ${FREEZE_SECONDS}s"
+  fi
+  if [ $((NOW - FAILING_SINCE)) -ge "$FREEZE_SECONDS" ]; then
+    restart_exit frozen "The health check has failed for ${FREEZE_SECONDS}s"
+  fi
+done

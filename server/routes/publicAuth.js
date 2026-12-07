@@ -13,6 +13,10 @@ const { startNuvioTvLogin, pollNuvioTvLogin, exchangeNuvioTvLogin, refreshNuvioT
 
 // Names the cookie that ties an SSO round trip to the browser that started it.
 const OIDC_STATE_COOKIE = 'sfm_oidc';
+// The page the person was on when they were signed out, kept across the round
+// trip to the identity provider (set at /oidc/start, read once at the callback).
+const OIDC_NEXT_COOKIE = 'sfm_oidc_next';
+const { safeNextPath } = require('../utils/safeNextPath');
 
 module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, PRIVATE_AUTH_USERNAME, PRIVATE_AUTH_PASSWORD, DEFAULT_ACCOUNT_ID, issueAccessToken, issueRefreshToken, cookieName, isProdEnv, encrypt, decrypt, getDecryptedManifestUrl, scopedWhere, getAccountDek, decryptWithFallback, manifestUrlHmac, manifestHash, filterManifestByResources, filterManifestByCatalogs, parseCookies, verifyAccountToken = require('../utils/auth').verifyAccountToken }) => {
   console.log('PublicAuth router initialized, prisma available:', !!prisma);
@@ -585,18 +589,18 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
   // /oidc/callback below) - checks disabled + the same 2FA gate every other
   // login path respects, then either issues a real session or hands back a
   // pending-2FA redirect. Returns a path to send the browser to next.
-  async function completeOidcLogin(res, account) {
+  async function completeOidcLogin(res, account, next) {
     if (account.disabled) {
       return '/login?oidcError=' + encodeURIComponent('This account has been disabled');
     }
     if (account.twoFactorEnabled) {
       const twoFactor = require('../utils/twoFactor');
       const pendingToken = twoFactor.createPendingChallenge(account.id);
-      return '/login?otp=' + encodeURIComponent(pendingToken);
+      return '/login?otp=' + encodeURIComponent(pendingToken) + (next ? '&next=' + encodeURIComponent(next) : '');
     }
     prisma.appAccount.update({ where: { id: account.id }, data: { lastLoginAt: new Date() } }).catch(() => {});
     issueSessionCookies(res, account.id);
-    return '/';
+    return next || '/';
   }
 
   // GET /oidc/config - lets the login page know whether to show the SSO
@@ -623,6 +627,10 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       // it, anyone holding a finished (code, state) pair could send it to
       // someone else's browser and sign them in to the sender's account.
       res.cookie(cookieName(OIDC_STATE_COOKIE), state, oidcStateCookieOptions({ maxAge: oidc.PENDING_TTL_MS }));
+      // Where to land after signing in: an address inside the admin side only.
+      const next = safeNextPath(req.query && req.query.next, 'admin');
+      if (next) res.cookie(cookieName(OIDC_NEXT_COOKIE), next, oidcStateCookieOptions({ maxAge: oidc.PENDING_TTL_MS }));
+      else res.cookie(cookieName(OIDC_NEXT_COOKIE), '', oidcStateCookieOptions({ expires: new Date(0) }));
       return res.redirect(authorizationUrl);
     } catch (error) {
       console.error('OIDC start error:', error);
@@ -664,6 +672,9 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
         return res.redirect('/login?oidcError=' + encodeURIComponent('This sign-in was not started in this browser - try again'));
       }
       clearStateCookie();
+      // Read once, checked again (a cookie is the browser's to set), then dropped.
+      const next = safeNextPath(parseCookies ? parseCookies(req)[cookieName(OIDC_NEXT_COOKIE)] : undefined, 'admin');
+      res.cookie(cookieName(OIDC_NEXT_COOKIE), '', oidcStateCookieOptions({ expires: new Date(0) }));
 
       const { sub, email, name, emailVerified } = await oidc.handleCallback(code, state);
       let account;
@@ -724,7 +735,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
         }
       }
 
-      const redirectTo = await completeOidcLogin(res, account);
+      const redirectTo = await completeOidcLogin(res, account, next);
       return res.redirect(redirectTo);
     } catch (error) {
       // Whatever went wrong stays in the log; a database error must never end

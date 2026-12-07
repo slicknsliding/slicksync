@@ -55,4 +55,4 @@ async function getVersionStatus() {
   return { running, latestRelease, updateAvailable }
 }
 
-module.exports = { getVersionStatus }
+module.exports = { getVersionStatus, parseVersion, isNewer }

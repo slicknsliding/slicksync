@@ -822,32 +822,23 @@ async function bootstrap() {
       // says plainly what happened. Without this, an automatic rollback
       // would be indistinguishable from the update never running.
       try {
-        const fs = require('fs')
-        const path = require('path')
-        const marker = path.join(process.cwd(), 'data', 'pending-update-check.json')
-        if (fs.existsSync(marker)) {
-          let info = null
-          try { info = JSON.parse(fs.readFileSync(marker, 'utf8')) } catch { info = null }
-          fs.unlinkSync(marker)
-          const nowVersion = (() => { try { return require('../package.json')?.version || null } catch { return null } })()
-          const { createNotification } = require('./utils/notificationStore')
-          if (info && nowVersion && info.fromVersion && nowVersion !== info.fromVersion) {
-            await createNotification(prisma, DEFAULT_ACCOUNT_ID, {
-              type: 'task',
-              title: `Updated to ${nowVersion}`,
-              body: `Self-update from ${info.fromVersion} completed and the new version passed its health check.`,
-            }).catch(() => {})
-          } else if (info) {
-            await createNotification(prisma, DEFAULT_ACCOUNT_ID, {
-              type: 'task',
-              title: 'Update rolled back',
-              body: `The new version failed its health check, so the watchdog restored ${info.fromVersion || 'the previous version'}. This instance is running normally on the old image - check the release notes before retrying.`,
-            }).catch(() => {})
-          }
-        }
+        // The decision and the notes live in utils/selfUpdate.js
+        // (handleUpdateVerdict): it also remembers a rolled-back release so
+        // the automatic update skips it until a newer one is out.
+        const nowVersion = (() => { try { return require('../package.json')?.version || null } catch { return null } })()
+        const { createNotification } = require('./utils/notificationStore')
+        await require('./utils/selfUpdate').handleUpdateVerdict(prisma, DEFAULT_ACCOUNT_ID, {
+          nowVersion,
+          notify: (n) => createNotification(prisma, DEFAULT_ACCOUNT_ID, n),
+        })
       } catch (e) {
         console.warn('Update-verdict check failed:', e?.message)
       }
+
+      // Notes left by start.sh: a restore from a snapshot, or a self-restart
+      try {
+        await require('./utils/bootNotes').postBootNotes(prisma, DEFAULT_ACCOUNT_ID)
+      } catch (e) { console.warn('Boot notes failed:', e?.message) }
 
       // Opt-in scheduled self-update (see utils/selfUpdate.js)
       try {

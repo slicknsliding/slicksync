@@ -194,6 +194,20 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     return count
   }
 
+  // GET /api/users/needs - what the Dashboard's "Needs you" tiles read, in one
+  // small answer (utils/needsYou.js) instead of the full Users, Invitations and
+  // Vault lists. Scoped to the caller's account like each of those.
+  router.get('/needs', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
+      res.json(await require('../utils/needsYou').needsYou(prisma, accountId, scopedWhere(req, {})))
+    } catch (error) {
+      console.error('Error fetching what needs attention:', error)
+      res.status(500).json({ message: 'Failed to fetch what needs attention' })
+    }
+  })
+
   router.get('/', async (req, res) => {
     try {
       const users = await prisma.user.findMany({

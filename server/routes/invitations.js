@@ -1390,6 +1390,9 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
 
       madeJellyfin = null // stored: the account now belongs to the request
 
+      // Tell open dashboards and bells to look now (they refetch what they show).
+      try { require('../utils/liveEvents').emitLive(invitation.accountId, 'notification') } catch { /* live nudge is optional */ }
+
       // The stored sign-in stays on the server.
       const { jellyfinToken: _token, stremioAuthKey: _key, nuvioRefreshToken: _refresh, ...safeRequest } = request
       res.json(safeRequest)
