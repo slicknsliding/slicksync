@@ -1286,8 +1286,8 @@ export default function UsersPage() {
       {!isLoading && extrasReady && nuvioLogins.length > 0 && (
         <div className="mt-6 flex flex-col gap-4">
           {nuvioLogins.map((login) => (
-            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All.
-            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles">
+            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All, Down off its bottom to the next card.
+            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles" downOut>
               <ProfilesCard
                 userId={login.anchorId}
                 loginLabel={nuvioLogins.length > 1 ? login.label : null}
@@ -1304,8 +1304,8 @@ export default function UsersPage() {
       {!isLoading && extrasReady && stremioLogins.length > 0 && (
         <div className="mt-6 flex flex-col gap-4">
           {stremioLogins.map((login) => (
-            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All.
-            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles">
+            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All, Down off its bottom to the next card.
+            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles" downOut>
               <ProfilesCard
                 userId={login.anchorId}
                 loginLabel={stremioLogins.length > 1 ? login.label : null}

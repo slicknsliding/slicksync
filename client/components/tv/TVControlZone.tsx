@@ -112,16 +112,20 @@ interface ZoneProps {
   backKey: string;
   /** What the last-used control is remembered under (the tab shown). */
   memoryKey: string;
+  /** Down off the bottom row goes on to the page's remote too, to the area
+   *  below (the profile cards stacked under Users). */
+  downOut?: boolean;
   children: ReactNode;
 }
 
-function Zone({ focusKey, backKey, memoryKey, children }: ZoneProps) {
+function Zone({ focusKey, backKey, memoryKey, downOut = false, children }: ZoneProps) {
   initSpatialNav();
-  const state = useRef({ backKey, memoryKey, last: new Map<string, Spot>(), pointerAt: 0 });
+  const state = useRef({ backKey, memoryKey, downOut, last: new Map<string, Spot>(), pointerAt: 0 });
   useEffect(() => {
     state.current.backKey = backKey;
     state.current.memoryKey = memoryKey;
-  }, [backKey, memoryKey]);
+    state.current.downOut = downOut;
+  }, [backKey, memoryKey, downOut]);
 
   // An area with nothing to press in it (a card with nothing to show) is not a
   // stop: Down from the last row of Users landed in one, no ring showed and
@@ -266,7 +270,7 @@ function Zone({ focusKey, backKey, memoryKey, children }: ZoneProps) {
         return;
       }
       // Up off the top row: on to the page's remote, to whatever is above.
-      if (dir === 'up') return;
+      if (dir === 'up' || (dir === 'down' && s.downOut)) return;
       e.stopPropagation();
       e.preventDefault();
       if (dir === 'left') leaveRef.current();
