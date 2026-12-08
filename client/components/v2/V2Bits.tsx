@@ -482,7 +482,9 @@ function ItemInner(p: V2ItemProps & { sort?: ReturnType<typeof useSortable> }) {
       >
         <Link {...linkProps} className={`v2-link h-full ${className}`}>{p.children}</Link>
         <WorkLine on={!!working} />
-        {menuButton && <div className="absolute" style={{ top: 12, right: 10 }}>{menuButton}</div>}
+        {/* While picking, the tick box sits above the card: on phones the card
+            is layered over this corner for swiping (.swipe-wrap). */}
+        {menuButton && <div className="absolute" style={{ top: 12, right: 10, ...(selecting ? { zIndex: 2 } : {}) }}>{menuButton}</div>}
         {menuNode}
       </div>
     </V2ItemContext.Provider>

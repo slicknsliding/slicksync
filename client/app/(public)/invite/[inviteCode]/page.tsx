@@ -633,7 +633,9 @@ export default function InviteRequestPage() {
 
               {/* Info text */}
               <p className="mt-5 text-xs text-center" style={{ color: 'var(--color-text-subtle)' }}>
-                Your request will be reviewed by the person who runs this.
+                {inviteInfo?.autoApprove
+                  ? 'You’re in as soon as you sign in.'
+                  : 'Your request will be reviewed by the person who runs this.'}
               </p>
             </PubCard>
           </motion.div>
