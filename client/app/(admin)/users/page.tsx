@@ -54,7 +54,7 @@ import { SyncAllPreview, type SyncAllPerson } from '@/components/ui/SyncAllPrevi
 import { GroupPickPopup } from '@/components/ui/GroupPickPopup';
 import { MembershipBulkPopup } from '@/components/ui/MembershipBulkPopup';
 import { SortPill } from '@/components/ui/SortPill';
-import { PEOPLE_SORTS, PEOPLE_SORT_STORE, readPeopleSort, sortPeople, type PeopleSort } from '@/lib/peopleSort';
+import { PEOPLE_SORTS, sortPeople, type PeopleSort } from '@/lib/peopleSort';
 import { useArriveOnce, useWarmOnRest } from '@/lib/hooks/useListTouches';
 import { V2SelectButton } from '@/components/v2/V2Bits';
 import { ArrangeBar, ArrangeButton, HiddenTray } from '@/components/ui/Arrange';
@@ -313,13 +313,9 @@ export default function UsersPage() {
     }
   };
   // The Sort pill: only what is shown changes, never the saved (arranged)
-  // order in `users`. Read after mount so the first paint matches the server's.
+  // order in `users`. Not kept: the page opens on Your order each time.
   const [peopleSort, setPeopleSortState] = useState<PeopleSort>('order');
-  useEffect(() => { setPeopleSortState(readPeopleSort()); }, []);
-  const setPeopleSort = (key: string) => {
-    setPeopleSortState(key as PeopleSort);
-    try { localStorage.setItem(PEOPLE_SORT_STORE, key); } catch { /* per browser only */ }
-  };
+  const setPeopleSort = (key: string) => setPeopleSortState(key as PeopleSort);
   const sortFacts = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const filteredUsers = sortPeople(usersDisplay.filter(user =>
     matchesFilter(user) && (

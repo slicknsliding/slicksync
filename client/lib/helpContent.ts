@@ -3546,7 +3546,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Each choice shows the date it gives, counted from today. Pick a date opens a date box for any other day; Lifetime removes the end date.',
     ],
     details: [
-      'The sort you pick is kept in this browser, so the list opens the same way next time.',
+      'The sort isn’t kept: Users opens on Your order each time.',
       'Membership ends counts the soonest end first; people with no end date come last.',
       'When some people can’t be changed, the message says how many, and the rest are still set.',
     ],

@@ -1,12 +1,10 @@
 // The Users page's Sort pill: how the list is shown. 'order' is the arranged
 // order exactly as saved; the others only change what is on screen, never the
-// saved order. The choice is kept in this browser.
+// saved order. The choice is not kept: the page opens on Your order each time.
 
 import type { SortOption } from '@/components/ui/SortPill';
 
 export type PeopleSort = 'order' | 'name' | 'watched' | 'ends' | 'newest';
-
-export const PEOPLE_SORT_STORE = 'slicksync-users-sort';
 
 export const PEOPLE_SORTS: SortOption[] = [
   { key: 'order', label: 'Your order', hint: 'as arranged' },
@@ -15,14 +13,6 @@ export const PEOPLE_SORTS: SortOption[] = [
   { key: 'ends', label: 'Membership ends' },
   { key: 'newest', label: 'Newest' },
 ];
-
-export function readPeopleSort(): PeopleSort {
-  try {
-    const v = localStorage.getItem(PEOPLE_SORT_STORE);
-    if (PEOPLE_SORTS.some((o) => o.key === v)) return v as PeopleSort;
-  } catch { /* no storage: the arranged order */ }
-  return 'order';
-}
 
 export interface SortFacts { name: string; lastActive?: string | null; expiresAt?: string | null; createdAt?: string | null }
 
