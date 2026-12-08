@@ -1,5 +1,36 @@
 [
   {
+    "version": "1.114.0",
+    "date": "2026-12-08",
+    "title": "1.114.0 - Looks after itself, invitations that let people in, a Reload All report, sort and membership on Users, and real titles for streams named in another language",
+    "features": [
+      "SlickSync restarts itself if it freezes: if the app or web server stops, or its health check keeps failing for about five minutes, it restarts on its own (never during start-up or an update) and the bell says when and why. Tasks → Maintenance → Applying updates → Restart itself if it freezes turns it off.",
+      "With Full-data backups on, a private install whose database is damaged starts from the newest snapshot that checks out. The damaged file is kept, and the bell says which snapshot was used and how old it is.",
+      "Update automatically skips a release that was rolled back until a newer one is out, waits while someone is watching (up to three nights, then updates anyway), removes older SlickSync images while keeping the one before for rollback, runs at the hour you pick on your account’s own clock and names that zone, and shows one status line under the switch, such as “Updated to v1.114.0 last night” or “Held: someone was watching”.",
+      "Back up and update now and the automatic update tell a real update from a rollback by the image that is running, stop before restarting when there is nothing newer to install (“Already up to date”), work on a server that has never updated before (the small helper they need is downloaded first), work with images from your own registry, including one with a port in its address, and say plainly when the Docker socket is mounted but SlickSync isn’t allowed to use it. The Self-updating guide shows the group_add line to add.",
+      "A page that couldn’t load tries again after 5, 10 and 15 seconds, and short network blips are retried quietly. Saving never repeats.",
+      "Signing in again, including through single sign-on, returns you to the page you were on.",
+      "Let people in right away: an invitation can approve each sign-in the moment it arrives. It is off by default, set per invitation, and only available with Max uses or an end date. The join page says “You’re in as soon as you sign in”, sign-ins are approved one at a time so the last seat is never given twice, and it works the same for Stremio, Nuvio, Jellyfin and AIOStreams sign-ins.",
+      "Users has a sort pill (Your order, Name, Last watched, Membership ends, Newest), starting on Your order each visit, and Membership in the selection bar sets the membership of several people at once, with the same quick picks as a person’s own page.",
+      "AIOStreams household users are called profiles everywhere, matching AIOStreams’ own app, and the main one is the main profile. Search still finds the old words.",
+      "Reload All checks a few addons at a time, never two on the same server at once, skips switched-off addons, syncs each affected group once at the end, and shows a report: which addons changed, the catalogs each gained or lost, and a plain reason for any that failed, such as “it didn’t answer within 15 seconds”. Reload All and an addon’s own Reload always ask each addon afresh.",
+      "From Vault in an addon’s settings fills a key field from a Vault key of the right kind, showing only its last four characters.",
+      "Send a test, next to Enable phone notifications, sends a real notification to every device with notifications on and shows a line per device. If your browser blocks notifications, it says how to allow them. Members get the same for their own devices.",
+      "A stream named in another language, such as “Neségry (2026)” for Steps, finds its real title through TMDb when Cinemeta doesn’t know the name, using the TMDb key in Settings. Only an exact match on the name (and the year, when the stream has one) is taken.",
+      "Shows played through the AIOStreams proxy say which episode: “Dexter: Resurrection S2E6 - Panic Attack” in the bell, push and Discord, and “Season 2, Episode 6 · Panic Attack” on the Now Playing card.",
+      "Stremio checks download only the titles that changed since the last one, with a full read every 20 minutes.",
+      "Find a setting searches Themes too, in both designs. Ctrl+Enter or Cmd+Enter presses Save in any window, and on a phone a window moves up above the on-screen keyboard."
+    ],
+    "bugFixes": [
+      "A film watched across midnight no longer counts its first evening twice in History.",
+      "The “streamed but not recorded” alert no longer fires for an episode streamed under another language’s name once that episode is recorded, and an alert already showing clears.",
+      "In the newer design on a phone, Select shows its tick boxes again, so people can be picked and the selection bar appears.",
+      "The Themes → Layout sections close again when you leave Settings.",
+      "The Dashboard’s Needs you loads faster and updates as soon as something new arrives.",
+      "Switches no longer shrink in tight rows."
+    ]
+  },
+  {
     "version": "1.113.0",
     "date": "2026-12-03",
     "title": "1.113.0 - Membership reminders, limits for a whole group, home rows that follow your catalogs, a clearer home for the people you share with, and a digest at the hour you pick",
