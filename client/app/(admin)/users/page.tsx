@@ -34,6 +34,7 @@ import { useLongPress } from '@/lib/hooks/useLongPress';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { TVControlZone } from '@/components/tv/TVControlZone';
+import { useTVSelectionBar } from '@/components/tv/useTVSelectionBar';
 
 /** TV: Sync All's remote stop, where Back from the profiles cards goes. */
 const USERS_SYNC_ALL_TV = 'users-sync-all';
@@ -745,6 +746,9 @@ export default function UsersPage() {
   }, [deleteTarget, v2]);
 
   const hasSelection = selectedIds.size > 0;
+  // TV: Down from the last row moves the remote into the selection bar.
+  const selectionBar = useRef<HTMLDivElement>(null);
+  useTVSelectionBar(hasSelection, selectionBar);
 
   // The same fix-the-sign-in flow from the Fix sign-in button and the
   // "Sign-in problem" pill, in both designs.
@@ -1395,7 +1399,7 @@ export default function UsersPage() {
             exit={{ opacity: 0, y: 100 }}
             className="fixed bottom-8 left-0 right-0 mx-auto w-fit z-50 max-w-[calc(100vw-24px)]"
           >
-            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 sm:px-6 py-3 sm:py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl">
+            <div ref={selectionBar} className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 sm:px-6 py-3 sm:py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl">
               <div className="flex items-center gap-2 pr-4 border-r border-default">
                 <div className="w-8 h-8 rounded-lg bg-primary-muted flex items-center justify-center">
                   <span className="text-sm font-bold text-primary">{selectedIds.size}</span>

@@ -16,6 +16,7 @@ import { showDeletedWithUndo } from '@/components/ui/undoToast';
 import { ShareButton, shareNatively, useCanNativeShare } from '@/components/ui/ShareButton';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
+import { TVModalContext, useTVModal } from '@/components/tv/useTVModal';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { TVLink } from '@/components/tv/TVLink';
 import { Button, Card, Badge, Avatar, Modal, Input, Select, ConfirmModal, ToggleSwitch, DateTimePicker, UserAvatar, ContextMenu, useContextMenu, SelectAllCheckbox, SelectionCheckbox, PageToolbar } from '@/components/ui';
@@ -1560,6 +1561,11 @@ function CreateInvitationModal({
   const [isLoading, setIsLoading] = useState(false);
   // Pages and cards → Back closes the open window.
   useBackCloses(isOpen, onClose);
+  // TV: the remote moves through the window's fields, as in every Modal
+  // (this window is built on the Dialog directly, so it says so itself).
+  const isTV = useIsTV();
+  const tvPanelRef = useRef<HTMLDivElement>(null);
+  useTVModal(isTV && isOpen, tvPanelRef, onClose);
   const [formData, setFormData] = useState({
     name: '',
     groupId: '',
@@ -1689,6 +1695,7 @@ function CreateInvitationModal({
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
             >
               <DialogPanel
+                ref={tvPanelRef}
                 className="w-full overflow-hidden my-8"
                 style={{
                   background: 'var(--color-surface)',
@@ -1705,6 +1712,7 @@ function CreateInvitationModal({
                   }}
                 />
 
+                <TVModalContext.Provider value={isTV}>
                 <div className="p-8">
                   <AnimatePresence mode="wait">
                     {!showSuccess ? (
@@ -1964,6 +1972,7 @@ function CreateInvitationModal({
                     )}
                   </AnimatePresence>
                 </div>
+                </TVModalContext.Provider>
               </DialogPanel>
             </motion.div>
           </div>
