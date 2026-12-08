@@ -28,7 +28,7 @@
 // this rename and isn't worth a migration for a column that's always been
 // "whatever this session's stable identity string is", not literally a URL).
 
-const { searchCinemetaPosterByTitle } = require('./libraryHelpers')
+const { searchCinemetaPosterByTitle, resolveSinglePoster } = require('./libraryHelpers')
 const { sendSessionStartNotification } = require('./sessionTracker')
 const { notifyPushForType } = require('./pushNotifications')
 
@@ -592,7 +592,7 @@ function parseForPosterLookup(displayName) {
 // confident match also yields a real IMDb id (metadataItemId), which
 // improves cross-pipeline history dedup with native tracking. No match =
 // no poster, never a wrong one.
-async function attemptPosterLookup(prisma, rowId, displayName) {
+async function attemptPosterLookup(prisma, rowId, displayName, accountId = null) {
   try {
     const parsed = parseForPosterLookup(displayName)
     if (!parsed || !parsed.searchTitle) {
@@ -627,6 +627,24 @@ async function attemptPosterLookup(prisma, rowId, displayName) {
       result = await searchCinemetaPosterByTitle(candidate, parsed.year, parsed.type)
         || await searchCinemetaPosterByTitle(candidate, parsed.year, otherType)
       if (result) break
+    }
+    // A name in another language ("Dexter  Vzkříšení S02E06") is unknown to
+    // Cinemeta; TMDb knows the translated names (utils/localizedTitle.js).
+    // Same correct-or-nothing bar, and only with the account's own key.
+    if (!result && accountId && !isOpaqueStreamName(String(displayName).trim())) {
+      const tmdbKey = await require('./listImport').resolveTmdbKeyForAccount(prisma, accountId).catch(() => null)
+      if (tmdbKey) {
+        const { findByLocalizedName } = require('./localizedTitle')
+        for (const candidate of akas.length > 1 ? [parsed.searchTitle, ...akas] : [parsed.searchTitle]) {
+          const found = await findByLocalizedName(candidate, parsed.year, parsed.type, tmdbKey)
+            || await findByLocalizedName(candidate, parsed.year, otherType, tmdbKey)
+          if (!found) continue
+          const poster = await resolveSinglePoster(found.imdbId, found.type, null).catch(() => null)
+          const name = await require('./titleNames').lookupName(found.imdbId, found.type).catch(() => null)
+          result = { poster: poster || null, id: found.imdbId, type: found.type, name: name || found.name }
+          break
+        }
+      }
     }
     const updatedRow = await prisma.proxyStreamSession.update({
       where: { id: rowId },
@@ -689,7 +707,7 @@ async function retryMissingPosters(prisma, accountId) {
       await prisma.proxyStreamSession.update({ where: { id: row.id }, data: { displayName: reread } })
       name = reread
     }
-    await attemptPosterLookup(prisma, row.id, name)
+    await attemptPosterLookup(prisma, row.id, name, accountId)
   }
 }
 
@@ -1104,7 +1122,7 @@ async function pollOnce(prisma, accountId, config) {
       // Strict poster lookup once per stream (cached via metadataMatchedAt),
       // not on every 30s poll while it stays active.
       if (!row.metadataMatchedAt) {
-        await attemptPosterLookup(prisma, row.id, displayName)
+        await attemptPosterLookup(prisma, row.id, displayName, accountId)
       }
 
       // "Started watching" the poll a connection first shows it is playing -
