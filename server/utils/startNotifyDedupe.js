@@ -32,6 +32,16 @@ function hasClaim(accountId, userId, itemId) {
 }
 
 /**
+ * What a "started watching" adds after a show's name: " S2E6 - Panic Attack",
+ * or " S2E6" with no episode name, or nothing for a film. Every pipeline that
+ * announces a start words it this way.
+ */
+function episodeSuffix({ itemType, season, episode, episodeName }) {
+  if (itemType !== 'series' || season == null || episode == null) return ''
+  return ` S${season}E${episode}${episodeName ? ` - ${episodeName}` : ''}`
+}
+
+/**
  * The "started watching" for a viewing a live pipeline saw begin: Discord,
  * phone push and the watch.started automation trigger, once per viewing.
  * `viewing` names the title already: { itemId, itemType, videoId, season,
@@ -51,9 +61,7 @@ async function announceViewingStart(prisma, user, viewing) {
   // Another pipeline may already have announced this same viewing.
   if (!claimStart(accountId, user.id, viewing.itemId)) return
 
-  const episodeTag = viewing.itemType === 'series' && viewing.season != null && viewing.episode != null
-    ? ` S${viewing.season}E${viewing.episode}${episodeName ? ` - ${episodeName}` : ''}`
-    : ''
+  const episodeTag = episodeSuffix({ ...viewing, episodeName })
   const webhookUrl = user.discordWebhookUrl || cfg.webhookUrl || null
   if (webhookUrl) {
     const { sendSessionStartNotification } = require('./sessionTracker')
@@ -87,4 +95,4 @@ async function announceViewingStart(prisma, user, viewing) {
   }).catch(() => {})
 }
 
-module.exports = { claimStart, hasClaim, announceViewingStart, WINDOW_MS, forgetClaimsForTests: () => claims.clear() }
+module.exports = { claimStart, hasClaim, announceViewingStart, episodeSuffix, WINDOW_MS, forgetClaimsForTests: () => claims.clear() }

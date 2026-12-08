@@ -52,6 +52,7 @@
 
 const { createNotification } = require('./notificationStore')
 const { APOSTROPHES } = require('./titleMatch')
+const { episodeMarker } = require('./proxyTitle')
 
 const WINDOW_MS = 3 * 24 * 60 * 60 * 1000 // 3 days: how far back we look at proxy activity
 const STABILIZE_MS = 30 * 60 * 1000 // ignore titles still/just streaming - give them time to land natively
@@ -62,12 +63,6 @@ const SAME_VIEWING_GAP_MS = 10 * 60 * 1000 // connections closer than this are o
 // more than before.
 const RECORDED_BEFORE_MS = 30 * 60 * 1000
 const RECORDED_AFTER_MS = 3 * 60 * 60 * 1000
-
-// Season and episode from a stream's name ("... S02E06 ..."), or null.
-function episodeMarker(name) {
-  const m = /\bS(\d{1,2})E(\d{1,3})\b/i.exec(String(name || ''))
-  return m ? { season: Number(m[1]), episode: Number(m[2]) } : null
-}
 
 // The longest viewing among [start, end] spans: spans that overlap or sit
 // within SAME_VIEWING_GAP_MS of each other are one viewing (a player opens
