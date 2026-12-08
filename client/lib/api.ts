@@ -4,6 +4,8 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
 
 import type { HistoryImportFileResult } from './user-api';
+import type { PushTestResult } from '@/lib/pushDevices';
+import { loginUrlFor } from './safeNextPath';
 
 // One entry in a cast member's filmography, as /api/discover/person returns it.
 /** One of a person's SlickTrax rows - see server/routes/traxAddon.js orderedTraxRows. */
@@ -79,6 +81,62 @@ interface FetchOptions extends RequestInit {
   // needs: a 401 stays an answer for the caller and never clears the sign-in
   // or sends anyone to the login page.
   quiet401?: boolean;
+}
+
+// A read that fails because the connection blipped, or because the server is
+// restarting for an update, quietly tries again before it is called a failure.
+// Reads only (GET/HEAD): nothing that changes anything is ever sent twice.
+const READ_RETRY_DELAYS_MS = [1000, 3000];
+
+/** The reverse proxy's own answer while a container is being recreated: plain text, not SlickSync's JSON. */
+async function isProxyNotFound(response: Response): Promise<boolean> {
+  if (response.status !== 404) return false;
+  const type = response.headers.get('content-type') || '';
+  if (type.includes('json') || type.includes('html')) return false;
+  try {
+    return (await response.clone().text()).trim().toLowerCase() === '404 page not found';
+  } catch {
+    return false;
+  }
+}
+
+/** A wait that ends early, and says so, when the caller aborts. */
+function waitOrAbort(ms: number, signal?: AbortSignal | null): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(false);
+    const done = (ok: boolean) => { clearTimeout(t); signal?.removeEventListener('abort', onAbort); resolve(ok); };
+    const onAbort = () => done(false);
+    const t = setTimeout(() => done(true), ms);
+    signal?.addEventListener('abort', onAbort);
+  });
+}
+
+async function fetchWithReadRetry(url: string, init: RequestInit, method: string): Promise<Response> {
+  if (method !== 'GET' && method !== 'HEAD') return fetch(url, init);
+  const signal = init.signal;
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt >= READ_RETRY_DELAYS_MS.length;
+    let response: Response | null = null;
+    let failure: unknown = null;
+    try {
+      response = await fetch(url, init);
+    } catch (err) {
+      failure = err;
+    }
+    if (response) {
+      const blip = response.status === 502 || response.status === 503 || response.status === 504 || (await isProxyNotFound(response));
+      if (!blip || last) return response;
+    } else {
+      // A caller's own abort, a browser that says it is offline (the offline strip
+      // handles that), or the last try: the failure is the answer.
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (last || signal?.aborted || offline || (failure as { name?: string })?.name === 'AbortError') throw failure;
+    }
+    if (!(await waitOrAbort(READ_RETRY_DELAYS_MS[attempt], signal))) {
+      if (response) return response;
+      throw failure;
+    }
+  }
 }
 
 // Helper to get CSRF token from cookies (for non-GET requests)
@@ -377,12 +435,12 @@ class ApiClient {
     }
 
     try {
-      const response = await fetch(`${API_BASE}${endpoint}`, {
+      const response = await fetchWithReadRetry(`${API_BASE}${endpoint}`, {
         cache: 'no-store',
         credentials: 'include',
         ...options,
         headers,
-      });
+      }, method);
 
       if (!response.ok) {
         let errorData: any;
@@ -440,8 +498,11 @@ class ApiClient {
 
           if (!isAuthEndpoint) {
             this.clearToken();
-            const isUserRoute = window.location.pathname.startsWith('/user') || window.location.pathname.startsWith('/invite');
-            window.location.href = `/login?mode=${isUserRoute ? 'user' : 'admin'}`;
+            // The member area is /user and what is under it - not /users, which is the admin's people page.
+            const path = window.location.pathname;
+            const isUserRoute = path === '/user' || path.startsWith('/user/') || path.startsWith('/invite');
+            // Carries the page they were on, so signing in again lands back on it.
+            window.location.href = loginUrlFor(isUserRoute ? 'user' : 'admin');
           }
         }
 
@@ -601,6 +662,11 @@ class ApiClient {
   // Users
   async getUsers() {
     return this.fetch<User[]>('/users');
+  }
+
+  /** Just what the Dashboard's Needs you tiles read (see NeedsYouAnswer). */
+  async getNeedsYou() {
+    return this.fetch<NeedsYouAnswer>('/users/needs');
   }
 
   async getUser(id: string) {
@@ -1442,6 +1508,7 @@ class ApiClient {
       // Backend expects membershipDurationDays, not membershipDuration
       membershipDurationDays: data.membershipDuration ?? null,
       syncOnJoin: data.syncOnJoin ?? false,
+      autoApprove: data.autoApprove ?? false,
       jellyfinServerKey: data.jellyfinServerKey || null,
     };
     const result = await this.fetch<any>('/invitations', {
@@ -1462,6 +1529,7 @@ class ApiClient {
     if (data.expiresAt !== undefined) payload.expiresAt = data.expiresAt || null;
     if (data.membershipDuration !== undefined) payload.membershipDurationDays = data.membershipDuration ?? null;
     if (data.syncOnJoin !== undefined) payload.syncOnJoin = data.syncOnJoin;
+    if (data.autoApprove !== undefined) payload.autoApprove = data.autoApprove;
     if (data.jellyfinServerKey !== undefined) payload.jellyfinServerKey = data.jellyfinServerKey || null;
 
     return this.fetch<Invitation>(`/invitations/${id}`, {
@@ -1943,6 +2011,11 @@ class ApiClient {
     return this.fetch<{ success: boolean }>(`/push/devices/${id}`, { method: 'DELETE' });
   }
 
+  /** A real test push to every device on the account, answered device by device. */
+  async sendTestPush() {
+    return this.fetch<{ results: PushTestResult[] }>('/push/test', { method: 'POST' });
+  }
+
   async repairAddons() {
     return this.fetch<{ inspected: number; updated: number }>('/settings/repair-addons', {
       method: 'POST',
@@ -2135,7 +2208,7 @@ class ApiClient {
   }
 
   async reloadAllAddons() {
-    return this.fetch<{ reloaded: number }>('/addons/reload-all', { method: 'POST' });
+    return this.fetch<ReloadAllResult>('/addons/reload-all', { method: 'POST' });
   }
 
   // Import/Export
@@ -3072,6 +3145,11 @@ class ApiClient {
   async getVaultEntries(category?: string) {
     const qs = category ? `?category=${encodeURIComponent(category)}` : '';
     return this.fetch<VaultListResponse>(`/vault${qs}`);
+  }
+
+  /** Keys an addon's settings can take: name, kind and the last four characters only. */
+  async getVaultKeyPicker() {
+    return this.fetch<{ entries: VaultPickerKey[] }>('/vault/key-picker');
   }
 
   async getVaultEntry(id: string) {
@@ -4601,6 +4679,29 @@ export type VaultTestType = 'manual' | 'generic_http' | 'real_debrid' | 'torbox'
   // A playlist address, a real usenet sign-in, a Jellyfin (or AIOStreams app) sign-in, an AIOStreams configuration, and the four metadata keys SlickSync can ask about.
   | 'm3u_playlist' | 'nntp_auth' | 'jellyfin_auth' | 'aiostreams_config' | 'tmdb_key' | 'omdb_key' | 'mdblist_key' | 'rpdb_key';
 
+/** One row of GET /vault/key-picker (never the key itself). */
+export interface VaultPickerKey {
+  id: string;
+  name: string;
+  category: VaultCategory;
+  provider?: string | null;
+  testType?: string | null;
+  tail: string;
+}
+
+/** POST /addons/reload-all: one result per addon that was reloaded (switched-off ones are only counted). */
+export interface ReloadAllResult {
+  reloaded: number;
+  failed: number;
+  changed: number;
+  /** Switched-off addons, left alone. */
+  skipped: number;
+  total: number;
+  /** Groups carrying a changed addon were synced (once, after the reply). */
+  synced: boolean;
+  results: { name: string; ok: boolean; changed: boolean; gained: string[]; lost: string[]; reason?: string }[];
+}
+
 export interface VaultEntry {
   id: string;
   name: string;
@@ -4777,6 +4878,18 @@ export interface CreateAddonData {
   manifestData?: any; // Optional pre-fetched manifest data
 }
 
+/** GET /users/needs: the Needs you tiles' whole input. The Vault rules stay in lib/vaultStatus.ts (judgeEntry). */
+export interface NeedsYouAnswer {
+  /** Every person's app, for the Now Playing banners. */
+  people: { id: string; providerType: string }[];
+  /** People whose sign-in stopped. */
+  failing: { id: string; username: string; email: string; providerType: string; providerConnectionError: string; colorIndex?: number | null; avatarUrl?: string | null; useGravatar?: boolean }[];
+  /** Join requests still waiting for an answer. */
+  requests: { id: string; invitationId: string; username: string; email: string; status: 'pending'; createdAt: string; groupName: string | null }[];
+  /** Active Vault entries, with the fields judgeEntry reads. */
+  vault: Pick<VaultEntry, 'id' | 'name' | 'category' | 'costCycle' | 'expiresAt' | 'autoRenew' | 'snoozedUntil' | 'notifyDaysBefore' | 'lastCheckStatus' | 'lastCheckMessage' | 'isActive' | 'testType'>[];
+}
+
 export interface Invitation {
   id: string;
   // Backend currently returns inviteCode + various legacy fields; keep this flexible
@@ -4792,6 +4905,8 @@ export interface Invitation {
   membershipDuration?: number | null;
   membershipDurationDays?: number | null;
   syncOnJoin: boolean;
+  /** Approves a sign-in at once; the server only allows it with a use limit or an end date. */
+  autoApprove?: boolean;
   createdAt: string;
   isActive?: boolean;
   requests?: InviteRequest[];
@@ -4805,6 +4920,7 @@ export interface CreateInvitationData {
   expiresAt?: string;
   membershipDuration?: number;
   syncOnJoin?: boolean;
+  autoApprove?: boolean;
   /** A real Jellyfin server whose account this invitation makes; null for none. */
   jellyfinServerKey?: string | null;
 }
@@ -4963,6 +5079,12 @@ export interface SyncSettings {
    * watchdog rolls back automatically on a failed health check. */
   autoUpdateEnabled?: boolean;
   autoUpdateHour?: number;
+  /** The zone autoUpdateHour is read in (IANA name); null = the server's clock. Read-only. */
+  autoUpdateTimezone?: string | null;
+  /** What the last nightly look did, for the card's one status line. Read-only. */
+  autoUpdateStatus?: { kind: 'updated' | 'skipped' | 'held' | 'upToDate' | 'failed'; line: string | null; at: string | null; version: string | null; heldNights: number } | null;
+  /** On by default: the watchdog restarts the app when it freezes or stops. */
+  autoRestartEnabled?: boolean;
   /** Key Pool, opt-in: spread requests toward the pool key with the most
    * remaining quota (providers that report usage only - MDBList today). */
   keyPoolQuotaWeighting?: boolean;

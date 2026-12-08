@@ -25,6 +25,7 @@ import { toast } from '@/components/ui/Toast';
 import { api, Invitation, Group } from '@/lib/api';
 import { InviteJellyfinAccountPicker } from '@/components/jellyfin/InviteJellyfinAccountPicker';
 import { EditInvitationForm } from '@/components/invitations/EditInvitationForm';
+import { autoApproveNote } from '@/lib/inviteAutoApprove';
 import { displayEmail } from '@/lib/providers';
 import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { useDefaultViewMode } from '@/lib/viewMode';
@@ -70,6 +71,8 @@ interface InvitationDisplay {
   uses: number;
   expiresAt?: string;
   syncOnJoin: boolean;
+  /** Approves a sign-in at once; needs a use limit or an end date. */
+  autoApprove?: boolean;
   membershipDuration?: number;
   createdAt: string;
   isActive?: boolean;
@@ -241,6 +244,7 @@ export default function InvitationsPage() {
         uses,
         expiresAt: inv.expiresAt || undefined,
         syncOnJoin: inv.syncOnJoin === true,
+        autoApprove: inv.autoApprove === true,
         membershipDuration,
         createdAt: inv.createdAt || new Date().toISOString(),
         isActive: inv.isActive !== false,
@@ -304,6 +308,7 @@ export default function InvitationsPage() {
       uses: i.uses,
       maxUses: i.maxUses,
       expiresAt: i.expiresAt,
+      autoApprove: i.autoApprove,
       isActive: i.isActive !== false,
     }));
   }, [invitationsDisplay, groups]);
@@ -1137,6 +1142,7 @@ function InvitationCard({
           <div className="px-6 py-4 flex items-center justify-between border-t border-default">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
               {[
+                invitation.autoApprove && 'Lets people straight in',
                 invitation.syncOnJoin && 'Auto-sync',
                 invitation.jellyfinServerKey && 'Makes a Jellyfin account',
                 invitation.expiresAt
@@ -1561,6 +1567,7 @@ function CreateInvitationModal({
     expiresAt: '',
     membershipDuration: '',
     syncOnJoin: true,
+    autoApprove: false,
   });
   const [jellyfinServerKey, setJellyfinServerKey] = useState<string | null>(null);
   const [useCustomExpiration, setUseCustomExpiration] = useState(false);
@@ -1587,7 +1594,7 @@ function CreateInvitationModal({
   const startOver = () => {
     dropDraft(INVITE_DRAFT);
     setRestored(false);
-    setFormData({ name: '', groupId: '', maxUses: '', expiresAt: '', membershipDuration: '', syncOnJoin: true });
+    setFormData({ name: '', groupId: '', maxUses: '', expiresAt: '', membershipDuration: '', syncOnJoin: true, autoApprove: false });
     setUseCustomExpiration(false);
     setSelectedPreset(null);
   };
@@ -1603,6 +1610,7 @@ function CreateInvitationModal({
           expiresAt: '',
           membershipDuration: '',
           syncOnJoin: true,
+          autoApprove: false,
         });
         setJellyfinServerKey(null);
         setUseCustomExpiration(false);
@@ -1624,6 +1632,8 @@ function CreateInvitationModal({
     setFormData({ ...formData, membershipDuration: days === 0 ? '' : days.toString() });
   };
 
+  const autoApproveNeedsLimit = formData.autoApprove && !(parseInt(formData.maxUses) > 0) && !formData.expiresAt;
+
   const handleSubmit = async () => {
     setIsLoading(true);
     try {
@@ -1636,6 +1646,7 @@ function CreateInvitationModal({
         expiresAt: formData.expiresAt || undefined,
         membershipDuration: formData.membershipDuration ? parseInt(formData.membershipDuration) : undefined,
         syncOnJoin: formData.syncOnJoin,
+        autoApprove: formData.autoApprove,
         jellyfinServerKey,
       });
       dropDraft(INVITE_DRAFT);
@@ -1867,6 +1878,35 @@ function CreateInvitationModal({
                             </div>
                           </motion.button>
 
+                          {/* Let people in right away */}
+                          <motion.button
+                            type="button"
+                            whileHover={{ scale: 1.01 }}
+                            whileTap={{ scale: 0.99 }}
+                            onClick={() => setFormData({ ...formData, autoApprove: !formData.autoApprove })}
+                            className={`w-full flex items-center gap-3 p-4 rounded-xl transition-all cursor-pointer ${formData.autoApprove ? 'opt-row-on' : 'opt-row-off'}`}
+                          >
+                            <div
+                              className={`w-5 h-5 rounded-md flex items-center justify-center transition-all ${formData.autoApprove ? 'opt-box-on' : 'opt-box-off'}`}
+                            >
+                              {formData.autoApprove && <CheckIcon className="w-3 h-3 text-white" />}
+                            </div>
+                            <div className="text-left">
+                              <p className="font-medium" style={{ color: 'var(--color-text)' }}>Let people in right away</p>
+                              <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                                No Approve needed: they get their group and end date as soon as they sign in
+                              </p>
+                            </div>
+                          </motion.button>
+                          {formData.autoApprove && (() => {
+                            const note = autoApproveNote(parseInt(formData.maxUses) || undefined, formData.expiresAt || undefined);
+                            return (
+                              <p className="text-xs px-1 -mt-1" style={{ color: note.warn ? 'var(--color-warning,#f59e0b)' : 'var(--color-text-muted)' }}>
+                                {note.text}
+                              </p>
+                            );
+                          })()}
+
                           <InviteJellyfinAccountPicker value={jellyfinServerKey} onChange={setJellyfinServerKey} />
                         </div>
 
@@ -1888,6 +1928,8 @@ function CreateInvitationModal({
                             className="flex-1"
                             onClick={handleSubmit}
                             isLoading={isLoading}
+                            disabled={autoApproveNeedsLimit}
+                            data-save-window=""
                           >
                             Generate Invite
                           </Button>
@@ -1986,7 +2028,7 @@ function DuplicateInvitationForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-6" data-save-window="">
       <div className="p-4 rounded-xl bg-subtle border border-default">
         <p className="text-sm text-muted mb-1">Based on</p>
         <code className="text-lg font-mono text-primary">{invitation.code}</code>

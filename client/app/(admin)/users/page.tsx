@@ -52,6 +52,9 @@ import { CardsSkeleton } from '@/components/ui/Skeleton';
 import { ResetSaved } from '@/components/ui/ResetSaved';
 import { SyncAllPreview, type SyncAllPerson } from '@/components/ui/SyncAllPreview';
 import { GroupPickPopup } from '@/components/ui/GroupPickPopup';
+import { MembershipBulkPopup } from '@/components/ui/MembershipBulkPopup';
+import { SortPill } from '@/components/ui/SortPill';
+import { PEOPLE_SORTS, sortPeople, type PeopleSort } from '@/lib/peopleSort';
 import { useArriveOnce, useWarmOnRest } from '@/lib/hooks/useListTouches';
 import { V2SelectButton } from '@/components/v2/V2Bits';
 import { ArrangeBar, ArrangeButton, HiddenTray } from '@/components/ui/Arrange';
@@ -76,6 +79,7 @@ import {
   UserGroupIcon,
   PuzzlePieceIcon,
   MinusIcon,
+  CalendarDaysIcon,
   ExclamationTriangleIcon,
   Bars3Icon,
 } from '@heroicons/react/24/outline';
@@ -308,12 +312,20 @@ export default function UsersPage() {
       default: return true;
     }
   };
-  const filteredUsers = usersDisplay.filter(user =>
+  // The Sort pill: only what is shown changes, never the saved (arranged)
+  // order in `users`. Not kept: the page opens on Your order each time.
+  const [peopleSort, setPeopleSortState] = useState<PeopleSort>('order');
+  const setPeopleSort = (key: string) => setPeopleSortState(key as PeopleSort);
+  const sortFacts = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const filteredUsers = sortPeople(usersDisplay.filter(user =>
     matchesFilter(user) && (
       (user.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (user.email || '').toLowerCase().includes(searchQuery.toLowerCase())
     )
-  );
+  ), peopleSort, (u) => {
+    const raw = sortFacts.get(u.id);
+    return { name: u.name, lastActive: raw?.lastActive, expiresAt: raw?.expiresAt, createdAt: raw?.createdAt };
+  });
 
   // Nebula's stat row - real counts from the same usersDisplay data the
   // grid/table already render, not a new fetch.
@@ -384,6 +396,8 @@ export default function UsersPage() {
       const overKey = String(over.id);
       // Within one list: the cards land where they were shown while dragging.
       if (active.data.current?.sortable?.containerId === over.data.current?.sortable?.containerId) {
+        // Sorted by the pill: the cards are not in the saved order, so a drop must not rewrite it.
+        if (peopleSort !== 'order') return;
         const items = pinnedItems((active.data.current?.sortable?.items ?? []).map(String));
         const next = pinnedMove(items, activeKey, overKey);
         if (!next) return;
@@ -430,7 +444,7 @@ export default function UsersPage() {
       }
     };
     return registerDragEndHandler(handleDragEnd);
-  }, [pinnedItems, setPinOrder, users, filteredUsers, registerDragEndHandler, v2, v2Groups, v2GroupKeyOf]);
+  }, [pinnedItems, setPinOrder, users, filteredUsers, registerDragEndHandler, v2, v2Groups, v2GroupKeyOf, peopleSort]);
 
   const watchingTitles = useMemo(() => {
     const m = new Map<string, string>();
@@ -678,6 +692,33 @@ export default function UsersPage() {
       setGroupBusy(false);
     }
   }, [usersDisplay, selectedIds, groupIdsOf, groupMoveToast, reloadPeople]);
+
+  // Membership, for the people picked: the same end date Edit User Details
+  // writes (expiresAt), one person at a time through the same route. Lifetime clears it.
+  const membershipBox = useRef<HTMLButtonElement>(null);
+  const [membershipOpen, setMembershipOpen] = useState(false);
+  const [membershipBusy, setMembershipBusy] = useState(false);
+  const handleSetMembership = useCallback(async (endsAt: Date | null) => {
+    setMembershipOpen(false);
+    setMembershipBusy(true);
+    let done = 0;
+    let failed = 0;
+    try {
+      for (const id of selectedIds) {
+        try {
+          await api.updateUser(id, { expiresAt: endsAt ? endsAt.toISOString() : null });
+          done++;
+        } catch { failed++; }
+      }
+      const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
+      if (failed === 0) toast.success(`Membership set for ${people(done)}`);
+      else if (done === 0) toast.error('Couldn’t set the membership');
+      else toast.error(`Membership set for ${people(done)}`, { line: `${people(failed)} could not be changed` });
+    } finally {
+      await reloadPeople();
+      setMembershipBusy(false);
+    }
+  }, [selectedIds, reloadPeople]);
 
   // Delete single user (from quick action menu)
   const handleDeleteSingle = useCallback(async () => {
@@ -944,7 +985,13 @@ export default function UsersPage() {
                 Add
               </Button>
             );
-            return isTV ? <TVFocusable onEnterPress={() => setIsCreateModalOpen(true)}>{btn}</TVFocusable> : btn;
+            const add = isTV ? <TVFocusable onEnterPress={() => setIsCreateModalOpen(true)}>{btn}</TVFocusable> : btn;
+            return (
+              <div className="flex items-center gap-2">
+                <SortPill options={PEOPLE_SORTS} value={peopleSort} onChange={setPeopleSort} phone="icon" tv={isTV} />
+                {add}
+              </div>
+            );
           })()}
           rightActions={<ResetSaved ids={['users']} atDefault={peopleFilter === 'all'} onReset={() => setPeopleFilter('all')} />}
         />
@@ -1286,8 +1333,8 @@ export default function UsersPage() {
       {!isLoading && extrasReady && nuvioLogins.length > 0 && (
         <div className="mt-6 flex flex-col gap-4">
           {nuvioLogins.map((login) => (
-            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All.
-            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles">
+            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All, Down off its bottom to the next card.
+            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles" downOut>
               <ProfilesCard
                 userId={login.anchorId}
                 loginLabel={nuvioLogins.length > 1 ? login.label : null}
@@ -1304,8 +1351,8 @@ export default function UsersPage() {
       {!isLoading && extrasReady && stremioLogins.length > 0 && (
         <div className="mt-6 flex flex-col gap-4">
           {stremioLogins.map((login) => (
-            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All.
-            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles">
+            // TV: the whole card is one remote area (its fold, its button, each profile); Back goes to Sync All, Down off its bottom to the next card.
+            <TVControlZone key={login.anchorId} enabled={isTV} focusKey={`profiles-${login.anchorId}`} backKey={USERS_SYNC_ALL_TV} memoryKey="profiles" downOut>
               <ProfilesCard
                 userId={login.anchorId}
                 loginLabel={stremioLogins.length > 1 ? login.label : null}
@@ -1322,15 +1369,18 @@ export default function UsersPage() {
           A card only shows when there is a household - see HouseholdCard. */}
       {!isLoading && extrasReady && householdOwners.length > 0 && (
         <div className="mt-4">
-          <HouseholdsCard
-            owners={householdOwners.map((owner) => ({
-              id: owner.id,
-              name: (owner as { username?: string }).username || owner.name || 'This person',
-              kindLabel: owner.jellyfinServerLabel || (owner.jellyfinServerKind === 'aiometadata' ? 'AIOMetadata' : 'AIOStreams'),
-            }))}
-            onPeopleChanged={refreshUsersQuietly}
-            limits={limits}
-          />
+          {/* TV: the whole card is one remote area (its fold, each person's tiles); Back goes to Sync All. */}
+          <TVControlZone enabled={isTV} focusKey="households" backKey={USERS_SYNC_ALL_TV} memoryKey="households">
+            <HouseholdsCard
+              owners={householdOwners.map((owner) => ({
+                id: owner.id,
+                name: (owner as { username?: string }).username || owner.name || 'This person',
+                kindLabel: owner.jellyfinServerLabel || (owner.jellyfinServerKind === 'aiometadata' ? 'AIOMetadata' : 'AIOStreams'),
+              }))}
+              onPeopleChanged={refreshUsersQuietly}
+              limits={limits}
+            />
+          </TVControlZone>
         </div>
       )}
       </div>
@@ -1343,7 +1393,7 @@ export default function UsersPage() {
             initial={{ opacity: 0, y: 100 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 100 }}
-            className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-24px)]"
+            className="fixed bottom-8 left-0 right-0 mx-auto w-fit z-50 max-w-[calc(100vw-24px)]"
           >
             <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 sm:px-6 py-3 sm:py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl">
               <div className="flex items-center gap-2 pr-4 border-r border-default">
@@ -1385,6 +1435,18 @@ export default function UsersPage() {
                   Remove from group
                 </Button>
                 <Button
+                  ref={membershipBox}
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<CalendarDaysIcon className="w-4 h-4" />}
+                  onClick={() => setMembershipOpen((open) => !open)}
+                  disabled={membershipBusy}
+                  aria-haspopup="menu"
+                  aria-expanded={membershipOpen}
+                >
+                  Membership
+                </Button>
+                <Button
                   variant="danger"
                   size="sm"
                   leftIcon={<TrashIcon className="w-4 h-4" />}
@@ -1412,6 +1474,13 @@ export default function UsersPage() {
           groups={groups.map((g) => ({ id: g.id, name: g.name }))}
           onPick={handleAddToGroup}
           onClose={() => setGroupPickOpen(false)}
+        />
+      )}
+      {membershipOpen && hasSelection && (
+        <MembershipBulkPopup
+          anchorRef={membershipBox}
+          onPick={handleSetMembership}
+          onClose={() => setMembershipOpen(false)}
         />
       )}
       {syncAllPreviewOpen && (

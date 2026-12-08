@@ -22,7 +22,8 @@ import { TaskCategoryTiles, taskTileTVKey } from '@/components/tasks/TaskCategor
 import { usePageArrangement, usePageDesign } from '@/lib/arrange';
 import { ArrangeBar, ArrangeButton, ArrangePanel, HiddenTray } from '@/components/ui/Arrange';
 import { TasksV2, TASK_SECTIONS } from '@/components/v2/TasksV2';
-import { api, User, Group, AddonSnapshot, BackupFile, DisasterRecoveryKit } from '@/lib/api';
+import { api, User, Group, AddonSnapshot, BackupFile, DisasterRecoveryKit, type ReloadAllResult } from '@/lib/api';
+import { ReloadAllPopup, showReloadAllToast } from '@/components/addons/ReloadAllPopup';
 import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { toast } from '@/components/ui/Toast';
 import {
@@ -195,6 +196,9 @@ export default function TasksPage() {
   const [importingConfig, setImportingConfig] = useState(false);
   const [isDraggingConfig, setIsDraggingConfig] = useState(false);
   const [reloadingAddons, setReloadingAddons] = useState(false);
+  // Where Reload All's popup opens: the button that was pressed (either design).
+  const reloadAnchorRef = useRef<HTMLElement | null>(null);
+  const [reloadResult, setReloadResult] = useState<ReloadAllResult | null>(null);
   const [repairingAddons, setRepairingAddons] = useState(false);
   const [resettingConfig, setResettingConfig] = useState(false);
   const [isBackupRunning, setIsBackupRunning] = useState(false);
@@ -630,11 +634,17 @@ export default function TasksPage() {
     }
   };
 
-  const handleReloadAllAddons = async () => {
+  // The button's own press event says which button to open the popup under
+  // (Classic and v2 draw different buttons); without one it is the toast only.
+  const handleReloadAllAddons = async (e?: unknown) => {
+    const pressed = (e as { currentTarget?: unknown } | undefined)?.currentTarget;
+    reloadAnchorRef.current = pressed instanceof HTMLElement ? pressed : null;
     setReloadingAddons(true);
+    setReloadResult(null);
     try {
       const result = await api.reloadAllAddons();
-       toast.success(`Reloaded ${result.reloaded} addon${result.reloaded !== 1 ? 's' : ''}`);
+      showReloadAllToast(result);
+      if (result.total > 0 && reloadAnchorRef.current?.isConnected) setReloadResult(result);
     } catch (e: any) {
       toast.error(e.message || 'Failed to reload addons');
     } finally {
@@ -1203,6 +1213,7 @@ export default function TasksPage() {
 
   return (
     <Wrapper>
+      {reloadResult && <ReloadAllPopup anchorRef={reloadAnchorRef} result={reloadResult} onClose={() => setReloadResult(null)} />}
       {layoutMode !== 'nebula' && (
         <Header
           title="Tasks"

@@ -20,7 +20,10 @@ const STOP_RATIO = 0.97
 const found = new Map() // key -> { at, runtimeMs, episodeTitle }
 const looking = new Map() // key -> the lookup under way
 
-const keyOf = (item, videoId) => `${item.id}|${item.type || ''}|${videoId || ''}`
+// A card with a season and episode but no videoId (a live proxy stream) is
+// keyed by its episode too: keyed by the show, the next episode would be
+// given the one before's name.
+const keyOf = (item, videoId) => `${item.id}|${item.type || ''}|${videoId || (item.season != null && item.episode != null ? `${item.season}:${item.episode}` : '')}`
 
 function lookUp(item, videoId, fetchMetadata) {
   const key = keyOf(item, videoId)

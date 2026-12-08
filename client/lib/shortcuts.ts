@@ -17,5 +17,6 @@ export const SHORTCUTS: { what: string; keys: string[]; list?: true }[] = [
   { what: 'This list', keys: ['?'], list: true },
   { what: 'Search this page', keys: ['/'] },
   { what: 'Close a window or menu', keys: ['Esc'] },
+  { what: 'Save a window', keys: ['Ctrl', 'Enter'] },
   ...JUMPS.map((j) => ({ what: `Go to ${j.label}`, keys: ['g', j.key] })),
 ];

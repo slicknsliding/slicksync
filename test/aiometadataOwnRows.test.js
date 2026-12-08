@@ -213,7 +213,7 @@ test('refuses clearly when it cannot be done, writing nothing', async () => {
   assert.equal(w.puts, 0)
 
   w = fakeWorld(baseConfig())
-  await assert.rejects(rows.setOwnRowsVariant(prisma, decrypt, owner, { ...kidProfile, jellyfinUserId: 'nobody' }, true), /isn't a household user/)
+  await assert.rejects(rows.setOwnRowsVariant(prisma, decrypt, owner, { ...kidProfile, jellyfinUserId: 'nobody' }, true), /isn't a profile/)
   assert.equal(w.puts, 0)
 })
 

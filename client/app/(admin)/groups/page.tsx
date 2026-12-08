@@ -1,6 +1,7 @@
 'use client';
 
 import { useBackCloses } from '@/lib/hooks/useBackCloses';
+import { useKeyboardLift } from '@/lib/hooks/useKeyboardLift';
 import { FieldNeed, useFieldNeed } from '@/components/ui/FieldNeed';
 import { usePickToggle } from '@/lib/hooks/usePickToggle';
 import { LoadError, EmptyState } from '@/components/ui/LoadState';
@@ -1151,6 +1152,9 @@ function CreateGroupModal({
   onClose: () => void;
 }) {
   const [isLoading, setIsLoading] = useState(false);
+  // Windows rise above the keyboard: this window scrolls inside its own layer, so the layer is what gets cut to the room above it.
+  const liftRef = useRef<HTMLDivElement>(null);
+  useKeyboardLift(isOpen, liftRef, liftRef);
   const [name, setName] = useState('');
   // Pages and cards → Go to the field that needs fixing.
   const need = useFieldNeed<'name'>();
@@ -1236,7 +1240,7 @@ function CreateGroupModal({
             }}
           />
 
-          <div className="fixed inset-0 flex items-start justify-center p-4 overflow-y-auto">
+          <div ref={liftRef} className="fixed inset-0 flex items-start justify-center p-4 overflow-y-auto">
             <motion.div
               className="my-auto w-full flex justify-center"
               initial={{ opacity: 0, scale: 0.9, y: 20 }}
@@ -1361,6 +1365,7 @@ function CreateGroupModal({
                             className="flex-1"
                             onClick={handleSubmit}
                             isLoading={isLoading}
+                            data-save-window=""
                           >
                             Create Group
                           </Button>
@@ -1415,6 +1420,9 @@ function CloneGroupModal({
   group: GroupDisplay;
 }) {
   const [isLoading, setIsLoading] = useState(false);
+  // Windows rise above the keyboard: this window scrolls inside its own layer, so the layer is what gets cut to the room above it.
+  const liftRef = useRef<HTMLDivElement>(null);
+  useKeyboardLift(isOpen, liftRef, liftRef);
   const [name, setName] = useState(`${group.name} (Copy)`);
   // Pages and cards → Go to the field that needs fixing.
   const need = useFieldNeed<'name'>();
@@ -1482,7 +1490,7 @@ function CloneGroupModal({
             }}
           />
 
-          <div className="fixed inset-0 flex items-start justify-center p-4 overflow-y-auto">
+          <div ref={liftRef} className="fixed inset-0 flex items-start justify-center p-4 overflow-y-auto">
             <motion.div
               className="my-auto w-full flex justify-center"
               initial={{ opacity: 0, scale: 0.9, y: 20 }}

@@ -33,4 +33,23 @@ function isOpaqueStreamName(name) {
   return /\d/.test(n) || /^[0-9a-f]+$/i.test(n)
 }
 
-module.exports = { proxyDisplayTitle, isOpaqueStreamName, TITLE_PENDING_NAME }
+// Season and episode from a stream's name ("... S02E06 ..."), or null. The
+// matched show's name replaces the whole stream name, marker included, so
+// anything saying which episode reads it from here.
+function episodeMarker(name) {
+  const m = /\bS(\d{1,2})E(\d{1,3})\b/i.exec(String(name || ''))
+  return m ? { season: Number(m[1]), episode: Number(m[2]) } : null
+}
+
+/**
+ * The episode a matched show's stream plays, or null: a show matched under
+ * its own name (metadataName) whose stream name carries SxxExx. Unmatched or
+ * unnamed rows still show the stream's own name, marker and all.
+ */
+function proxyEpisode(row) {
+  if (!row?.metadataItemId || !row.metadataName || row.metadataItemType !== 'series') return null
+  const marker = episodeMarker(row.displayName || row.filename)
+  return marker ? { ...marker, videoId: `${row.metadataItemId}:${marker.season}:${marker.episode}` } : null
+}
+
+module.exports = { proxyDisplayTitle, isOpaqueStreamName, episodeMarker, proxyEpisode, TITLE_PENDING_NAME }

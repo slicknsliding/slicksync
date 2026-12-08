@@ -760,7 +760,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup })
         });
       res.json({ success: true, ...result, profiles: await describeFor(owner.id) });
     } catch (error) {
-      sendError(res, error, 'Could not add the household user');
+      sendError(res, error, 'Could not add the profile');
     }
   });
 
@@ -784,7 +784,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup })
     try {
       const found = await loadProfile(req, res);
       if (!found) return;
-      if (found.owner.jellyfinServerKind !== 'aiostreams') return res.status(400).json({ error: 'Only AIOStreams household users can be kept separate' });
+      if (found.owner.jellyfinServerKind !== 'aiostreams') return res.status(400).json({ error: 'Only AIOStreams profiles can be kept separate' });
       const personal = await require('../utils/aioHousehold').setPersonaSeparation(prisma, decrypt, found.owner, found.profile, String(req.body?.mode || ''));
       res.json({ success: true, personal, profiles: await describeFor(found.owner.id) });
     } catch (error) {
@@ -800,7 +800,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup })
     try {
       const found = await loadProfile(req, res);
       if (!found) return;
-      if (found.owner.jellyfinServerKind !== 'aiostreams') return res.status(400).json({ error: 'Only AIOStreams household users can have rows of their own' });
+      if (found.owner.jellyfinServerKind !== 'aiostreams') return res.status(400).json({ error: 'Only AIOStreams profiles can have rows of their own' });
       const on = req.body?.enabled === true;
       const rows = require('../utils/aioProfileVariants');
       await rows.saveOwnRowsChoice(prisma, found.profile.accountId, found.profile.id, on);

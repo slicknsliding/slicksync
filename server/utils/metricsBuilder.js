@@ -1394,6 +1394,11 @@ async function buildMetricsForAccount({ prisma, accountId, period = '30d', decry
   }
 
   let recentActivity = []
+  // Entries whose figure is one day's own record because the title was also
+  // watched on another day. A session cannot raise these: it holds the whole
+  // sitting, which for a film watched across midnight includes the other
+  // day's time (that day already has its own card).
+  const dayRecordEntries = new WeakSet()
   // Whether any read the feed is built from came back full. A read that
   // returns exactly its cap almost certainly had more behind it, which is
   // how the Activity page knows there is older history worth asking for
@@ -1658,6 +1663,7 @@ async function buildMetricsForAccount({ prisma, accountId, period = '30d', decry
         const otherDays = !!days && [...days.keys()].some((day) => day !== ownDay)
         if (otherDays && ownDaySeconds > 0) {
           entry.durationSeconds = ownDaySeconds
+          dayRecordEntries.add(entry)
         } else if (ownDaySeconds > (entry.durationSeconds || 0)) {
           entry.durationSeconds = ownDaySeconds
         }
@@ -1668,7 +1674,7 @@ async function buildMetricsForAccount({ prisma, accountId, period = '30d', decry
           if (day === ownDay) continue
           if (!(seconds > 0)) continue
 
-          extraDayEntries.push({
+          const extra = {
             ...entry,
             // WatchActivity stores the day only, never a time, so dateOnly
             // tells the UI to render a date and NOT invent a time that would
@@ -1688,7 +1694,9 @@ async function buildMetricsForAccount({ prisma, accountId, period = '30d', decry
             completed: null,
             rewatchCount: 0,
             debridService: undefined,
-          })
+          }
+          dayRecordEntries.add(extra)
+          extraDayEntries.push(extra)
         }
       }
     } catch (error) {
@@ -1904,7 +1912,12 @@ async function buildMetricsForAccount({ prisma, accountId, period = '30d', decry
         // sequential, non-overlapping segments - summing double-counted
         // the overlap. The longer of the two independent measurements is
         // the better estimate of actual watch time.
-        activity.durationSeconds = Math.max(activity.durationSeconds || 0, match.durationSeconds || 0)
+        // Except a card that is one day's own record (see dayRecordEntries):
+        // the session still pairs with it, so it is not shown twice, but its
+        // whole-sitting figure would add the other day's time to this day.
+        if (!dayRecordEntries.has(activity)) {
+          activity.durationSeconds = Math.max(activity.durationSeconds || 0, match.durationSeconds || 0)
+        }
         consumedSessionIds.add(match.id)
       }
     }

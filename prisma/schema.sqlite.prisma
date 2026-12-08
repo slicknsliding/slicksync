@@ -531,6 +531,7 @@ model Invitation {
   membershipDurationDays Int? // Membership duration in days, applied from user join time
   isActive               Boolean   @default(true)
   syncOnJoin             Boolean   @default(false) // Automatically sync user addons when they join
+  autoApprove            Boolean   @default(false) // Approve a sign-in at once; only allowed with a use limit or an end date
   createdAt              DateTime  @default(now())
 
   // Relationships

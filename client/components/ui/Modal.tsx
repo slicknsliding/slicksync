@@ -1,6 +1,7 @@
 'use client';
 
 import { useBackCloses } from '@/lib/hooks/useBackCloses';
+import { useKeyboardLift } from '@/lib/hooks/useKeyboardLift';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Dialog, DialogPanel, DialogTitle, Transition, TransitionChild } from '@headlessui/react';
@@ -84,6 +85,9 @@ export function Modal({ isOpen, onClose, title, ariaLabel, description, size = '
   useTVModal(isTV && isOpen && !lightweight, tvPanelRef, onClose);
   // Pages and cards → Back closes the open window.
   useBackCloses(isOpen, onClose);
+  // Pages and cards → Windows rise above the keyboard (phones).
+  const layerRef = useRef<HTMLDivElement>(null);
+  useKeyboardLift(isOpen && !lightweight, layerRef, tvPanelRef);
   // The library's own title element inside its shell; a plain heading in
   // the lightweight one, wired to the dialog by id for screen readers.
   const TitleTag: React.ElementType = lightweight ? 'h2' : DialogTitle;
@@ -219,7 +223,7 @@ export function Modal({ isOpen, onClose, title, ariaLabel, description, size = '
         </TransitionChild>
 
         {/* Modal container */}
-        <div className="fixed inset-0 flex items-center justify-center p-4">
+        <div ref={layerRef} className="fixed inset-0 flex items-center justify-center p-4">
           <TransitionChild
             as={Fragment}
             enter="ease-out duration-200"
@@ -317,6 +321,9 @@ function LightShell({ isOpen, onClose, size, titleId, ariaLabel, sheet, children
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   const tvRef = useRef(isTV);
   useEffect(() => { tvRef.current = isTV; }, [isTV]);
+  // Pages and cards → Windows rise above the keyboard (phones).
+  const layerRef = useRef<HTMLDivElement>(null);
+  useKeyboardLift(isOpen, layerRef, panelRef);
 
   // The page underneath stays where it is while this is open, still without
   // touching the page: a wheel turn or swipe that nothing here can scroll any
@@ -472,7 +479,7 @@ function LightShell({ isOpen, onClose, size, titleId, ariaLabel, sheet, children
         aria-hidden="true"
       />
       <div ref={shadowRef} className="fx-grow-shadow" aria-hidden="true" />
-      <div className={clsx('fixed inset-0 flex justify-center pointer-events-none', sheet ? 'items-end sm:items-center p-0 sm:p-4' : 'items-center p-4')}>
+      <div ref={layerRef} className={clsx('fixed inset-0 flex justify-center pointer-events-none', sheet ? 'items-end sm:items-center p-0 sm:p-4' : 'items-center p-4')}>
         <div
           ref={panelRef}
           role="dialog"

@@ -298,7 +298,7 @@ function scheduleHouseholdRefresh(prisma, decrypt, encrypt) {
         try {
           mainNames.delete(o.id)
           const n = await refreshHousehold(prisma, decrypt, encrypt, o)
-          if (n) console.log(`[JellyfinProfiles] ${n} new household user(s) for ${o.username}`)
+          if (n) console.log(`[JellyfinProfiles] ${n} new profile(s) for ${o.username}`)
         } catch (e) { console.warn(`[JellyfinProfiles] household check for ${o.username} failed:`, e?.message) }
       }
     } catch (e) { console.warn('[JellyfinProfiles] household check failed:', e?.message) } finally { refreshing = false }

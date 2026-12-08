@@ -171,6 +171,29 @@ test('mergeProxyNowPlaying: ids decide over names - a matched stream never borro
   assert.notEqual(result.find((r) => r.source === 'aiostreams-proxy').item.id, 'tt0099864')
 })
 
+test('mergeProxyNowPlaying: a matched show streamed on its own says which episode, read from the stream name', async () => {
+  const users = [{ id: 'user-1', username: 'alice', email: 'alice@example.com' }]
+  const show = makeProxyRow({ filename: 'Dexter.Vzkriseni.S02E06.mkv', displayName: 'Dexter  Vzkříšení S02E06 Panický záchvat', metadataItemId: 'tt33043892', metadataItemType: 'series', metadataName: 'Dexter: Resurrection' })
+  const card = (await mergeProxyNowPlaying(makeSplitPrisma([show], []), 'acct-1', users, [], { isConfirming: () => true })).find((r) => r.source === 'aiostreams-proxy')
+  assert.equal(card.item.name, 'Dexter: Resurrection')
+  assert.equal(card.item.season, 2)
+  assert.equal(card.item.episode, 6)
+})
+
+test('mergeProxyNowPlaying: films, unmatched streams and names without SxxExx get no episode', async () => {
+  const users = [{ id: 'user-1', username: 'alice', email: 'alice@example.com' }]
+  const cases = [
+    makeProxyRow({ displayName: 'Neségry (2026)', metadataItemId: 'tt14413964', metadataItemType: 'movie', metadataName: 'Steps' }),
+    makeProxyRow({ displayName: 'Dexter  Vzkříšení S02E06 Panický záchvat' }),
+    makeProxyRow({ displayName: 'Dexter  Vzkříšení', metadataItemId: 'tt33043892', metadataItemType: 'series', metadataName: 'Dexter: Resurrection' }),
+  ]
+  for (const row of cases) {
+    const card = (await mergeProxyNowPlaying(makeSplitPrisma([row], []), 'acct-1', users, [], { isConfirming: () => true })).find((r) => r.source === 'aiostreams-proxy')
+    assert.equal(card.item.season, null, row.displayName)
+    assert.equal(card.item.episode, null, row.displayName)
+  }
+})
+
 // --- when a live row was last reconfirmed (the cards' freshness line) --------
 
 test('mergeProxyNowPlaying: a proxy row says when the poll last reconfirmed it, apart from request cadence', async () => {

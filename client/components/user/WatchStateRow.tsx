@@ -20,7 +20,7 @@ import { copyToClipboard } from '@/lib/clipboard';
 
 const ISSUE_TEXT: Record<string, string> = {
   missing: 'SlickTrax isn’t in their AIOStreams configuration any more, or is switched off - what they watch there isn’t arriving.',
-  trackers: 'A household user’s tracker list in AIOStreams leaves SlickTrax out - add it back there.',
+  trackers: 'A profile’s tracker list in AIOStreams leaves SlickTrax out - add it back there.',
   libraries: 'SlickSync’s collections didn’t make AIOStreams’ library limit - turn on “Keep SlickSync’s collections first” below, or move “SlickSync catalogs” higher in their catalog order yourself.',
   quiet: 'Nothing has arrived from AIOStreams for a week.',
 };

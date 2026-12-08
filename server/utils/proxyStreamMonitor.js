@@ -28,14 +28,14 @@
 // this rename and isn't worth a migration for a column that's always been
 // "whatever this session's stable identity string is", not literally a URL).
 
-const { searchCinemetaPosterByTitle } = require('./libraryHelpers')
+const { searchCinemetaPosterByTitle, resolveSinglePoster } = require('./libraryHelpers')
 const { sendSessionStartNotification } = require('./sessionTracker')
 const { notifyPushForType } = require('./pushNotifications')
 
 // A connection counts as playing from its second request - see proxyPlaying.js.
 const { isPlayingConnection, isReleasedStream } = require('./proxyPlaying')
 
-const { proxyDisplayTitle, isOpaqueStreamName } = require('./proxyTitle')
+const { proxyDisplayTitle, isOpaqueStreamName, proxyEpisode } = require('./proxyTitle')
 const CHECK_INTERVAL_MS = 30 * 1000 // 30s - streams start/stop faster than the 1min library-sync interval
 
 // Overlap guard. pollOnce is async and this runs on a fixed 30s timer, so
@@ -592,7 +592,7 @@ function parseForPosterLookup(displayName) {
 // confident match also yields a real IMDb id (metadataItemId), which
 // improves cross-pipeline history dedup with native tracking. No match =
 // no poster, never a wrong one.
-async function attemptPosterLookup(prisma, rowId, displayName) {
+async function attemptPosterLookup(prisma, rowId, displayName, accountId = null) {
   try {
     const parsed = parseForPosterLookup(displayName)
     if (!parsed || !parsed.searchTitle) {
@@ -627,6 +627,24 @@ async function attemptPosterLookup(prisma, rowId, displayName) {
       result = await searchCinemetaPosterByTitle(candidate, parsed.year, parsed.type)
         || await searchCinemetaPosterByTitle(candidate, parsed.year, otherType)
       if (result) break
+    }
+    // A name in another language ("Dexter  Vzkříšení S02E06") is unknown to
+    // Cinemeta; TMDb knows the translated names (utils/localizedTitle.js).
+    // Same correct-or-nothing bar, and only with the account's own key.
+    if (!result && accountId && !isOpaqueStreamName(String(displayName).trim())) {
+      const tmdbKey = await require('./listImport').resolveTmdbKeyForAccount(prisma, accountId).catch(() => null)
+      if (tmdbKey) {
+        const { findByLocalizedName } = require('./localizedTitle')
+        for (const candidate of akas.length > 1 ? [parsed.searchTitle, ...akas] : [parsed.searchTitle]) {
+          const found = await findByLocalizedName(candidate, parsed.year, parsed.type, tmdbKey)
+            || await findByLocalizedName(candidate, parsed.year, otherType, tmdbKey)
+          if (!found) continue
+          const poster = await resolveSinglePoster(found.imdbId, found.type, null).catch(() => null)
+          const name = await require('./titleNames').lookupName(found.imdbId, found.type).catch(() => null)
+          result = { poster: poster || null, id: found.imdbId, type: found.type, name: name || found.name }
+          break
+        }
+      }
     }
     const updatedRow = await prisma.proxyStreamSession.update({
       where: { id: rowId },
@@ -689,7 +707,7 @@ async function retryMissingPosters(prisma, accountId) {
       await prisma.proxyStreamSession.update({ where: { id: row.id }, data: { displayName: reread } })
       name = reread
     }
-    await attemptPosterLookup(prisma, row.id, name)
+    await attemptPosterLookup(prisma, row.id, name, accountId)
   }
 }
 
@@ -772,7 +790,7 @@ async function maybeNotifyStart(prisma, accountId, webhookUrl, users, aiostreams
 
     const fresh = await prisma.proxyStreamSession.findUnique({
       where: { id: rowId },
-      select: { posterUrl: true, metadataItemId: true, metadataItemType: true, metadataName: true, startTime: true },
+      select: { displayName: true, posterUrl: true, metadataItemId: true, metadataItemType: true, metadataName: true, startTime: true },
     })
     // The matched title's own name where there is one - see proxyTitle.js.
     let shownName = proxyDisplayTitle({ ...(fresh || {}), displayName }) || displayName
@@ -788,6 +806,8 @@ async function maybeNotifyStart(prisma, accountId, webhookUrl, users, aiostreams
     // AIOStreams' own apps may already have announced this same viewing.
     if (itemId && !require('./startNotifyDedupe').claimStart(accountId, user.id, itemId)) return
     const guessed = !!better?.guessed
+    // A matched show says which episode, as every other start does.
+    const ep = better ? null : await episodeOfStream({ ...(fresh || {}), displayName: fresh?.displayName || displayName })
     // A user's own personal webhook (set in their self-service Settings)
     // takes over from the shared account webhook for their own activity —
     // lets each household member route their own pings to their own
@@ -798,9 +818,9 @@ async function maybeNotifyStart(prisma, accountId, webhookUrl, users, aiostreams
         itemName: guessed ? `${shownName} (probably)` : shownName,
         itemType: itemType === 'series' ? 'series' : 'movie',
         itemId: guessed ? null : itemId,
-        videoId: null,
-        season: null,
-        episode: null,
+        videoId: ep?.videoId || null,
+        season: ep?.season ?? null,
+        episode: ep?.episode ?? null,
         startTime: fresh?.startTime || new Date(),
         poster,
       }, user)
@@ -826,7 +846,7 @@ async function maybeNotifyStart(prisma, accountId, webhookUrl, users, aiostreams
     heartbeat('pollOnce:start_notified', { rowId, name: shownName, guessed })
     await notifyPushForType(prisma, accountId, 'notifyOnActivity', {
       title: `${whoName} started watching`,
-      body: guessed ? `Probably ${shownName} - resumed from Continue Watching` : readableStreamTitle(shownName),
+      body: guessed ? `Probably ${shownName} - resumed from Continue Watching` : `${readableStreamTitle(shownName)}${episodeTag(ep)}`,
       icon: poster || '/android-chrome-192x192.png',
       url: '/activity',
     })
@@ -850,21 +870,22 @@ async function notifyUnknownDeviceStart(prisma, accountId, webhookUrl, rowId, di
   const itemId = row.metadataItemId || null
   if (itemId && !require('./startNotifyDedupe').claimStart(accountId, `unknown-device:${clientIp}`, itemId)) return
   const who = { id: `unknown-device:${clientIp}`, username: 'Unknown device', email: null, colorIndex: 0 }
+  const ep = await episodeOfStream(row)
   if (webhookUrl) {
     await sendSessionStartNotification(webhookUrl, {
       itemName: shownName,
       itemType: row.metadataItemType === 'series' ? 'series' : 'movie',
       itemId,
-      videoId: null,
-      season: null,
-      episode: null,
+      videoId: ep?.videoId || null,
+      season: ep?.season ?? null,
+      episode: ep?.episode ?? null,
       startTime: row.startTime || new Date(),
       poster: row.posterUrl || null,
     }, who)
   }
   await notifyPushForType(prisma, accountId, 'notifyOnActivity', {
     title: 'Unknown device started watching',
-    body: `${shownName} · on your AIOStreams login`,
+    body: `${shownName}${episodeTag(ep)} · on your AIOStreams login`,
     icon: row.posterUrl || '/android-chrome-192x192.png',
     url: '/',
   })
@@ -902,6 +923,21 @@ function readableStreamTitle(name) {
   if (isOpaqueStreamName(n)) return 'a title SlickSync couldn’t name yet'
   return n
 }
+
+// The episode a matched show's stream plays (from the SxxExx in its name)
+// and that episode's name. The matched show's name replaces the whole stream
+// name, so without this a start said "Dexter: Resurrection" where every other
+// pipeline says "Dexter: Resurrection S2E6 - Panic Attack". Null for films,
+// unmatched streams and names without a marker. The name lookup is the
+// cached one the Discord message makes as well; failing, it is left out.
+async function episodeOfStream(row, fetchMetadata = require('./notify').fetchMetadata) {
+  const ep = proxyEpisode(row)
+  if (!ep) return null
+  const meta = await fetchMetadata(row.metadataItemId, 'series', ep.videoId, null).catch(() => null)
+  return { ...ep, episodeName: meta?.episode?.title || null }
+}
+
+const episodeTag = (ep) => (ep ? require('./startNotifyDedupe').episodeSuffix({ itemType: 'series', ...ep }) : '')
 
 // Deliberately no "finished watching" notification here. It existed once,
 // but confirmed real case: for a title the proxy's own strict-match poster
@@ -1104,7 +1140,7 @@ async function pollOnce(prisma, accountId, config) {
       // Strict poster lookup once per stream (cached via metadataMatchedAt),
       // not on every 30s poll while it stays active.
       if (!row.metadataMatchedAt) {
-        await attemptPosterLookup(prisma, row.id, displayName)
+        await attemptPosterLookup(prisma, row.id, displayName, accountId)
       }
 
       // "Started watching" the poll a connection first shows it is playing -
@@ -1261,6 +1297,7 @@ module.exports = {
     attemptPosterLookup,
     retryMissingPosters,
     maybeNotifyStart,
+    episodeOfStream,
     reset() {
       cachedCookie = null
       loginBlockedUntil = 0

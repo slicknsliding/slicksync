@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode, type InputHTMLAttributes } from 'react';
 import { Button, Card, ToggleSwitch, PasswordToggleButton } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
-import { api, BackupTargets, DataBackupSettings, DbMaintenanceSettings, UpdateCapability } from '@/lib/api';
+import { api, BackupTargets, DataBackupSettings, DbMaintenanceSettings, UpdateCapability, type SyncSettings } from '@/lib/api';
 import { TrashPanel } from './TrashPanel';
 import { BackgroundJobs } from '@/components/settings/BackgroundJobs';
 import { CheckCircleIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline';
@@ -26,6 +26,30 @@ function relative(iso: string | null | undefined): string {
   if (hours > 0) return `${hours}h ago`;
   return 'just now';
 }
+
+/** The zone the update hour is read in: "America/New_York" → "New York time", UTC → "UTC", none (the server clock) → ''. */
+function zoneLabel(zone: string | null | undefined): string {
+  if (!zone) return '';
+  if (/^(Etc\/)?(UTC|GMT|UCT|Universal|Zulu)$/i.test(zone)) return 'UTC';
+  const last = zone.split('/').pop() || zone;
+  return `${last.replace(/_/g, ' ')} time`;
+}
+
+/** When the next nightly look is: "tonight at 04:00", "today at 14:00" or "tomorrow at 14:00", the hour read in that zone. */
+function nextLook(hour: number, zone: string | null | undefined, now = new Date()): string {
+  let current = now.getHours();
+  if (zone) {
+    try {
+      current = Number(new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', hourCycle: 'h23' }).format(now)) % 24;
+    } catch { /* a zone this browser does not know: its own clock */ }
+  }
+  const at = `at ${String(hour).padStart(2, '0')}:00`;
+  if (hour < 6) return `tonight ${at}`;
+  if (hour > current) return `${hour >= 18 ? 'tonight' : 'today'} ${at}`;
+  return `tomorrow ${at}`;
+}
+
+const isPublicInstance = (process.env.NEXT_PUBLIC_INSTANCE_TYPE || 'private') === 'public';
 
 const inputClass = 'w-full px-3 py-2 rounded-lg text-sm border border-transparent focus:border-primary focus:outline-none';
 const inputStyle = { background: 'var(--color-surface-hover)', color: 'var(--color-text)' } as const;
@@ -76,6 +100,19 @@ export function MaintenancePanel() {
   const [capability, setCapability] = useState<UpdateCapability | null>(null);
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(false);
   const [autoUpdateHour, setAutoUpdateHour] = useState(4);
+  const [autoUpdateZone, setAutoUpdateZone] = useState<string | null>(null);
+  const [autoUpdateStatus, setAutoUpdateStatus] = useState<SyncSettings['autoUpdateStatus']>(null);
+  const [autoRestartEnabled, setAutoRestartEnabled] = useState(true);
+  const saveAutoRestart = async (enabled: boolean) => {
+    setAutoRestartEnabled(enabled);
+    try {
+      await api.updateSyncSettings({ autoRestartEnabled: enabled });
+      toast.success(enabled ? 'Restarts itself if it freezes' : 'Will not restart itself');
+    } catch (e) {
+      setAutoRestartEnabled(!enabled);
+      toast.error(e instanceof Error ? e.message : 'Failed to save');
+    }
+  };
   const saveAutoUpdate = async (enabled: boolean, hour: number) => {
     setAutoUpdateEnabled(enabled);
     setAutoUpdateHour(hour);
@@ -88,6 +125,24 @@ export function MaintenancePanel() {
     }
   };
   const [busy, setBusy] = useState<string | null>(null);
+  // The freeze watchdog lives in the container's start script, so the switch
+  // means something only on a private instance (public saves per account).
+  const restartRow = isPublicInstance ? null : (
+    <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-surface-hover">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-default">Restart itself if it freezes</p>
+        <p className="text-xs text-muted mt-0.5">
+          If the health check keeps failing for about five minutes, or the app stops, SlickSync restarts itself
+          and leaves a note in the bell. It waits during updates.
+        </p>
+      </div>
+      <ToggleSwitch
+        checked={autoRestartEnabled}
+        onChange={() => saveAutoRestart(!autoRestartEnabled)}
+        title="Toggle restarting when frozen"
+      />
+    </div>
+  );
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -98,6 +153,9 @@ export function MaintenancePanel() {
       api.getSyncSettings().then((ss) => {
         setAutoUpdateEnabled(ss.autoUpdateEnabled === true);
         if (Number.isInteger(ss.autoUpdateHour)) setAutoUpdateHour(ss.autoUpdateHour as number);
+        setAutoUpdateZone(ss.autoUpdateTimezone || null);
+        setAutoUpdateStatus(ss.autoUpdateStatus || null);
+        setAutoRestartEnabled(ss.autoRestartEnabled !== false);
       }).catch(() => {});
     }, 0);
     return () => clearTimeout(id);
@@ -357,6 +415,7 @@ export function MaintenancePanel() {
                       <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>
                     ))}
                   </select>
+                  {zoneLabel(autoUpdateZone) && <span className="text-default"> {zoneLabel(autoUpdateZone)}</span>}
                   {' '}and applies new releases on its own - backup first, watchdog rollback if the new version fails its health check.
                 </p>
               </div>
@@ -366,6 +425,23 @@ export function MaintenancePanel() {
                 title="Toggle automatic updates"
               />
             </div>
+            {(autoUpdateStatus?.line || autoUpdateEnabled) && (
+              <p className="text-xs text-muted flex items-center gap-1.5 -mt-1 px-3">
+                {autoUpdateStatus?.line && (
+                  <span
+                    aria-hidden
+                    className="w-[7px] h-[7px] rounded-full shrink-0"
+                    style={{ background: autoUpdateStatus.kind === 'updated' || autoUpdateStatus.kind === 'upToDate' ? 'var(--color-success, #22c55e)' : 'var(--color-warning, #f59e0b)' }}
+                  />
+                )}
+                <span>
+                  {autoUpdateStatus?.line && <span className="text-default">{autoUpdateStatus.line}</span>}
+                  {autoUpdateStatus?.kind === 'held' && autoUpdateStatus.heldNights > 0 && ` (${autoUpdateStatus.heldNights} of 3 nights)`}
+                  {autoUpdateEnabled && (autoUpdateStatus?.line ? ` · next look ${nextLook(autoUpdateHour, autoUpdateZone)}` : `First look ${nextLook(autoUpdateHour, autoUpdateZone)}`)}
+                </span>
+              </p>
+            )}
+            {restartRow}
             <Button
               variant="ghost"
               size="sm"
@@ -394,6 +470,7 @@ export function MaintenancePanel() {
               Updating in place needs the Docker socket mounted into this container, which grants it full control
               of the host&apos;s Docker - a deliberate trade, so it is never enabled for you.
             </p>
+            {restartRow && <div className="pt-1">{restartRow}</div>}
           </div>
         )}
       </Card>

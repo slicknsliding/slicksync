@@ -182,8 +182,8 @@ test('add: a new household user reaches a newer AIOStreams', async () => {
 test('add: names already taken, the owner\'s included, are refused on a newer AIOStreams', async () => {
   const s = fakeNightly(household())
   try {
-    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'sam' }), /already a household user called sam/)
-    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Leo' }), /already a household user called Leo/)
+    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'sam' }), /already a profile called sam/)
+    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Leo' }), /already a profile called Leo/)
     assert.equal(s.saved.length, 0)
   } finally { s.restore() }
 })
@@ -191,7 +191,7 @@ test('add: names already taken, the owner\'s included, are refused on a newer AI
 test('add: the limit under its newer name', async () => {
   const s = fakeNightly(household(), { max: 1 })
   try {
-    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Mia' }), /allows 1 household users, and there are 1 already/)
+    await assert.rejects(hh.addPersona(db(), decrypt, encrypt, owner(), { name: 'Mia' }), /allows 1 profiles, and there are 1 already/)
   } finally { s.restore() }
 })
 

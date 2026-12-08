@@ -29,7 +29,7 @@
 // native session lingers as "active" after the provider's final checkpoint.
 // Kept at the same ~5min margin above that window as before (was 20 vs 15).
 const RECENTLY_CLOSED_MS = 23 * 60 * 1000
-const { proxyDisplayTitle, isOpaqueStreamName, TITLE_PENDING_NAME } = require('./proxyTitle')
+const { proxyDisplayTitle, isOpaqueStreamName, proxyEpisode, TITLE_PENDING_NAME } = require('./proxyTitle')
 // Same title or not - by IMDb id where both sides have one, else by the
 // tidied name. See titleMatch.js for why "contains" was not good enough.
 const { normalizeTitle, pairMatches } = require('./titleMatch')
@@ -631,6 +631,10 @@ async function mergeProxyNowPlaying(prisma, accountId, users, watchSessionNowPla
       continue
     }
     const existingTitleMatches = !!existing
+    // A matched show's episode, read from the stream's name: the card says
+    // "Season 2, Episode 6" and gets the episode's name like any other
+    // (nowPlayingEstimate.js), before the app itself reports the viewing.
+    const episode = titlePending ? null : proxyEpisode(representative)
 
     result.push({
       user: theirSessions[0]?.user ?? {
@@ -649,8 +653,8 @@ async function mergeProxyNowPlaying(prisma, accountId, users, watchSessionNowPla
         year: titlePending ? null : (((representative.displayName || '').match(/\((\d{4})\)\s*$/) || [])[1] || null),
         ...(titlePending ? { titlePending: true } : {}),
         poster: titlePending ? null : (representative.posterUrl || null),
-        season: null,
-        episode: null,
+        season: episode ? episode.season : null,
+        episode: episode ? episode.episode : null,
       },
       videoId: existingTitleMatches ? existing.videoId : null,
       // Same borrow-if-same-title rule as item/videoId above - the proxy

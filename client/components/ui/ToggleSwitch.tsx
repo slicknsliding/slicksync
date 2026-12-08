@@ -33,7 +33,7 @@ export function ToggleSwitch({
         if (!disabled) onChange();
       }}
       disabled={disabled}
-      className={`relative inline-flex items-center rounded-full transition-colors ${trackBase} disabled:opacity-50 ${checked ? 'tgl-on' : 'tgl-off'} ${className}`}
+      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors ${trackBase} disabled:opacity-50 ${checked ? 'tgl-on' : 'tgl-off'} ${className}`}
       aria-pressed={checked}
       data-fx-tgl=""
       title={title}

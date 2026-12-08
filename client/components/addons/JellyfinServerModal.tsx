@@ -352,7 +352,7 @@ export function JellyfinServerModal({ isOpen, onClose, groups, server, onSaved }
                   <p className="font-semibold">That&apos;s {otherKind}.</p>
                   <p className="text-muted mt-1">
                     It&apos;s a Jellyfin server and an addon in one, so it&apos;s added on this page as an addon, and its card says it&apos;s a Jellyfin server too.
-                    Its people are household users of the configuration, on the <b className="text-default">Users</b> page - add one there with + Add.
+                    Its people are profiles of the configuration, on the <b className="text-default">Users</b> page - add one there with + Add.
                   </p>
                   <Link href="/users" onClick={onClose} className="inline-block mt-2 text-sm font-medium text-primary">Open Users →</Link>
                 </div>

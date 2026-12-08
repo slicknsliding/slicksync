@@ -11,19 +11,11 @@ import { menuHighlightSummary } from '@/components/settings/MenuHighlightSection
 import { Glide } from '@/components/ui/Glide';
 
 // Settings → Themes → Layout: its long run of rows sits in named groups that
-// are folded when the page opens. The whole strip is the button. Which ones
-// are open is remembered on this device. A folded group's rows stay on the
-// page (hidden), so the Settings search still finds them; jumping to one
-// opens its group (see the settings page).
-const KEY = 'slicksync-settings-folds';
-
-function readOpen(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY) || '[]');
-    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
-  } catch { return []; }
-}
-
+// are folded when the page opens. The whole strip is the button. One opened
+// stays open while Settings is open (the Themes panel stays mounted across its
+// tabs) and is folded again once Settings is left: nothing is remembered. A
+// folded group's rows stay on the page (hidden), so the Settings search still
+// finds them; jumping to one opens its group (see the settings page).
 export function SettingsGroup({ id, icon, title, summary, count, v2 = false, bodyStyle, children }: {
   id: string;
   icon: ReactNode;
@@ -35,15 +27,8 @@ export function SettingsGroup({ id, icon, title, summary, count, v2 = false, bod
   bodyStyle?: CSSProperties;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(() => typeof window !== 'undefined' && readOpen().includes(id));
-  const toggle = () => {
-    const next = !open;
-    setOpen(next);
-    try {
-      const rest = readOpen().filter((x) => x !== id);
-      localStorage.setItem(KEY, JSON.stringify(next ? [...rest, id] : rest));
-    } catch { /* storage blocked */ }
-  };
+  const [open, setOpen] = useState(false);
+  const toggle = () => setOpen((o) => !o);
   return (
     <div className={`set-fold${open ? ' open' : ''}`} data-fold={id}>
       <button type="button" className="set-fold-head" aria-expanded={open} onClick={toggle}>

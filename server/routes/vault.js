@@ -10,6 +10,9 @@ const CATEGORIES = [
   'metadata', 'ai', 'vpn', 'iptv', 'aiostreams', 'jellyfin', 'note', 'custom'
 ];
 
+// Kinds that hold a single key an addon's settings can take (not logins, playlists or notes).
+const KEY_CATEGORIES = ['debrid', 'usenet_indexer', 'metadata', 'ai', 'custom'];
+
 module.exports = ({ prisma, getAccountId, encrypt, decrypt }) => {
   const router = express.Router();
 
@@ -74,6 +77,32 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt }) => {
     } catch (error) {
       console.error('Error counting vault key usage:', error);
       res.status(500).json({ error: 'Failed to count where keys are used' });
+    }
+  });
+
+  // GET /api/vault/key-picker - the keys an addon's Edit config can fill a
+  // field from: id, name, kind and the LAST FOUR characters only, so the list
+  // can tell two keys of one kind apart. The whole value still comes only from
+  // /:id/reveal (counted and recorded there). Account-scoped; keys whose last
+  // four would be most of the key show no tail.
+  // NOTE: registered before GET /:id, otherwise "key-picker" is read as an id.
+  router.get('/key-picker', async (req, res) => {
+    try {
+      const accountId = getAccountId(req) || 'default';
+      const entries = await prisma.vaultEntry.findMany({
+        where: { accountId, isActive: true, category: { in: KEY_CATEGORIES } },
+        orderBy: [{ position: 'asc' }, { updatedAt: 'desc' }],
+      });
+      res.json({
+        entries: entries.map((e) => {
+          let tail = '';
+          try { const s = decrypt(e.encryptedSecret, req); if (typeof s === 'string' && s.length >= 12) tail = s.slice(-4); } catch {}
+          return { id: e.id, name: e.name, category: e.category, provider: e.provider, testType: e.testType, tail };
+        }),
+      });
+    } catch (error) {
+      console.error('Error listing vault keys:', error);
+      res.status(500).json({ error: 'Failed to list vault keys' });
     }
   });
 

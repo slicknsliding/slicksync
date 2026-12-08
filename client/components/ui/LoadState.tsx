@@ -6,17 +6,19 @@
 // LoadError keeps the technical text folded away under Details, so a
 // provider's own message or an address never sits on the page by default.
 
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 import { Button } from '@/components/ui/Button';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 
-function StateFrame({ icon, tone, title, line, action, children }: {
+function StateFrame({ icon, tone, title, line, note, action, children }: {
   icon: ReactNode;
   tone: 'error' | 'neutral';
   title: string;
   line?: ReactNode;
+  /** A small line between the sentence and the button. */
+  note?: ReactNode;
   action?: ReactNode;
   children?: ReactNode;
 }) {
@@ -27,10 +29,50 @@ function StateFrame({ icon, tone, title, line, action, children }: {
       </div>
       <h3 className="text-lg font-semibold mt-4 mb-1.5 text-default">{title}</h3>
       {line && <p className="text-sm text-muted mx-auto max-w-sm leading-relaxed">{line}</p>}
+      {note}
       {action && <div className="mt-5 flex justify-center">{action}</div>}
       {children}
     </div>
   );
+}
+
+// A failed load tries again on its own a few times (5, 10, then 15 seconds),
+// then waits for Try again. The count lives in sessionStorage so a retry that
+// remounts this screen, or the default page reload, keeps counting; it starts
+// over once two minutes pass without an automatic try.
+const AUTO_TRIES = 3;
+const STREAK_MS = 2 * 60 * 1000;
+
+function triesSoFar(key: string): number {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(key) || 'null') as { n?: number; at?: number } | null;
+    if (s && typeof s.n === 'number' && typeof s.at === 'number' && Date.now() - s.at < STREAK_MS) return s.n;
+  } catch { /* storage blocked: every screen starts fresh */ }
+  return 0;
+}
+
+/** Seconds until the next automatic try, or null when there is none to come. */
+function useAutoRetry(what: string, retry: () => void): number | null {
+  const [left, setLeft] = useState<number | null>(null);
+  const retryRef = useRef(retry);
+  useEffect(() => { retryRef.current = retry; }, [retry]);
+  useEffect(() => {
+    const key = `slicksync-autoretry:${what}`;
+    const n = triesSoFar(key);
+    if (n >= AUTO_TRIES) return;
+    let s = 5 * (n + 1);
+    const start = window.setTimeout(() => setLeft(s), 0);
+    const tick = window.setInterval(() => {
+      s -= 1;
+      if (s > 0) { setLeft(s); return; }
+      window.clearInterval(tick);
+      setLeft(null);
+      try { sessionStorage.setItem(key, JSON.stringify({ n: n + 1, at: Date.now() })); } catch { /* fine */ }
+      retryRef.current();
+    }, 1000);
+    return () => { window.clearTimeout(start); window.clearInterval(tick); };
+  }, [what]);
+  return left;
 }
 
 /** "Couldn't load your …" with Try again, and the raw error folded under Details. */
@@ -48,12 +90,22 @@ export function LoadError({ what, error, onRetry, line }: {
   const retry = onRetry ?? (() => window.location.reload());
   const details = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const button = <Button variant="primary" onClick={retry}>Try again</Button>;
+  const left = useAutoRetry(what, retry);
   return (
     <StateFrame
       tone="error"
       icon={<ExclamationTriangleIcon className="w-7 h-7" />}
       title={`Couldn’t load ${what}`}
       line={line ?? 'SlickSync couldn’t reach what it needed. Check your connection, then try again.'}
+      note={left !== null && (
+        <p className="text-xs text-muted mt-3 flex items-center justify-center gap-1.5">
+          <svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity=".25" strokeWidth="3" />
+            <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+          </svg>
+          Trying again in {left} s…
+        </p>
+      )}
       action={isTV ? <TVFocusable className="inline-block" onEnterPress={retry}>{button}</TVFocusable> : button}
     >
       {details && !isTV && (

@@ -165,7 +165,7 @@ async function addUser(prisma, decrypt, encrypt, owner, { name, pin }) {
   const config = await readConfig(access)
   const users = Array.isArray(config.jellyfinUsers) ? config.jellyfinUsers : []
   const mainName = String(config.jellyfinUserName || config.addonName || '').toLowerCase()
-  if ([mainName, ...users.map((u) => String(u?.name || '').toLowerCase())].includes(clean.toLowerCase())) throw fail(`There is already a household user called ${clean}`)
+  if ([mainName, ...users.map((u) => String(u?.name || '').toLowerCase())].includes(clean.toLowerCase())) throw fail(`There is already a profile called ${clean}`)
   let id = clean.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'user'
   if (!ID.test(id) || users.some((u) => u?.id === id)) id = `${id.slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`.replace(/^-+/, '')
   config.jellyfinUsers = [...users, { id, name: clean, ...(lock ? { pin: lock } : {}) }]
@@ -184,7 +184,7 @@ async function setUserPin(prisma, decrypt, encrypt, owner, profile, pin) {
   const config = await readConfig(access)
   const users = Array.isArray(config.jellyfinUsers) ? config.jellyfinUsers : []
   const user = users.find((u) => typeof u?.id === 'string' && userIdFor(access.uuid, u.id) === String(profile.jellyfinUserId || '').toLowerCase())
-  if (!user) throw fail(`${profile.name} isn't a household user in this AIOMetadata configuration any more.`, 409)
+  if (!user) throw fail(`${profile.name} isn't a profile in this AIOMetadata configuration any more.`, 409)
   if (lock) user.pin = lock
   else delete user.pin
   await writeConfig(access, config)

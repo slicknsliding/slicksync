@@ -103,3 +103,15 @@ test('a failed lookup leaves the row as it was', async () => {
   assert.equal(r.totalDuration, null)
   assert.equal(r.lastPosition, null)
 })
+
+test('two episodes of one show with no videoId each get their own name (a live proxy card)', async () => {
+  est._forget()
+  const now = 1_000_000_000
+  const names = { 'tt33043892:2:6': 'Panic Attack', 'tt33043892:2:7': 'Next One' }
+  const fetch = async (_id, _type, videoId) => ({ runtime: '50 min', episode: { title: names[videoId] } })
+  const card = (episode) => ({ item: { id: 'tt33043892', type: 'series', name: 'Dexter: Resurrection', season: 2, episode }, videoId: null, lastPosition: null, totalDuration: null })
+  const rows = [card(6), card(7)]
+  await est.prepareEstimates(rows, 1000, fetch)
+  assert.equal(est.addEstimate(rows[0], now - 5 * MIN, now, fetch).item.episodeTitle, 'Panic Attack')
+  assert.equal(est.addEstimate(rows[1], now - 5 * MIN, now, fetch).item.episodeTitle, 'Next One')
+})

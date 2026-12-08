@@ -637,7 +637,7 @@ function ThemeSwatch({ name, bg, surface, primary, secondary, selected, onSelect
 // live inside Settings as a section (user's call - it is a preference, and it
 // was the only preference living outside Settings). `embedded` drops the page
 // chrome - header, heading and page padding - since Settings supplies those.
-export function ThemesPanel({ embedded = false, arrange }: { embedded?: boolean; arrange?: PageArrange }) {
+export function ThemesPanel({ embedded = false, arrange, active = true }: { embedded?: boolean; arrange?: PageArrange; /** False while the panel is mounted but hidden (Settings keeps it for search). */ active?: boolean }) {
   const {
     themeId, setTheme,
     isCustom, activeCustomTheme, savedCustomThemes,
@@ -646,7 +646,7 @@ export function ThemesPanel({ embedded = false, arrange }: { embedded?: boolean;
   } = useTheme();
   const { layoutMode, setLayoutMode, accountButton, setAccountButton } = useLayoutMode();
   // The font choices preview in their own typefaces.
-  useEffect(() => { loadOptionalFonts(); }, []);
+  useEffect(() => { if (active) loadOptionalFonts(); }, [active]);
   const { viewMode, setViewMode } = useDefaultViewMode({ global: true });
   // The v2 page design draws Settings → Themes as arrangeable sections.
   const { design } = usePageDesign();
@@ -756,6 +756,8 @@ export function ThemesPanel({ embedded = false, arrange }: { embedded?: boolean;
   const cancelPreviewRef = useRef(cancelPreview);
   cancelPreviewRef.current = cancelPreview;
   useEffect(() => () => cancelPreviewRef.current(), []);
+  // Switching to another Settings tab leaves the panel mounted: drop the preview then too.
+  useEffect(() => { if (!active) cancelPreviewRef.current(); }, [active]);
 
   return (
     <>

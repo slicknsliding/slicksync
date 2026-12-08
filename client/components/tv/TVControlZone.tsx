@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode, useEffect, useRef } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { getCurrentFocusKey, setFocus, useFocusable } from '@noriginmedia/norigin-spatial-navigation';
 import { initSpatialNav } from './spatialInit';
 import { ARROWS, controls, fieldKeepsArrow, focusStop, tvModalOpen } from './useTVModal';
@@ -112,19 +112,29 @@ interface ZoneProps {
   backKey: string;
   /** What the last-used control is remembered under (the tab shown). */
   memoryKey: string;
+  /** Down off the bottom row goes on to the page's remote too, to the area
+   *  below (the profile cards stacked under Users). */
+  downOut?: boolean;
   children: ReactNode;
 }
 
-function Zone({ focusKey, backKey, memoryKey, children }: ZoneProps) {
+function Zone({ focusKey, backKey, memoryKey, downOut = false, children }: ZoneProps) {
   initSpatialNav();
-  const state = useRef({ backKey, memoryKey, last: new Map<string, Spot>(), pointerAt: 0 });
+  const state = useRef({ backKey, memoryKey, downOut, last: new Map<string, Spot>(), pointerAt: 0 });
   useEffect(() => {
     state.current.backKey = backKey;
     state.current.memoryKey = memoryKey;
-  }, [backKey, memoryKey]);
+    state.current.downOut = downOut;
+  }, [backKey, memoryKey, downOut]);
+
+  // An area with nothing to press in it (a card with nothing to show) is not a
+  // stop: Down from the last row of Users landed in one, no ring showed and
+  // every arrow landed back in it. It counts again once something shows.
+  const [hasControls, setHasControls] = useState(true);
 
   const { ref } = useFocusable<object, HTMLDivElement>({
     focusKey,
+    focusable: hasControls,
     onFocus: () => land(),
     // Leaving for any other stop drops the area's own focus, so only one ring shows.
     onBlur: () => {
@@ -160,6 +170,27 @@ function Zone({ focusKey, backKey, memoryKey, children }: ZoneProps) {
   const leaveRef = useRef(leave);
   const landRef = useRef(land);
   useEffect(() => { leaveRef.current = leave; landRef.current = land; });
+
+  useEffect(() => {
+    const zone = ref.current;
+    if (!zone) return;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const any = controls(zone).length > 0;
+      setHasControls(any);
+      // Emptied with the remote in it: back to the stop it belongs to.
+      let here = false;
+      try { here = getCurrentFocusKey() === focusKey; } catch {}
+      if (!any && here) leaveRef.current();
+    };
+    // Once per frame at most: a card animating changes its styles every frame.
+    const soon = () => { if (!frame) frame = requestAnimationFrame(check); };
+    check();
+    const watch = new MutationObserver(soon);
+    watch.observe(zone, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'class', 'style'] });
+    return () => { watch.disconnect(); if (frame) cancelAnimationFrame(frame); };
+  }, [focusKey, ref]);
 
   useEffect(() => {
     const zone = ref.current;
@@ -239,7 +270,7 @@ function Zone({ focusKey, backKey, memoryKey, children }: ZoneProps) {
         return;
       }
       // Up off the top row: on to the page's remote, to whatever is above.
-      if (dir === 'up') return;
+      if (dir === 'up' || (dir === 'down' && s.downOut)) return;
       e.stopPropagation();
       e.preventDefault();
       if (dir === 'left') leaveRef.current();

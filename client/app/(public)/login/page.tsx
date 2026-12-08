@@ -22,6 +22,7 @@ import {
   PubField, PubOr, PubError, PubWaiting, PubCode, PubQr, pubInputStyle,
 } from '@/components/v2/PublicV2';
 import JellyfinSignIn, { type JellyfinCredentials, type JellyfinSignInApi } from '@/components/jellyfin/JellyfinSignIn';
+import { safeNextPath } from '@/lib/safeNextPath';
 
 // A stop on the TV remote: OK does what a click does. Anywhere else it renders
 // its children as they are.
@@ -79,6 +80,13 @@ function startAdminSession(token?: string) {
   api.clearToken();
   if (token) localStorage.setItem('slicksync-admin-token', token);
 }
+
+// Where signing in leads: the page the person was on when they were signed out
+// (carried as ?next=, only ever an address inside the right side of the app),
+// else the usual landing page. Read when it is called, so it is never stale.
+const nextFromAddress = () => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('next'));
+const adminHome = () => safeNextPath(nextFromAddress(), 'admin') || '/';
+const userHome = () => safeNextPath(nextFromAddress(), 'user') || '/user';
 
 function LoginContent() {
   const searchParams = useSearchParams();
@@ -150,12 +158,12 @@ function LoginContent() {
   const handleUserJellyfin = async (credentials: JellyfinCredentials) => {
     const result = await loginJellyfin(credentials as unknown as Record<string, string>);
     if (!result.success) throw new Error(result.error || 'Could not sign in');
-    router.push('/user');
+    router.push(userHome());
   };
   const handleAdminJellyfin = async (credentials: JellyfinCredentials) => {
     const data = await jellyfinAuthPost('/api/public-auth/jellyfin-login', credentials);
     startAdminSession(data?.token);
-    router.push('/');
+    router.push(adminHome());
   };
   const [checkingAuth, setCheckingAuth] = useState(INSTANCE_TYPE !== 'public');
 
@@ -228,7 +236,8 @@ function LoginContent() {
     // The sign-in finishes on the server and lands straight on the app, so
     // this is the last point where the old token can be dropped.
     api.clearToken();
-    window.location.href = '/api/auth/oidc/start';
+    const next = safeNextPath(nextFromAddress(), 'admin');
+    window.location.href = next ? `/api/auth/oidc/start?next=${encodeURIComponent(next)}` : '/api/auth/oidc/start';
   };
 
   // Check if auth is required for private instance
@@ -240,7 +249,7 @@ function LoginContent() {
           // If it succeeds, auth is disabled
           const response = await fetch('/api/ext/account');
           if (response.ok) {
-            router.push('/');
+            router.push(adminHome());
             return;
           }
         } catch (e) {
@@ -276,7 +285,7 @@ function LoginContent() {
   // Redirect if already authenticated in user mode
   useEffect(() => {
     if (mode === 'user' && isAuthenticated) {
-      router.push('/user');
+      router.push(userHome());
     }
   }, [mode, isAuthenticated, router]);
 
@@ -337,7 +346,7 @@ function LoginContent() {
                 if (result.token) {
                   localStorage.setItem('slicksync-admin-token', result.token);
                 }
-                router.push('/');
+                router.push(adminHome());
               } else {
                 setAdminError('Failed to link Stremio account to admin');
                 setIsAuthenticating(false);
@@ -350,7 +359,7 @@ function LoginContent() {
             // User Stremio Login
             const authResult = await userLogin(pollResult.authKey);
             if (authResult.success) {
-              router.push('/user');
+              router.push(userHome());
             } else {
               setUserError(authResult.error || 'Failed to authenticate. Please try again.');
               setIsAuthenticating(false);
@@ -491,7 +500,7 @@ function LoginContent() {
                 anonToken: result.anonToken,
               });
               if (loginResult.token || loginResult.account) {
-                router.push('/');
+                router.push(adminHome());
               } else {
                 setNuvioError('Failed to link Nuvio account to admin');
                 setIsNuvioAuthenticating(false);
@@ -506,7 +515,7 @@ function LoginContent() {
             // admin path which links/creates an AppAccount.
             const authResult = await loginNuvio(result.code, result.deviceNonce, result.anonToken);
             if (authResult.success) {
-              router.push('/user');
+              router.push(userHome());
             } else {
               setNuvioError(authResult.error || 'Failed to authenticate. Please try again.');
               setIsNuvioAuthenticating(false);
@@ -625,7 +634,7 @@ function LoginContent() {
       }
       if (verifyRes.ok && (data.token || data.account)) {
         startAdminSession(data.token);
-        router.push('/');
+        router.push(adminHome());
         return;
       }
       setAdminError(failureLine(verifyRes, data, 'That passkey was not accepted'));
@@ -669,7 +678,7 @@ function LoginContent() {
         // Backend returns token in different fields depending on route
         const token = data.token || response.headers.get('set-cookie');
         startAdminSession(data.token);
-        router.push('/');
+        router.push(adminHome());
       } else {
         setAdminError(failureLine(response, data, 'Invalid credentials'));
       }
@@ -695,7 +704,7 @@ function LoginContent() {
       const data = await readAuthAnswer(response);
       if (response.ok && (data.token || data.account)) {
         startAdminSession(data.token);
-        router.push('/');
+        router.push(adminHome());
       } else {
         setAdminError(failureLine(response, data, 'Incorrect code'));
         // An expired/consumed pendingToken can't be retried - back to the

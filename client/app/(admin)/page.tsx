@@ -623,17 +623,33 @@ export default function DashboardPage() {
   const [needVault, setNeedVault] = useState<VaultEntry[]>([]);
   const [fixing, setFixing] = useState<{ id: string; name: string; provider: string } | null>(null);
   const [answering, setAnswering] = useState<string | null>(null);
+  // One small request (GET /users/needs) instead of the full Users, Invitations
+  // and Vault lists. The Vault rules still live in lib/vaultStatus.ts (judgeEntry).
   const loadNeeds = useCallback(async () => {
-    const [u, i, v] = await Promise.allSettled([api.getUsers(), api.getInvitations(), api.getVaultEntries()]);
-    if (u.status === 'fulfilled') setNeedUsers(Array.isArray(u.value) ? u.value : []);
-    if (i.status === 'fulfilled') setNeedInvites(Array.isArray(i.value) ? i.value : []);
-    if (v.status === 'fulfilled') setNeedVault(Array.isArray(v.value?.entries) ? v.value.entries : []);
+    try {
+      const n = await api.getNeedsYou();
+      const failing = Array.isArray(n.failing) ? n.failing : [];
+      const failingIds = new Set(failing.map((f) => f.id));
+      setNeedUsers([...failing, ...(Array.isArray(n.people) ? n.people : []).filter((p) => !failingIds.has(p.id))] as unknown as User[]);
+      const byInvite = new Map<string, Invitation>();
+      for (const r of Array.isArray(n.requests) ? n.requests : []) {
+        let inv = byInvite.get(r.invitationId);
+        if (!inv) { inv = { id: r.invitationId, groupName: r.groupName || undefined, syncOnJoin: false, createdAt: '', requests: [] }; byInvite.set(r.invitationId, inv); }
+        inv.requests!.push(r as unknown as InviteRequest);
+      }
+      setNeedInvites([...byInvite.values()]);
+      setNeedVault(Array.isArray(n.vault) ? (n.vault as unknown as VaultEntry[]) : []);
+    } catch { /* keep what is showing; the next refresh tries again */ }
   }, []);
   useEffect(() => {
     if (!v2) return;
     loadNeeds();
     const id = setInterval(() => { if (document.visibilityState === 'visible') loadNeeds(); }, 2 * 60 * 1000);
-    return () => clearInterval(id);
+    // A new notification (a join request, a failed Vault check, a sign-in that
+    // stopped) is the cue to look now; the timer stays as the fallback.
+    const onLive = () => { if (document.visibilityState === 'visible') loadNeeds(); };
+    window.addEventListener('slicksync:live-notification', onLive);
+    return () => { clearInterval(id); window.removeEventListener('slicksync:live-notification', onLive); };
   }, [v2, loadNeeds]);
   // Tiles the admin put away (one at a time, or a whole kind) stay out of the list.
   const needsAway = useNeedsDismiss();

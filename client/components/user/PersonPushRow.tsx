@@ -14,13 +14,17 @@ import { setPushHint } from '@/lib/pushHint';
 import { toast } from '@/components/ui/Toast';
 import { userPush } from '@/lib/user-api';
 import { urlBase64ToUint8Array } from '@/components/ui/PushNotificationToggle';
-import { PersonPushDevices } from '@/components/user/PersonPushDevices';
+import { PersonPushDevices, nameOf } from '@/components/user/PersonPushDevices';
+import { PushBlockedLine, PushTestButton, PushTestLines, usePushTest } from '@/components/ui/PushTestLines';
 
 export function PersonPushRow({ userId, authKey }: { userId: string | null; authKey: string | null }) {
   const [supported, setSupported] = useState<boolean | null>(null);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The browser has notifications blocked for this site: only its own settings can undo that.
+  const [blocked, setBlocked] = useState(false);
+  const test = usePushTest(async () => (await userPush.test(userId as string, authKey as string)).results);
   // Turning this device on or off changes the list of devices below it.
   const [devicesVersion, setDevicesVersion] = useState(0);
 
@@ -31,6 +35,7 @@ export function PersonPushRow({ userId, authKey }: { userId: string | null; auth
   useEffect(() => {
     const ok = typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
     setSupported(ok);
+    setBlocked(ok && Notification.permission === 'denied');
     if (!ok || !userId || !authKey) return;
     (async () => {
       try {
@@ -53,7 +58,9 @@ export function PersonPushRow({ userId, authKey }: { userId: string | null; auth
     try {
       const status = await userPush.status(userId, authKey);
       if (!status.enabled || !status.publicKey) throw new Error('Notifications aren’t available on this server');
-      if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked for this site in your browser');
+      const permission = await Notification.requestPermission();
+      setBlocked(permission === 'denied');
+      if (permission !== 'granted') throw new Error('Notifications are blocked for this site in your browser');
       const reg = await navigator.serviceWorker.register('/sw.js');
       await navigator.serviceWorker.ready;
       const sub = (await reg.pushManager.getSubscription())
@@ -103,6 +110,13 @@ export function PersonPushRow({ userId, authKey }: { userId: string | null; auth
             ? 'If your sign-in stops working, and ten minutes before a daily limit or bedtime pauses your streaming.'
             : 'This browser can’t show notifications. On an iPhone, add SlickSync to your Home Screen first.'}
         </p>
+        {supported && (
+          <div className="mt-3 space-y-3">
+            <PushTestButton testing={test.testing} onClick={test.send} disabled={!userId || !authKey || available !== true} />
+            {blocked && <PushBlockedLine />}
+            <PushTestLines results={test.results} error={test.error} nameOf={nameOf} />
+          </div>
+        )}
       </div>
       {supported && (
         <div className="flex items-center gap-3 shrink-0">

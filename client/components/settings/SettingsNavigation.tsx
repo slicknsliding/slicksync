@@ -49,6 +49,21 @@ const clean = (t: string | null | undefined) => (t || '').replace(/\s+/g, ' ').t
  * Every setting on the page, read from the mounted sections, plus any entry in
  * the shared index that is not on the page (a section that is not mounted).
  */
+/** Classic Themes row titles that have no data-setting: a bold <p> with its description <p> right after it. */
+function themeTitles(root: ParentNode): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('p.font-medium'))
+    .filter((p) => !p.closest('[data-setting]') && p.nextElementSibling?.tagName === 'P');
+}
+
+/** The Themes row a search result named by its title, for rows without data-setting. */
+export function settingRowByTitle(target: string): HTMLElement | null {
+  const pane = document.querySelector('[data-settings-pane="themes"]');
+  if (!pane) return null;
+  const t = target.trim().toLowerCase();
+  const p = themeTitles(pane).find((x) => clean(x.textContent).toLowerCase() === t);
+  return p ? ((p.parentElement?.parentElement || p) as HTMLElement) : null;
+}
+
 export function collectSettingsEntries(
   root: ParentNode | null,
   tabs: readonly SettingsTabDef[],
@@ -75,6 +90,11 @@ export function collectSettingsEntries(
       for (const row of Array.from(pane.querySelectorAll<HTMLElement>('[data-setting]'))) {
         const ps = row.querySelectorAll('p');
         add(row.dataset.setting || '', clean(ps[1]?.textContent), tab, row.dataset.settingAlso);
+      }
+      // Classic Themes rows carry no data-setting: a bold title with its line
+      // right under it. settingRowByTitle() finds the row again on a pick.
+      if (tab === 'themes') {
+        for (const p of themeTitles(pane)) add(clean(p.textContent), clean(p.nextElementSibling?.textContent), tab);
       }
       for (const el of Array.from(pane.querySelectorAll('label, h2, h3'))) present.push(clean(el.textContent).toLowerCase());
       // Card headings for the blocks that are not rows (a key field, 2FA...).

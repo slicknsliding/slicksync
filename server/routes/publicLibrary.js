@@ -3660,6 +3660,26 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     }
   });
 
+  // A real push to this person's own devices, answered device by device.
+  // Their registrations only (PersonPushSubscription), never the admin's.
+  // One test per 10 seconds per person.
+  router.post('/push/test', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const { isPushEnabled, sendPushToPerson, claimTestPush, TEST_PUSH_TEXT } = require('../utils/pushNotifications');
+      if (!isPushEnabled()) return res.status(503).json({ error: 'Notifications aren’t available on this server', message: 'Notifications aren’t available on this server' });
+      const wait = claimTestPush(`person:${user.id}`);
+      if (wait) {
+        const message = `Wait ${wait} second${wait === 1 ? '' : 's'} before sending another test`;
+        return res.status(429).json({ error: message, message, retryAfter: wait });
+      }
+      const { results } = await sendPushToPerson(prisma, user.accountId || DEFAULT_ACCOUNT_ID, user.id, TEST_PUSH_TEXT, { detailed: true });
+      res.json({ results });
+    } catch (error) {
+      pushError(res, error, 'Could not send the test');
+    }
+  });
+
   router.post('/push/unsubscribe', async (req, res) => {
     try {
       const user = await personAsking(req, req.body?.userId);

@@ -79,7 +79,7 @@ export function AioHistoryBody({ state, error, retry, onPutBack }: {
               </button>
             )}
           </div>
-          <p className="text-subtle">{plural(v.addons, 'addon')} · {plural(v.services, 'service')} · {plural(v.users, 'household user')}</p>
+          <p className="text-subtle">{plural(v.addons, 'addon')} · {plural(v.services, 'service')} · {plural(v.users, 'profile')}</p>
           {v.changes.length > 0 && <p className="text-muted">Since the one before: {v.changes.join(', ')}</p>}
         </div>
       ))}
@@ -119,7 +119,7 @@ export function PutBackDialog({ userId, name, version, onClose, onDone }: {
       <div className="space-y-4">
         <p className="text-sm text-muted">Its addons, filters and settings come back. Keep what is there now for:</p>
         <div className="space-y-2">
-          {([['services', 'Debrid services and their keys'], ['users', 'Household users and PINs'], ['apiKeys', 'API keys']] as const).map(([k, label]) => (
+          {([['services', 'Debrid services and their keys'], ['users', 'Profiles and PINs'], ['apiKeys', 'API keys']] as const).map(([k, label]) => (
             <label key={k} className="flex items-center gap-2 text-sm text-default">
               <input type="checkbox" checked={keep[k]} onChange={(e) => setKeep((cur) => ({ ...cur, [k]: e.target.checked }))} />
               {label}

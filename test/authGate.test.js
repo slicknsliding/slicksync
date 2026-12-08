@@ -429,7 +429,7 @@ function loadApiClient(pathname) {
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } })
 
   const stored = { slicksync_token: 'held-token' }
-  const location = { pathname, href: pathname }
+  const location = { pathname, search: '', href: pathname }
   const sandbox = {
     window: { location, addEventListener() {} },
     document: { cookie: '', addEventListener() {}, visibilityState: 'visible' },
@@ -445,6 +445,13 @@ function loadApiClient(pathname) {
     clearTimeout,
     exports: {},
     module: { exports: {} },
+    // api.ts imports the sign-in return-path check (lib/safeNextPath.ts).
+    require: (id) => {
+      assert.equal(id, './safeNextPath')
+      const m = { exports: {} }
+      vm.runInNewContext(ts.transpileModule(fs.readFileSync(nodePath.join(clientDir, 'lib', 'safeNextPath.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { module: m, exports: m.exports, URL, decodeURIComponent, window: sandbox.window })
+      return m.exports
+    },
   }
   vm.runInNewContext(outputText, sandbox)
   return { api: sandbox.exports.api, location, stored, pathname }
@@ -480,7 +487,8 @@ test('browser: a 401 on the shared stats page does not send the visitor to the l
 
 test('browser: the /u/ exception does not reach the user pages, and ordinary pages still go to login', { skip: BROWSER_TESTS_SKIP }, async () => {
   const user = await sendRequest('/user/library', (api) => api.getUsers())
-  assert.equal(user.sentTo, '/login?mode=user')
+  // the page they were on is carried, so signing in lands back on it
+  assert.equal(user.sentTo, '/login?mode=user&next=%2Fuser%2Flibrary')
   assert.equal(user.keptSignIn, false)
 
   const invite = await sendRequest('/invite/abc123', (api) => api.getUsers())

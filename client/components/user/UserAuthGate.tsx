@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { useUserAuth } from '@/lib/hooks/useUserAuth';
+import { loginUrlFor } from '@/lib/safeNextPath';
 
 interface UserAuthGateProps {
   children: React.ReactNode;
@@ -20,7 +21,7 @@ export function UserAuthGate({ children }: UserAuthGateProps) {
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       // Redirect to login with user mode
-      router.push('/login?mode=user');
+      router.push(loginUrlFor('user'));
     }
   }, [isLoading, isAuthenticated, router]);
 
@@ -105,7 +106,7 @@ export function UserAuthGate({ children }: UserAuthGateProps) {
             {error}
           </p>
           <button
-            onClick={() => router.push('/login?mode=user')}
+            onClick={() => router.push(loginUrlFor('user'))}
             className="px-6 py-2 rounded-lg font-medium transition-all duration-200"
             style={{ 
               background: 'var(--color-primary)',
