@@ -466,7 +466,7 @@ export function VaultEntryForm({ editing, startWith, currency, planOffer, arrive
 
       <div className="flex gap-3 pt-1">
         <button type="button" onClick={cancel} className="flex-1 py-3 text-sm font-medium rounded-xl transition-colors" style={{ background: 'var(--color-surface-hover)', color: 'var(--color-text)' }}>Cancel</button>
-        <Button variant="primary" className="flex-1" onClick={submit} isLoading={saving}>{editing ? 'Save changes' : willCheck ? 'Add and test' : 'Add'}</Button>
+        <Button variant="primary" className="flex-1" onClick={submit} isLoading={saving} data-save-window="">{editing ? 'Save changes' : willCheck ? 'Add and test' : 'Add'}</Button>
       </div>
     </div>
   );

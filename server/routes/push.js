@@ -5,7 +5,7 @@ const express = require('express');
 // each account's device subscriptions separate.
 module.exports = ({ prisma, getAccountId }) => {
   const router = express.Router();
-  const { getPublicKey, isPushEnabled, isAllowedPushEndpoint } = require('../utils/pushNotifications');
+  const { getPublicKey, isPushEnabled, isAllowedPushEndpoint, sendPushToAccount, claimTestPush, TEST_PUSH_TEXT } = require('../utils/pushNotifications');
 
   // GET /api/push/vapid-key - the public key the browser needs to subscribe,
   // plus whether push is available at all on this server.
@@ -53,6 +53,24 @@ module.exports = ({ prisma, getAccountId }) => {
     } catch (error) {
       console.error('Error removing push subscription:', error);
       res.status(500).json({ error: 'Failed to remove subscription' });
+    }
+  });
+
+  // POST /api/push/test - a real push to every device subscribed on this
+  // account, answered device by device ({ results: [{ id, label, userAgent,
+  // ok, removed, reason }] }). Dead subscriptions are pruned as in any send.
+  // One test per 10 seconds per account.
+  router.post('/test', async (req, res) => {
+    try {
+      const accountId = getAccountId(req) || 'default';
+      if (!isPushEnabled()) return res.status(503).json({ error: 'Push isn’t available on this server' });
+      const wait = claimTestPush(`account:${accountId}`);
+      if (wait) return res.status(429).json({ error: `Wait ${wait} second${wait === 1 ? '' : 's'} before sending another test`, retryAfter: wait });
+      const { results } = await sendPushToAccount(prisma, accountId, TEST_PUSH_TEXT, { detailed: true });
+      res.json({ results });
+    } catch (error) {
+      console.error('Error sending test push:', error);
+      res.status(500).json({ error: 'Failed to send the test' });
     }
   });
 

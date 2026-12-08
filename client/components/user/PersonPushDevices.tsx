@@ -17,7 +17,7 @@ import { Glide } from '@/components/ui/Glide';
 
 // A friendly guess from the browser's own description, for a device that has
 // never been named.
-function guessDeviceName(userAgent: string | null): string {
+export function guessDeviceName(userAgent: string | null): string {
   if (!userAgent) return 'Unknown device';
   const ua = userAgent;
   const browser = /Firefox/.test(ua) ? 'Firefox'
@@ -34,7 +34,7 @@ function guessDeviceName(userAgent: string | null): string {
   return browser;
 }
 const isPhone = (ua: string | null) => !!ua && /iPhone|iPad|iPod|Android/.test(ua);
-const nameOf = (d: PersonPushDevice) => d.label || guessDeviceName(d.userAgent);
+export const nameOf = (d: Pick<PersonPushDevice, 'label' | 'userAgent'>) => d.label || guessDeviceName(d.userAgent);
 
 function seenLine(d: PersonPushDevice): string {
   const seen = formatRelativeTime(d.lastSeenAt);

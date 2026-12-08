@@ -39,6 +39,8 @@ export type V2Invite = {
   uses: number;
   maxUses?: number;
   expiresAt?: string;
+  /** Approves a sign-in at once (the server only allows it with a limit or an end date). */
+  autoApprove?: boolean;
   isActive: boolean;
 };
 
@@ -164,6 +166,7 @@ export function InvitationsV2({ requests, invites, arrange, inviteArrange, view,
         </div>
         {status(i)}
         <div className="flex gap-4 text-[13px] flex-wrap">
+          {i.autoApprove && <span className="text-default font-medium">Lets people straight in</span>}
           <span className="text-default">{usesText(i)}</span>
           <span className="text-muted">{ends(i, now).text}</span>
         </div>
@@ -177,7 +180,7 @@ export function InvitationsV2({ requests, invites, arrange, inviteArrange, view,
       <span className="text-muted text-[13px] w-[140px] shrink-0 truncate max-sm:hidden">{joins(i)}</span>
       <span className="v2-col w-[110px]">{status(i)}</span>
       <span className="v2-col w-[120px] text-[13px]">{usesText(i)}</span>
-      <span className="text-muted text-[13px] flex-1 min-w-0 truncate">{ends(i, now).text}</span>
+      <span className="text-muted text-[13px] flex-1 min-w-0 truncate">{i.autoApprove ? `Lets people straight in · ${ends(i, now).text}` : ends(i, now).text}</span>
       {inviteAction(i)}
     </V2Item>
   );

@@ -58,7 +58,7 @@ export default function InviteRequestPage() {
   const [jellyfinMode, setJellyfinMode] = useState<'new' | 'existing'>('new');
   const [submitError, setSubmitError] = useState<string | null>(null);
   // What the invitation itself says: how many uses and when it ends.
-  const [inviteInfo, setInviteInfo] = useState<{ maxUses: number | null; currentUses: number; expiresAt: string | null } | null>(null);
+  const [inviteInfo, setInviteInfo] = useState<{ maxUses: number | null; currentUses: number; expiresAt: string | null; autoApprove: boolean } | null>(null);
 
   // Track if Stremio OAuth is ready (username entered)
   const [usernameConfirmed, setUsernameConfirmed] = useState(false);
@@ -139,7 +139,7 @@ export default function InviteRequestPage() {
           setGroupName(data.groupName);
         }
         if (data.jellyfinNewAccount) setJellyfinOffer(data.jellyfinNewAccount);
-        setInviteInfo({ maxUses: data.maxUses ?? null, currentUses: data.currentUses ?? 0, expiresAt: data.expiresAt ?? null });
+        setInviteInfo({ maxUses: data.maxUses ?? null, currentUses: data.currentUses ?? 0, expiresAt: data.expiresAt ?? null, autoApprove: data.autoApprove === true });
 
         // If we have saved username+email, check their status FIRST
         const saved = localStorage.getItem(storageKey);
@@ -235,6 +235,17 @@ export default function InviteRequestPage() {
     };
   }, [state, email, username, inviteCode, clearStorage]);
 
+  // Where a person lands once their request is stored: an invitation that lets
+  // people in right away has already approved it, so they are in.
+  const showAfterSubmit = (result: { [key: string]: any } | undefined) => {
+    if (result?.status === 'completed') {
+      clearStorage();
+      setState('completed');
+    } else {
+      setState('pending');
+    }
+  };
+
   // Handle Stremio OAuth completion — submit the invite request
   // The Nuvio half of handleAuthKey below. What the card hands back is the
   // device code, not a credential - the server exchanged that already.
@@ -250,7 +261,7 @@ export default function InviteRequestPage() {
       const requestEmail = result?.email || '';
       saveToStorage({ username: username.trim(), email: requestEmail });
       setEmail(requestEmail);
-      setState('pending');
+      showAfterSubmit(result);
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'Could not complete the request');
     } finally {
@@ -273,7 +284,7 @@ export default function InviteRequestPage() {
       const requestEmail = result?.email || '';
       saveToStorage({ username: username.trim(), email: requestEmail });
       setEmail(requestEmail);
-      setState('pending');
+      showAfterSubmit(result);
     } catch (error) {
       if (error instanceof InviteApiError && error.code === 'USERNAME_EXISTS') {
         setUsernameError('This username is already taken');
@@ -294,7 +305,7 @@ export default function InviteRequestPage() {
       const requestEmail = result?.email || '';
       saveToStorage({ username: username.trim(), email: requestEmail });
       setEmail(requestEmail);
-      setState('pending');
+      showAfterSubmit(result);
     } catch (error) {
       if (error instanceof InviteApiError) {
         if (error.code === 'USERNAME_EXISTS') {
@@ -328,8 +339,8 @@ export default function InviteRequestPage() {
       saveToStorage({ username: username.trim(), email: requestEmail });
       setEmail(requestEmail);
 
-      // Move to pending state
-      setState('pending');
+      // Waiting for a yes - or, on an invitation that lets people in right away, already in
+      showAfterSubmit(result);
     } catch (error) {
       if (error instanceof InviteApiError) {
         const code = error.code;
@@ -432,7 +443,7 @@ export default function InviteRequestPage() {
 
       case 'form': {
         const stepNow = usernameConfirmed ? 2 : 1;
-        const steps = ['Pick a name', 'Sign in with your app', 'The person who runs it says yes'];
+        const steps = ['Pick a name', 'Sign in with your app', inviteInfo?.autoApprove ? 'You’re in right away' : 'The person who runs it says yes'];
         const facts: string[] = [];
         if (inviteInfo?.maxUses && inviteInfo.maxUses > 0) facts.push(`${inviteInfo.currentUses} of ${inviteInfo.maxUses} used`);
         if (inviteInfo) {

@@ -5,6 +5,8 @@
  * All endpoints are under /public-library/* and don't require admin auth.
  */
 
+import type { PushTestResult } from '@/lib/pushDevices';
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
 
 // Custom error class for API errors
@@ -918,6 +920,10 @@ export const userPush = {
   },
   async renameDevice(userId: string, authKey: string, id: string, label: string): Promise<{ success: boolean }> {
     return request(`/public-library/push/devices/${encodeURIComponent(id)}`, { method: 'PATCH', authKey, body: JSON.stringify({ userId, label }) });
+  },
+  /** A real test push to this person's own devices only, answered device by device. */
+  async test(userId: string, authKey: string): Promise<{ results: PushTestResult[] }> {
+    return request('/public-library/push/test', { method: 'POST', authKey, body: JSON.stringify({ userId }) });
   },
   async removeDevice(userId: string, authKey: string, id: string): Promise<{ success: boolean }> {
     return request(`/public-library/push/devices/${encodeURIComponent(id)}`, { method: 'DELETE', authKey, body: JSON.stringify({ userId }) });

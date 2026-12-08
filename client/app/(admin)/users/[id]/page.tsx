@@ -3339,7 +3339,7 @@ function EditUserDetailsModal({
           <Button variant="secondary" onClick={onClose} disabled={isLoading}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={handleSave} isLoading={isLoading}>
+          <Button variant="primary" onClick={handleSave} isLoading={isLoading} data-save-window="">
             Save Changes
           </Button>
         </div>

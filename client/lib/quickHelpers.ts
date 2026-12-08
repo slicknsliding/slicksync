@@ -20,6 +20,7 @@ export const HELPERS = [
   { id: 'listrefresh', title: 'Lists refresh when you come back', line: 'Users, Groups, Addons, Invitations, the Vault and Catalogs fetch what changed when you come back to the app, and pulling down refreshes the list instead of reloading the page', on: true },
   { id: 'nextperson', title: 'Next and previous person', line: 'On a person’s page, arrows beside the bell go to the next or previous person in your Users order. On a computer ← and → do the same; on a phone, swipe sideways', on: true },
   { id: 'drafts', title: 'Half-filled windows come back', line: 'Close an Add window by accident and it opens again with what you had typed, with Start over to clear it. Passwords and keys are never kept', on: true },
+  { id: 'keyboard', title: 'Windows rise above the keyboard', line: 'On a phone, the window you type in moves up above the on-screen keyboard, so its Save button stays in sight', on: true },
 ] as const;
 
 export type HelperId = typeof HELPERS[number]['id'];
@@ -156,6 +157,20 @@ export function personNeighbors(order: string[] | null | undefined, id: string):
   const i = order.indexOf(id);
   if (i < 0) return null;
   return { index: i, total: order.length, prev: i > 0 ? order[i - 1] : null, next: i < order.length - 1 ? order[i + 1] : null };
+}
+
+/**
+ * Windows rise above the keyboard: where the room above an on-screen keyboard
+ * is, as how far down from the top of the page it starts, how far up from the
+ * bottom it ends and how tall it is. null when no keyboard is up: the visible
+ * part is not noticeably shorter than the page, or the page is pinch-zoomed
+ * (which shrinks it too).
+ */
+export function keyboardRoom(o: { innerHeight: number; height: number; offsetTop: number; scale: number }, min = 120): { top: number; bottom: number; height: number } | null {
+  if (o.scale > 1.05) return null;
+  const bottom = o.innerHeight - o.height - o.offsetTop;
+  if (bottom < min) return null;
+  return { top: Math.max(0, o.offsetTop), bottom, height: o.height };
 }
 
 /** Which way a touch is going once it has come far enough to tell: sideways ('x'), up or down ('y'), or not yet (null). */

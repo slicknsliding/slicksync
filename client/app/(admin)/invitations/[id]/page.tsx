@@ -681,6 +681,8 @@ export default function InvitationDetailPage() {
               uses: invitation.currentUses || invitation.uses || 0,
               membershipDuration: invitation.membershipDuration ?? invitation.membershipDurationDays ?? undefined,
               syncOnJoin: invitation.syncOnJoin === true,
+              autoApprove: invitation.autoApprove === true,
+              expiresAt: invitation.expiresAt || undefined,
               jellyfinServerKey: (invitation as { jellyfinServerKey?: string | null }).jellyfinServerKey || null,
             }}
             groups={groups}

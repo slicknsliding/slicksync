@@ -102,7 +102,8 @@ export function V2List({ children }: { children: ReactNode }) {
 /** The small v2 button (Sync, Fix sign-in, Open...). */
 export function V2Button({ children, onClick, primary, disabled, icon, label }: {
   children: ReactNode;
-  onClick?: () => void;
+  /** Gets the press, for a handler that opens something under the button. */
+  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   primary?: boolean;
   disabled?: boolean;
   icon?: ReactNode;
@@ -114,7 +115,7 @@ export function V2Button({ children, onClick, primary, disabled, icon, label }: 
       aria-label={label}
       className={primary ? 'v2-btn v2-btn-main' : 'v2-btn'}
       disabled={disabled}
-      onClick={(e) => { e.preventDefault(); e.stopPropagation(); onClick?.(); }}
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); onClick?.(e); }}
     >
       {icon}
       {children}

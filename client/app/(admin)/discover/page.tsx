@@ -17,6 +17,7 @@
  */
 
 import { RecentSearches } from '@/components/ui/RecentSearches';
+import { SortPill } from '@/components/ui/SortPill';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, Fragment } from 'react';
 import { Header } from '@/components/layout/Header';
 import { useLayoutMode } from '@/lib/layout-mode';
@@ -37,7 +38,7 @@ import {
 } from '@/lib/discoverWords';
 import { workAsPerson, bornLine, wikipediaLine } from '@/lib/personFacts';
 import {
-  MagnifyingGlassIcon, SparklesIcon, UserIcon, ChevronDownIcon, AdjustmentsHorizontalIcon, XMarkIcon,
+  MagnifyingGlassIcon, SparklesIcon, UserIcon, AdjustmentsHorizontalIcon, XMarkIcon,
   ArrowsRightLeftIcon, CheckIcon, CalendarDaysIcon, MapPinIcon, BellIcon, EyeIcon,
 } from '@heroicons/react/24/outline';
 import { toast } from '@/components/ui/Toast';
@@ -669,7 +670,6 @@ export default function DiscoverPage() {
 
   /* ---------------- Controls ---------------- */
 
-  const sortPop = usePopover();
   const filtersPop = usePopover();
   const titleFilters = lens === 'titles';
   const hasFilters = lens !== 'people' && enableWatchedIndicators || titleFilters;
@@ -687,11 +687,9 @@ export default function DiscoverPage() {
   ];
   const sortOptions: Array<{ key: string; label: string }> | null = lens === 'titles' && !debouncedQuery ? sorts : lens === 'watchlist' ? WATCHLIST_SORTS : null;
   const sortValue = lens === 'watchlist' ? watchlistSort : sort;
-  const sortLabel = sortOptions?.find((o) => o.key === sortValue)?.label ?? '';
   const pickSort = (key: string) => {
     if (lens === 'watchlist') setWatchlistSort(key as WatchlistSort);
     else setSort(key as SortKey);
-    sortPop.setOpen(false);
   };
 
   const lensesAvail: Array<{ key: Lens; label: string; count?: number }> = [
@@ -802,34 +800,7 @@ export default function DiscoverPage() {
   const sortFilters = !isTV && (sortOptions || hasFilters) ? (
       <div className="relative flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
         {sortOptions && (
-          <div ref={sortPop.ref} className="flex-1 sm:flex-none sm:relative">
-            <button
-              type="button"
-              onClick={() => sortPop.setOpen(!sortPop.open)}
-              aria-expanded={sortPop.open}
-              className="w-full h-10 sm:h-9 px-3.5 sm:px-3 rounded-xl sm:rounded-[10px] text-sm font-medium text-default inline-flex items-center justify-between sm:justify-start gap-1.5"
-              style={{ background: 'var(--color-surface-hover)' }}
-            >
-              <span><span className="text-muted">Sort</span> {sortLabel}</span>
-              <ChevronDownIcon className="w-3.5 h-3.5" />
-            </button>
-            {sortPop.open && (
-              <div ref={sortPop.fit} data-mh-root="" className="absolute left-0 right-0 sm:left-auto sm:right-0 top-full mt-2 z-30 sm:w-52 p-1.5 rounded-2xl overflow-y-auto" style={panelStyle}>
-                {sortOptions.map((o) => (
-                  <button
-                    key={o.key}
-                    type="button"
-                    onClick={() => pickSort(o.key)}
-                    data-mh-item=""
-                    className={`w-full h-10 px-3 rounded-lg text-sm text-left flex items-center justify-between ${sortValue === o.key ? 'text-default' : 'text-muted hover:text-default hover:bg-surface-hover'}`}
-                  >
-                    {o.label}
-                    {sortValue === o.key && <CheckIcon className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <SortPill options={sortOptions} value={sortValue} onChange={pickSort} />
         )}
         {hasFilters && (
           <div ref={filtersPop.ref} className={sortOptions ? 'sm:relative' : 'flex-1 sm:flex-none sm:relative'}>

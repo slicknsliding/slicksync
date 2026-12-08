@@ -6,6 +6,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { fxOn } from '@/lib/effects';
 import { JUMPS, SHORTCUTS } from '@/lib/shortcuts';
+import { isSaveKey, pressSave } from '@/lib/saveWindow';
 import { KeyTable } from './KeyTable';
 
 /**
@@ -76,6 +77,22 @@ export function KeyboardNav() {
   // way of resetting state when something it depends on changes.)
   const [seenPath, setSeenPath] = useState(pathname);
   if (seenPath !== pathname) { setSeenPath(pathname); setArmed(false); setSheet(false); }
+
+  // Ctrl+Enter (Cmd+Enter on a Mac) saves the window on top. Works while
+  // typing, which is the point; only a window that marked its save does it.
+  useEffect(() => {
+    if (isTV) return;
+    const onSave = (e: KeyboardEvent) => {
+      if (!isSaveKey(e)) return;
+      const windows = document.querySelectorAll('[role="dialog"]:not([data-shortcuts])');
+      const top = windows[windows.length - 1];
+      if (!top) return;
+      const marked = Array.from(top.querySelectorAll<HTMLElement>('[data-save-window]'));
+      if (pressSave(marked)) e.preventDefault();
+    };
+    window.addEventListener('keydown', onSave);
+    return () => window.removeEventListener('keydown', onSave);
+  }, [isTV]);
 
   useEffect(() => {
     if (isTV) return;

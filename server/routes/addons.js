@@ -97,7 +97,7 @@ async function prewarmManifests(urls, { concurrency = 6, timeoutMs = 8000 } = {}
 }
 
 // Shared helper function to reload a single addon
-async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestByResources, filterManifestByCatalogs, encrypt, decrypt, getDecryptedManifestUrl, manifestHash, silent = false }, autoSelectNewElements = true) {
+async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestByResources, filterManifestByCatalogs, encrypt, decrypt, getDecryptedManifestUrl, manifestHash, silent = false, timeoutMs = 0 }, autoSelectNewElements = true) {
   // Find the addon (scope to account to avoid cross-account mismatches)
   const addon = await prisma.addon.findFirst({
     where: { id: addonId, accountId: getAccountId(req) }
@@ -160,7 +160,8 @@ async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestB
     // carries on to the next addon when a reload throws.
     const policy = instancePolicy()
     try {
-      const manifestResponse = await safeFetch(transportUrl, {}, policy);
+      // Reload All passes a limit so one silent addon cannot hold the pass up.
+      const manifestResponse = await safeFetch(transportUrl, timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}, policy);
       if (!manifestResponse.ok) throw new Error(`HTTP ${manifestResponse.status}: ${manifestResponse.statusText}`)
       manifestData = await manifestResponse.json();
       setCachedManifest(cacheKey, manifestData)
@@ -2467,53 +2468,42 @@ module.exports = ({ prisma, getAccountId, decrypt, encrypt, getDecryptedManifest
     }
   });
 
-  // Reload all addons
+  // Reload all addons: three at a time (never two at one host), switched-off
+  // addons skipped, affected groups synced once at the end. Answers with one
+  // result per addon so the page can say what changed (utils/reloadAll.js).
   router.post('/reload-all', async (req, res) => {
     try {
-      const allAddons = await prisma.addon.findMany({
+      const { runReloadAll, TIMEOUT_MS } = require('../utils/reloadAll');
+      const rows = await prisma.addon.findMany({
         where: scopedWhere(req, {}),
-        select: { id: true, isActive: true, manifestUrl: true }
+        select: { id: true, name: true, isActive: true, manifestUrl: true }
       });
-      const addons = allAddons.filter(a => a.isActive && !!a.manifestUrl)
+      const addons = rows.map((a) => ({ ...a, url: a.manifestUrl ? getDecryptedManifestUrl(a, req) : null }));
 
-      if (addons.length === 0) {
-        return res.json({
-          message: 'No active addons found to reload',
-          reloadedCount: 0,
-          failedCount: 0,
-          total: 0
-        });
-      }
+      const { results, skipped, changedIds } = await runReloadAll(addons, (a) => reloadAddon(prisma, getAccountId, a.id, req, {
+        filterManifestByResources,
+        filterManifestByCatalogs,
+        encrypt,
+        decrypt,
+        getDecryptedManifestUrl,
+        manifestHash,
+        silent: true,
+        timeoutMs: TIMEOUT_MS
+      }), { timeoutMs: TIMEOUT_MS });
 
-      let reloadedCount = 0;
-      let failedCount = 0;
-      const changedIds = [];
+      for (const r of results) if (!r.ok) console.error(`Failed to reload addon ${r.id}: ${r.reason}`);
 
-      for (const addon of addons) {
-        try {
-          const result = await reloadAddon(prisma, getAccountId, addon.id, req, {
-            filterManifestByResources,
-            filterManifestByCatalogs,
-            encrypt,
-            decrypt,
-            getDecryptedManifestUrl,
-            manifestHash,
-            silent: true
-          });
-          if (result?.changed) changedIds.push(addon.id);
-          reloadedCount++;
-        } catch (error) {
-          console.error(`Failed to reload addon ${addon.id}:`, error);
-          failedCount++;
-        }
-      }
-
+      // One sync per affected group, after the reply (best-effort, as for a single reload).
       if (changedIds.length > 0) syncGroupsCarrying(changedIds, req);
+      const failed = results.filter((r) => !r.ok).length;
       res.json({
-        message: `Reloaded ${reloadedCount} addons successfully, ${failedCount} failed`,
-        reloaded: reloadedCount,
-        failed: failedCount,
-        total: addons.length
+        reloaded: results.length - failed,
+        failed,
+        changed: results.filter((r) => r.ok && r.changed).length,
+        skipped,
+        total: results.length,
+        synced: changedIds.length > 0,
+        results: results.map(({ name, ok, changed, gained, lost, reason }) => ({ name, ok, changed, gained, lost, ...(reason ? { reason } : {}) }))
       });
     } catch (error) {
       console.error('Error reloading all addons:', error);

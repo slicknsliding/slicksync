@@ -5,6 +5,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 import { decodeAddonConfig, AddonConfigField } from '@/lib/addonConfig';
+import { VaultKeyButton } from '@/components/addons/VaultKeyButton';
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 
 // In-place addon configuration editor. Decodes the settings most addons
@@ -34,13 +35,22 @@ export function AddonConfigModal({ isOpen, onClose, addonName, manifestUrl, onSa
   const [fields, setFields] = useState<AddonConfigField[] | null>(null);
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  // Fields filled from the Vault: key -> the entry's name, until the field is typed in again.
+  const [fromVault, setFromVault] = useState<Record<string, string>>({});
 
   // Fields state initializes lazily from the decoded config each time the
   // modal opens fresh (keyed remount handles reset - see call site).
   const current = fields ?? decoded?.fields ?? [];
 
-  const setField = (key: string, value: string) => {
+  const setField = (key: string, value: string, vaultName?: string) => {
     setFields(current.map((f) => (f.key === key ? { ...f, value } : f)));
+    setFromVault((prev) => {
+      if (vaultName) return { ...prev, [key]: vaultName };
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   };
 
   const handleSave = async () => {
@@ -80,6 +90,9 @@ export function AddonConfigModal({ isOpen, onClose, addonName, manifestUrl, onSa
                   <span className="font-mono">{f.key}</span>
                   <span className="flex items-center gap-2">
                     {f.kind !== 'string' && <span className="text-subtle normal-case">{f.kind === 'string-list' ? 'comma-separated' : f.kind}</span>}
+                    {f.sensitive && f.kind !== 'boolean' && (
+                      <VaultKeyButton fieldKey={f.key} onPick={(value, name) => setField(f.key, value, name)} />
+                    )}
                     {f.sensitive && (
                       <button
                         type="button"
@@ -114,12 +127,13 @@ export function AddonConfigModal({ isOpen, onClose, addonName, manifestUrl, onSa
                     className="w-full px-3 py-2 rounded-lg bg-surface-hover text-default text-sm font-mono border border-transparent focus:border-primary focus:outline-none"
                   />
                 )}
+                {fromVault[f.key] && <p className="mt-1 text-xs text-subtle">{`From the Vault: ${fromVault[f.key]}`}</p>}
               </div>
             ))}
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button variant="primary" size="sm" onClick={handleSave} disabled={saving}>
+            <Button variant="primary" size="sm" onClick={handleSave} disabled={saving} data-save-window="">
               {saving ? 'Saving…' : 'Save & redeploy'}
             </Button>
           </div>

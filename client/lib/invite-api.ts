@@ -11,6 +11,8 @@ export interface InvitationCheck {
   maxUses: number | null;
   currentUses: number;
   expiresAt: string | null;
+  /** Approves a sign-in at once, so there is no wait for a yes. */
+  autoApprove?: boolean;
   groupName?: string;
   /** Set when this invitation makes an account on a Jellyfin server. */
   jellyfinNewAccount?: { server: string } | null;

@@ -40,6 +40,304 @@ async function tellGroupMissing(prisma, accountId, { username, userId, groupName
   }
 }
 
+// Approving a sign-in request: the one code path behind the Approve button and
+// behind an invitation that lets people in right away (autoApprove). Returns
+// { status, body } for the route to send; throws only on an unexpected failure.
+// `respondedBy` is the account that answered (the admin, or the invitation's
+// own account when the invitation approved it, with `auto` set).
+// One approval at a time per invitation. An approval reads the use count,
+// makes the person, then raises the count, with waits in between: two at once
+// on the last seat would both read "one left" and both get in. Approve and
+// "Let people in right away" both come through here, and an instance is one
+// process, so a queue per invitation is enough.
+const approvalQueues = new Map()
+function oneAtATime(key, fn) {
+  const before = approvalQueues.get(key) || Promise.resolve()
+  const run = before.then(fn)
+  const settled = run.then(() => {}, () => {})
+  approvalQueues.set(key, settled)
+  settled.then(() => { if (approvalQueues.get(key) === settled) approvalQueues.delete(key) })
+  return run
+}
+
+async function acceptInviteRequest(prisma, decrypt, args) {
+  const found = await prisma.inviteRequest.findUnique({ where: { id: args.requestId }, include: { invitation: true } })
+  if (!found) return { status: 404, body: { error: 'Request not found' } }
+  // Everything is read again inside the queue, after any approval ahead of it.
+  return oneAtATime(found.invitationId || found.invitation?.id || args.requestId, () => acceptInviteRequestNow(prisma, decrypt, args))
+}
+
+async function acceptInviteRequestNow(prisma, decrypt, { requestId, accountId, groupName, respondedBy, auto = false }) {
+  const request = await prisma.inviteRequest.findUnique({
+    where: { id: requestId },
+    include: { invitation: true }
+  })
+
+  if (!request) return { status: 404, body: { error: 'Request not found' } }
+  if (request.invitation.accountId !== accountId) return { status: 403, body: { error: 'Forbidden' } }
+
+  // validate the invite is still usable
+  if (!request.invitation.isActive) {
+    return { status: 400, body: { error: 'Invitation is not active' } }
+  }
+  if (request.invitation.expiresAt && new Date(request.invitation.expiresAt) < new Date()) {
+    return { status: 400, body: { error: 'Invitation has expired' } }
+  }
+  if (
+    request.invitation.maxUses != null &&
+    request.invitation.maxUses > 0 &&
+    request.invitation.currentUses >= request.invitation.maxUses
+  ) {
+    return { status: 400, body: { error: 'Invitation has reached maximum uses' } }
+  }
+
+  // prefer groupName from body, then from request, then from invite, else null
+  const finalGroupName = groupName || request.groupName || request.invitation.groupName || null
+
+  // NEW FLOW: If request has stremioAuthKey, auto-create user on accept
+  // A request arrives with whichever credential its provider uses: a
+  // Stremio auth key, or a Nuvio refresh token. Either one means the
+  // person already proved who they are, so the user can be made now.
+  const isNuvioRequest = request.providerType === 'nuvio' && !!request.nuvioRefreshToken
+  const isJellyfinRequest = request.providerType === 'jellyfin' && !!request.jellyfinToken
+  if (request.stremioAuthKey || isNuvioRequest || isJellyfinRequest) {
+    // Ensure email uniqueness across all accounts
+    const { ensureEmailUniqueness } = require('../utils/helpers/database')
+    await ensureEmailUniqueness(prisma, request.email, request.invitation.accountId)
+
+    // Check if user already exists in this account. Scoped by providerType so the
+    // same email can exist as both a Stremio and a Nuvio user (see the identical fix
+    // in stremio.js) - without this, accepting a Stremio invite for someone whose
+    // email already has a Nuvio account incorrectly rejects them as "already registered".
+    const existingUser = await prisma.user.findFirst({
+      where: {
+        accountId: request.invitation.accountId,
+        email: request.email,
+        providerType: isJellyfinRequest ? 'jellyfin' : isNuvioRequest ? 'nuvio' : 'stremio'
+      }
+    })
+
+    if (existingUser) {
+      await prisma.inviteRequest.update({
+        where: { id: request.id },
+        data: { status: 'rejected' }
+      })
+      return { status: 409, body: { error: 'User is already registered to SlickSync' } }
+    }
+
+    // Compute expiration
+    let computedExpiresAt = null
+    const now = new Date()
+    const durationRaw = request.invitation.membershipDurationDays
+    if (durationRaw != null && !Number.isNaN(durationRaw)) {
+      const days = Number(durationRaw)
+      const debugMode =
+        process.env.DEBUG === 'true' ||
+        process.env.DEBUG === '1' ||
+        process.env.NEXT_PUBLIC_DEBUG === 'true' ||
+        process.env.NEXT_PUBLIC_DEBUG === '1'
+
+      if (debugMode && days === -1) {
+        computedExpiresAt = new Date(now.getTime() + 60 * 1000)
+      } else if (days > 0) {
+        computedExpiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000)
+      }
+    }
+
+    // Create the user
+    const newUser = await prisma.user.create({
+      data: {
+        accountId: request.invitation.accountId,
+        email: request.email,
+        username: request.username,
+        providerType: isJellyfinRequest ? 'jellyfin' : isNuvioRequest ? 'nuvio' : 'stremio',
+        stremioAuthKey: isNuvioRequest || isJellyfinRequest ? null : request.stremioAuthKey,
+        nuvioRefreshToken: isNuvioRequest ? request.nuvioRefreshToken : null,
+        nuvioUserId: isNuvioRequest ? request.nuvioUserId : null,
+        ...(isJellyfinRequest ? {
+          jellyfinServerUrl: request.jellyfinServerUrl,
+          jellyfinServerId: request.jellyfinServerId,
+          jellyfinServerKind: request.jellyfinServerKind,
+          jellyfinUserId: request.jellyfinUserId,
+          jellyfinUserName: request.jellyfinUserName,
+          jellyfinToken: request.jellyfinToken,
+        } : {}),
+        isActive: true,
+        expiresAt: computedExpiresAt,
+        inviteCode: request.invitation.inviteCode
+      }
+    })
+
+    // A Jellyfin account this invitation made was kept switched off
+    // until now (utils/jellyfinInviteAccounts.js).
+    if (isJellyfinRequest) {
+      try {
+        await require('../utils/jellyfinInviteAccounts').onAccepted(prisma, decrypt, request.invitation.accountId, newUser)
+      } catch (e) {
+        console.warn('Could not switch on the Jellyfin account made for this invite:', e?.message)
+      }
+    }
+
+    try {
+      const { emitAutomationEvent } = require('../utils/automation/engine')
+      await emitAutomationEvent(prisma, request.invitation.accountId, 'invite.accepted', {
+        username: newUser.username,
+        userId: newUser.id,
+        email: newUser.email,
+        inviteCode: request.invitation.inviteCode,
+        providerType: newUser.providerType,
+      })
+      // Also fires the broader user.created (see registry.js's comment on
+      // why both exist) - a rule watching for "any new user" shouldn't
+      // have to separately listen for invite.accepted too.
+      await emitAutomationEvent(prisma, request.invitation.accountId, 'user.created', {
+        username: newUser.username, userId: newUser.id, email: newUser.email, providerType: newUser.providerType,
+      })
+    } catch { /* emit never throws; guarding the require itself */ }
+
+    // Assign to group
+    if (finalGroupName) {
+      try {
+        const group = await prisma.group.findFirst({
+          where: {
+            accountId: request.invitation.accountId,
+            name: finalGroupName
+          }
+        })
+        if (group) {
+          // One queued, transactional change (see assignUserToGroup): two
+          // people accepted at the same moment each used to read the old
+          // member list and the second write erased the first person.
+          await require('../utils/helpers/database').assignUserToGroup(prisma, newUser.id, group.id, { appAccountId: request.invitation.accountId })
+
+          // Sync user addons if syncOnJoin is enabled
+          if (request.invitation.syncOnJoin) {
+            try {
+              const { syncUserAddons } = require('./users')
+              const reqLike = { appAccountId: request.invitation.accountId, headers: {} }
+              const syncResult = await syncUserAddons(prisma, newUser.id, false, reqLike, decrypt, () => request.invitation.accountId, true, { source: 'invite' })
+              if (syncResult?.success) {
+                console.log('✅ User synced on join')
+              } else {
+                console.warn('⚠️ Sync on join failed:', syncResult?.error)
+              }
+            } catch (syncError) {
+              console.error('❌ Error syncing user on join:', syncError)
+            }
+          }
+        } else {
+          await tellGroupMissing(prisma, request.invitation.accountId, { username: newUser.username, userId: newUser.id, groupName: finalGroupName, inviteCode: request.invitation.inviteCode })
+        }
+      } catch (error) {
+        console.error('Error assigning user to group:', error)
+      }
+    }
+
+    // Bump use count
+    const updatedInvitation = await prisma.invitation.update({
+      where: { id: request.invitation.id },
+      data: { currentUses: { increment: 1 } }
+    })
+
+    // Mark request as completed
+    const updatedRequest = await prisma.inviteRequest.update({
+      where: { id: requestId },
+      data: {
+        status: 'completed',
+        groupName: finalGroupName,
+        respondedAt: new Date(),
+        respondedBy
+      }
+    })
+
+    // Send webhook
+    try {
+      const account = await prisma.appAccount.findUnique({
+        where: { id: request.invitation.accountId },
+        select: { sync: true }
+      })
+      const syncCfg = parseSyncConfig(account?.sync)
+      const webhookUrl = syncCfg?.webhookUrl
+      if (syncCfg?.notifyOnInvite === true && webhookUrl) {
+        const hasLimit = updatedInvitation.maxUses != null && updatedInvitation.maxUses > 0
+        const usesLeft = hasLimit
+          ? Math.max(0, updatedInvitation.maxUses - updatedInvitation.currentUses)
+          : null
+        const usesLeftText = hasLimit && usesLeft !== null
+          ? `${usesLeft} / ${updatedInvitation.maxUses}`
+          : 'Unlimited'
+
+        const titleGroup = finalGroupName ? ` ${finalGroupName}` : ''
+        const title = `User ${newUser.username} Accepted${titleGroup} via Invite`
+
+        const embed = {
+          title: title,
+          description: auto
+              ? `The invitation lets people in right away. User has been automatically created.`
+              : `Admin accepted invite request. User has been automatically created.`,
+          color: 0x22c55e,
+          fields: [
+            { name: 'Username', value: formatCodeBlock(newUser.username), inline: true },
+            { name: 'Email', value: formatCodeBlock(newUser.email), inline: true },
+            { name: 'Group', value: formatCodeBlock(finalGroupName || 'No group'), inline: true },
+            { name: 'Invite Code', value: formatCodeBlock(request.invitation.inviteCode), inline: true },
+            { name: 'Uses Left', value: formatCodeBlock(usesLeftText), inline: true }
+          ],
+          timestamp: new Date().toISOString()
+        }
+
+        const appVersion = getAppVersion()
+        if (appVersion) {
+          embed.footer = { text: `SlickSync v${appVersion}` }
+        }
+
+        await postDiscord(webhookUrl, null, {
+          embeds: [embed],
+          avatar_url: 'https://raw.githubusercontent.com/iamneur0/slicksync/refs/heads/main/client/public/logo-black.png'
+        })
+      }
+      // Push mirror (self-gates on notifyOnInvite; independent of webhook).
+      await notifyPushForType(prisma, request.invitation.accountId, 'notifyOnInvite', {
+        title: `${newUser.username} joined`,
+        body: `Accepted invite${finalGroupName ? ` · ${finalGroupName}` : ''}`,
+        icon: '/android-chrome-192x192.png',
+        url: '/invitations',
+      })
+    } catch (webhookError) {
+      console.error('Failed to send user accepted webhook:', webhookError)
+    }
+
+    return { status: 200, body: updatedRequest }
+  }
+
+  // LEGACY FLOW: No stremioAuthKey — just mark as accepted (user will do OAuth separately)
+  const updatedRequest = await prisma.inviteRequest.update({
+    where: { id: requestId },
+    data: {
+      status: 'accepted',
+      groupName: finalGroupName,
+      respondedAt: new Date(),
+      respondedBy
+    }
+  })
+
+  return { status: 200, body: updatedRequest }
+}
+
+// An invitation may only let people in right away when something ends it: a
+// use limit or an end date. Returns the refusal message, or null when fine.
+function autoApproveRefusal(autoApprove, maxUses, expiresAt) {
+  if (autoApprove !== true) return null
+  if (Number(maxUses) > 0 || expiresAt) return null
+  return 'Set Max uses or an end date first. Without one, anyone who gets the link would be let in.'
+}
+
+// Whether an invitation really lets people in right away: the switch is on and
+// something ends it (a stored row might hold the switch without a limit).
+function letsPeopleInRightAway(invitation) {
+  return invitation?.autoApprove === true && autoApproveRefusal(true, invitation.maxUses, invitation.expiresAt) === null
+}
+
 module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assignUserToGroup }) => {
   const router = express.Router()
 
@@ -106,7 +404,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
       const accountId = getAccountId(req)
       if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
 
-      const { name, maxUses, expiresAt, groupName, syncOnJoin, membershipDurationDays } = req.body
+      const { name, maxUses, expiresAt, groupName, syncOnJoin, autoApprove, membershipDurationDays } = req.body
 
       // make sure code is unique
       let inviteCode
@@ -129,6 +427,9 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
           ? 0
           : Number(maxUses)
 
+      const refusal = autoApproveRefusal(autoApprove === true, parsedMaxUses, expiresAt)
+      if (refusal) return res.status(400).json({ error: refusal })
+
       const parsedMembershipDuration =
         membershipDurationDays === null || membershipDurationDays === undefined || Number.isNaN(Number(membershipDurationDays))
           ? null
@@ -146,7 +447,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
           expiresAt: expiresAt ? new Date(expiresAt) : null,
           membershipDurationDays: parsedMembershipDuration,
           isActive: true,
-          syncOnJoin: syncOnJoin === true
+          syncOnJoin: syncOnJoin === true,
+          autoApprove: autoApprove === true
         }
       })
 
@@ -260,7 +562,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
       if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
 
       const { id } = req.params
-      const { name, groupName, syncOnJoin, expiresAt, membershipDurationDays, maxUses, createdAt } = req.body
+      const { name, groupName, syncOnJoin, autoApprove, expiresAt, membershipDurationDays, maxUses, createdAt } = req.body
 
       const invitation = await prisma.invitation.findFirst({ where: { id, accountId } })
       if (!invitation) return res.status(404).json({ error: 'Invitation not found' })
@@ -269,6 +571,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
       if (name !== undefined) updateData.name = name || null
       if (groupName !== undefined) updateData.groupName = groupName || null
       if (syncOnJoin !== undefined) updateData.syncOnJoin = syncOnJoin === true
+      if (autoApprove !== undefined) updateData.autoApprove = autoApprove === true
       if (expiresAt !== undefined) updateData.expiresAt = expiresAt ? new Date(expiresAt) : null
       if (membershipDurationDays !== undefined) {
         updateData.membershipDurationDays =
@@ -284,6 +587,12 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
             : Number(maxUses)
       }
       if (createdAt !== undefined) updateData.createdAt = createdAt ? new Date(createdAt) : invitation.createdAt
+
+      // What the invitation would be after this edit: if it lets people in right
+      // away it still needs a use limit or an end date.
+      const after = { ...invitation, ...updateData }
+      const refusal = autoApproveRefusal(after.autoApprove, after.maxUses, after.expiresAt)
+      if (refusal) return res.status(400).json({ error: refusal })
 
       const updated = await prisma.invitation.update({
         where: { id },
@@ -385,258 +694,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
       const { requestId } = req.params
       const { groupName } = req.body
 
-      const request = await prisma.inviteRequest.findUnique({
-        where: { id: requestId },
-        include: { invitation: true }
-      })
-
-      if (!request) return res.status(404).json({ error: 'Request not found' })
-      if (request.invitation.accountId !== accountId) return res.status(403).json({ error: 'Forbidden' })
-
-      // validate the invite is still usable
-      if (!request.invitation.isActive) {
-        return res.status(400).json({ error: 'Invitation is not active' })
-      }
-      if (request.invitation.expiresAt && new Date(request.invitation.expiresAt) < new Date()) {
-        return res.status(400).json({ error: 'Invitation has expired' })
-      }
-      if (
-        request.invitation.maxUses != null &&
-        request.invitation.maxUses > 0 &&
-        request.invitation.currentUses >= request.invitation.maxUses
-      ) {
-        return res.status(400).json({ error: 'Invitation has reached maximum uses' })
-      }
-
-      // prefer groupName from body, then from request, then from invite, else null
-      const finalGroupName = groupName || request.groupName || request.invitation.groupName || null
-
-      // NEW FLOW: If request has stremioAuthKey, auto-create user on accept
-      // A request arrives with whichever credential its provider uses: a
-      // Stremio auth key, or a Nuvio refresh token. Either one means the
-      // person already proved who they are, so the user can be made now.
-      const isNuvioRequest = request.providerType === 'nuvio' && !!request.nuvioRefreshToken
-      const isJellyfinRequest = request.providerType === 'jellyfin' && !!request.jellyfinToken
-      if (request.stremioAuthKey || isNuvioRequest || isJellyfinRequest) {
-        // Ensure email uniqueness across all accounts
-        const { ensureEmailUniqueness } = require('../utils/helpers/database')
-        await ensureEmailUniqueness(prisma, request.email, request.invitation.accountId)
-
-        // Check if user already exists in this account. Scoped by providerType so the
-        // same email can exist as both a Stremio and a Nuvio user (see the identical fix
-        // in stremio.js) - without this, accepting a Stremio invite for someone whose
-        // email already has a Nuvio account incorrectly rejects them as "already registered".
-        const existingUser = await prisma.user.findFirst({
-          where: {
-            accountId: request.invitation.accountId,
-            email: request.email,
-            providerType: isJellyfinRequest ? 'jellyfin' : isNuvioRequest ? 'nuvio' : 'stremio'
-          }
-        })
-
-        if (existingUser) {
-          await prisma.inviteRequest.update({
-            where: { id: request.id },
-            data: { status: 'rejected' }
-          })
-          return res.status(409).json({ error: 'User is already registered to SlickSync' })
-        }
-
-        // Compute expiration
-        let computedExpiresAt = null
-        const now = new Date()
-        const durationRaw = request.invitation.membershipDurationDays
-        if (durationRaw != null && !Number.isNaN(durationRaw)) {
-          const days = Number(durationRaw)
-          const debugMode =
-            process.env.DEBUG === 'true' ||
-            process.env.DEBUG === '1' ||
-            process.env.NEXT_PUBLIC_DEBUG === 'true' ||
-            process.env.NEXT_PUBLIC_DEBUG === '1'
-
-          if (debugMode && days === -1) {
-            computedExpiresAt = new Date(now.getTime() + 60 * 1000)
-          } else if (days > 0) {
-            computedExpiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000)
-          }
-        }
-
-        // Create the user
-        const newUser = await prisma.user.create({
-          data: {
-            accountId: request.invitation.accountId,
-            email: request.email,
-            username: request.username,
-            providerType: isJellyfinRequest ? 'jellyfin' : isNuvioRequest ? 'nuvio' : 'stremio',
-            stremioAuthKey: isNuvioRequest || isJellyfinRequest ? null : request.stremioAuthKey,
-            nuvioRefreshToken: isNuvioRequest ? request.nuvioRefreshToken : null,
-            nuvioUserId: isNuvioRequest ? request.nuvioUserId : null,
-            ...(isJellyfinRequest ? {
-              jellyfinServerUrl: request.jellyfinServerUrl,
-              jellyfinServerId: request.jellyfinServerId,
-              jellyfinServerKind: request.jellyfinServerKind,
-              jellyfinUserId: request.jellyfinUserId,
-              jellyfinUserName: request.jellyfinUserName,
-              jellyfinToken: request.jellyfinToken,
-            } : {}),
-            isActive: true,
-            expiresAt: computedExpiresAt,
-            inviteCode: request.invitation.inviteCode
-          }
-        })
-
-        // A Jellyfin account this invitation made was kept switched off
-        // until now (utils/jellyfinInviteAccounts.js).
-        if (isJellyfinRequest) {
-          try {
-            await require('../utils/jellyfinInviteAccounts').onAccepted(prisma, decrypt, request.invitation.accountId, newUser)
-          } catch (e) {
-            console.warn('Could not switch on the Jellyfin account made for this invite:', e?.message)
-          }
-        }
-
-        try {
-          const { emitAutomationEvent } = require('../utils/automation/engine')
-          await emitAutomationEvent(prisma, request.invitation.accountId, 'invite.accepted', {
-            username: newUser.username,
-            userId: newUser.id,
-            email: newUser.email,
-            inviteCode: request.invitation.inviteCode,
-            providerType: newUser.providerType,
-          })
-          // Also fires the broader user.created (see registry.js's comment on
-          // why both exist) - a rule watching for "any new user" shouldn't
-          // have to separately listen for invite.accepted too.
-          await emitAutomationEvent(prisma, request.invitation.accountId, 'user.created', {
-            username: newUser.username, userId: newUser.id, email: newUser.email, providerType: newUser.providerType,
-          })
-        } catch { /* emit never throws; guarding the require itself */ }
-
-        // Assign to group
-        if (finalGroupName) {
-          try {
-            const group = await prisma.group.findFirst({
-              where: {
-                accountId: request.invitation.accountId,
-                name: finalGroupName
-              }
-            })
-            if (group) {
-              // One queued, transactional change (see assignUserToGroup): two
-              // people accepted at the same moment each used to read the old
-              // member list and the second write erased the first person.
-              await require('../utils/helpers/database').assignUserToGroup(prisma, newUser.id, group.id, { appAccountId: request.invitation.accountId })
-
-              // Sync user addons if syncOnJoin is enabled
-              if (request.invitation.syncOnJoin) {
-                try {
-                  const { syncUserAddons } = require('./users')
-                  const reqLike = { appAccountId: request.invitation.accountId, headers: {} }
-                  const syncResult = await syncUserAddons(prisma, newUser.id, false, reqLike, decrypt, () => request.invitation.accountId, true, { source: 'invite' })
-                  if (syncResult?.success) {
-                    console.log('✅ User synced on join')
-                  } else {
-                    console.warn('⚠️ Sync on join failed:', syncResult?.error)
-                  }
-                } catch (syncError) {
-                  console.error('❌ Error syncing user on join:', syncError)
-                }
-              }
-            } else {
-              await tellGroupMissing(prisma, request.invitation.accountId, { username: newUser.username, userId: newUser.id, groupName: finalGroupName, inviteCode: request.invitation.inviteCode })
-            }
-          } catch (error) {
-            console.error('Error assigning user to group:', error)
-          }
-        }
-
-        // Bump use count
-        const updatedInvitation = await prisma.invitation.update({
-          where: { id: request.invitation.id },
-          data: { currentUses: { increment: 1 } }
-        })
-
-        // Mark request as completed
-        const updatedRequest = await prisma.inviteRequest.update({
-          where: { id: requestId },
-          data: {
-            status: 'completed',
-            groupName: finalGroupName,
-            respondedAt: new Date(),
-            respondedBy: accountId
-          }
-        })
-
-        // Send webhook
-        try {
-          const account = await prisma.appAccount.findUnique({
-            where: { id: request.invitation.accountId },
-            select: { sync: true }
-          })
-          const syncCfg = parseSyncConfig(account?.sync)
-          const webhookUrl = syncCfg?.webhookUrl
-          if (syncCfg?.notifyOnInvite === true && webhookUrl) {
-            const hasLimit = updatedInvitation.maxUses != null && updatedInvitation.maxUses > 0
-            const usesLeft = hasLimit
-              ? Math.max(0, updatedInvitation.maxUses - updatedInvitation.currentUses)
-              : null
-            const usesLeftText = hasLimit && usesLeft !== null
-              ? `${usesLeft} / ${updatedInvitation.maxUses}`
-              : 'Unlimited'
-
-            const titleGroup = finalGroupName ? ` ${finalGroupName}` : ''
-            const title = `User ${newUser.username} Accepted${titleGroup} via Invite`
-
-            const embed = {
-              title: title,
-              description: `Admin accepted invite request. User has been automatically created.`,
-              color: 0x22c55e,
-              fields: [
-                { name: 'Username', value: formatCodeBlock(newUser.username), inline: true },
-                { name: 'Email', value: formatCodeBlock(newUser.email), inline: true },
-                { name: 'Group', value: formatCodeBlock(finalGroupName || 'No group'), inline: true },
-                { name: 'Invite Code', value: formatCodeBlock(request.invitation.inviteCode), inline: true },
-                { name: 'Uses Left', value: formatCodeBlock(usesLeftText), inline: true }
-              ],
-              timestamp: new Date().toISOString()
-            }
-
-            const appVersion = getAppVersion()
-            if (appVersion) {
-              embed.footer = { text: `SlickSync v${appVersion}` }
-            }
-
-            await postDiscord(webhookUrl, null, {
-              embeds: [embed],
-              avatar_url: 'https://raw.githubusercontent.com/iamneur0/slicksync/refs/heads/main/client/public/logo-black.png'
-            })
-          }
-          // Push mirror (self-gates on notifyOnInvite; independent of webhook).
-          await notifyPushForType(prisma, request.invitation.accountId, 'notifyOnInvite', {
-            title: `${newUser.username} joined`,
-            body: `Accepted invite${finalGroupName ? ` · ${finalGroupName}` : ''}`,
-            icon: '/android-chrome-192x192.png',
-            url: '/invitations',
-          })
-        } catch (webhookError) {
-          console.error('Failed to send user accepted webhook:', webhookError)
-        }
-
-        return res.json(updatedRequest)
-      }
-
-      // LEGACY FLOW: No stremioAuthKey — just mark as accepted (user will do OAuth separately)
-      const updatedRequest = await prisma.inviteRequest.update({
-        where: { id: requestId },
-        data: {
-          status: 'accepted',
-          groupName: finalGroupName,
-          respondedAt: new Date(),
-          respondedBy: accountId
-        }
-      })
-
-      res.json(updatedRequest)
+      const result = await acceptInviteRequest(prisma, decrypt, { requestId, accountId, groupName, respondedBy: accountId })
+      res.status(result.status).json(result.body)
     } catch (error) {
       console.error('Error accepting request:', error)
       res.status(500).json({ error: 'Failed to accept request' })
@@ -1190,6 +1249,7 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
         expiresAt: invitation.expiresAt,
         currentUses: invitation.currentUses,
         maxUses: invitation.maxUses,
+        autoApprove: letsPeopleInRightAway(invitation),
         jellyfinNewAccount,
       })
     } catch (error) {
@@ -1393,8 +1453,21 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
       // Tell open dashboards and bells to look now (they refetch what they show).
       try { require('../utils/liveEvents').emitLive(invitation.accountId, 'notification') } catch { /* live nudge is optional */ }
 
+      // An invitation that lets people in right away answers its own request,
+      // through the same code the Approve button runs. If that can't finish (the
+      // link just filled up, say) the request stays pending for the admin.
+      let shown = request
+      if (letsPeopleInRightAway(invitation)) {
+        try {
+          const result = await acceptInviteRequest(prisma, decrypt, { requestId: request.id, accountId: invitation.accountId, groupName: null, respondedBy: invitation.accountId, auto: true })
+          if (result.status === 200 && result.body) shown = result.body
+        } catch (approveError) {
+          console.error('Error approving a request right away:', approveError)
+        }
+      }
+
       // The stored sign-in stays on the server.
-      const { jellyfinToken: _token, stremioAuthKey: _key, nuvioRefreshToken: _refresh, ...safeRequest } = request
+      const { jellyfinToken: _token, stremioAuthKey: _key, nuvioRefreshToken: _refresh, ...safeRequest } = shown
       res.json(safeRequest)
     } catch (error) {
       await discardMade()

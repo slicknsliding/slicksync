@@ -22,6 +22,7 @@ import { showDeletedWithUndo } from '@/components/ui/undoToast';
 import { BeginnerHint } from '@/components/ui/BeginnerHint';
 import { AddonDirectoryModal } from '@/components/addons/AddonDirectoryModal';
 import { AddChoiceMenu } from '@/components/addons/AddChoiceMenu';
+import { ReloadAllPopup, showReloadAllToast } from '@/components/addons/ReloadAllPopup';
 import { JellyfinServerModal } from '@/components/addons/JellyfinServerModal';
 import { JellyfinServerCard } from '@/components/addons/JellyfinServerCard';
 import { Dialog, DialogPanel } from '@headlessui/react';
@@ -31,7 +32,7 @@ import { useIsMobile } from '@/lib/hooks/useIsMobile';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { toast } from '@/components/ui/Toast';
 import { PasteButton, usePasteButton } from '@/components/ui/PasteButton';
-import { api, Addon, type HouseholdServer, type ConfigServerLink } from '@/lib/api';
+import { api, Addon, type HouseholdServer, type ConfigServerLink, type ReloadAllResult } from '@/lib/api';
 import { useDefaultViewMode } from '@/lib/viewMode';
 import { useSortableDragState } from '@/components/ui/DragSortable';
 import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -269,6 +270,9 @@ export default function AddonsPage() {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isReloading, setIsReloading] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  // Reload All: what it found, shown in a popup under the button.
+  const reloadAnchorRef = useRef<HTMLSpanElement>(null);
+  const [reloadResult, setReloadResult] = useState<ReloadAllResult | null>(null);
 
   // Single item delete state (for quick action menu)
   const [deleteTarget, setDeleteTarget] = useState<AddonDisplay | null>(null);
@@ -747,22 +751,15 @@ export default function AddonsPage() {
     };
   }, [addonsDisplay, handleToggleProtect, handleSetTag, handleCreateAndSetTag]);
 
+  // One server pass (a few at a time, switched-off addons skipped, groups
+  // synced once); it answers with what changed per addon.
   const handleReloadAllAddons = async () => {
     setIsReloading(true);
+    setReloadResult(null);
     try {
-      const addonIds = addons.map(a => a.id);
-      let success = 0;
-      for (const id of addonIds) {
-        try {
-          await api.reloadAddon(id);
-          success++;
-        } catch (err) {
-          console.error('Failed to reload addon:', err);
-        }
-      }
-      if (success > 0) {
-        toast.success(`Reloaded ${success} addon${success !== 1 ? 's' : ''} successfully`);
-      }
+      const result = await api.reloadAllAddons();
+      showReloadAllToast(result);
+      if (result.total > 0) setReloadResult(result);
       const addonsData = await api.getAddons();
       setAddons(addonsData);
     } catch (err: any) {
@@ -773,14 +770,16 @@ export default function AddonsPage() {
   };
 
   const reloadAllButtonInner = (
-    <Button
-      variant="secondary"
-      leftIcon={<ArrowPathIcon className={`w-5 h-5 ${isReloading ? 'animate-spin' : ''}`} />}
-      onClick={handleReloadAllAddons}
-      disabled={isReloading}
-    >
-      {isReloading ? 'Reloading...' : 'Reload All'}
-    </Button>
+    <span ref={reloadAnchorRef} className="inline-flex">
+      <Button
+        variant="secondary"
+        leftIcon={<ArrowPathIcon className={`w-5 h-5 ${isReloading ? 'animate-spin' : ''}`} />}
+        onClick={handleReloadAllAddons}
+        disabled={isReloading}
+      >
+        {isReloading ? 'Reloading...' : 'Reload All'}
+      </Button>
+    </span>
   );
   const reloadAllButton = isTV ? (
     <TVFocusable onEnterPress={handleReloadAllAddons}>{reloadAllButtonInner}</TVFocusable>
@@ -790,6 +789,7 @@ export default function AddonsPage() {
       <ArrangeButton arrange={kindArrange} />{reloadAllButtonInner}
     </div>
   ) : reloadAllButtonInner;
+  const reloadPopup = reloadResult ? <ReloadAllPopup anchorRef={reloadAnchorRef} result={reloadResult} onClose={() => setReloadResult(null)} /> : null;
   const subtitle = isLoading ? 'Loading...' : v2 ? v2Subtitle : `${addons.length} addon${addons.length !== 1 ? 's' : ''} • ${protectedCount} protected`;
 
   return (
@@ -797,6 +797,7 @@ export default function AddonsPage() {
       <Head>
         <title>SlickSync - Addons</title>
       </Head>
+      {reloadPopup}
       {layoutMode !== 'nebula' && (
         <Header
           title="Addons"

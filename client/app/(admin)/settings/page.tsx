@@ -9,6 +9,7 @@ import { Button, Card, Badge, Modal, ConfirmModal, Avatar, ComboBox, ProviderKey
 import { PageSection } from '@/components/layout/PageContainer';
 import { useTheme } from '@/lib/theme';
 import { copyToClipboard } from '@/lib/clipboard';
+import { guessDeviceName } from '@/lib/pushDevices';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { api, SyncSettings, AccountStats, PushDevice, PasskeyRow } from '@/lib/api';
 import { toast, showToast } from '@/components/ui/Toast';
@@ -55,7 +56,7 @@ import {
   ArrowTopRightOnSquareIcon,
   InformationCircleIcon,
 } from '@heroicons/react/24/outline';
-import { SETTINGS_TV_CONTENT, SettingsNavigation, collectSettingsEntries, settingsTabTVKey, type SettingsTabDef } from '@/components/settings/SettingsNavigation';
+import { SETTINGS_TV_CONTENT, SettingsNavigation, collectSettingsEntries, settingRowByTitle, settingsTabTVKey, type SettingsTabDef } from '@/components/settings/SettingsNavigation';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVControlZone } from '@/components/tv/TVControlZone';
@@ -94,28 +95,6 @@ function getSupportedTimezones(): string[] {
 }
 
 const TIMEZONES = getSupportedTimezones();
-
-// Best-effort friendly guess from a stored User-Agent string, for a device
-// that's never been given a custom label. Rough on purpose - this is a
-// fallback shown alongside a rename control, not a full UA parser.
-function guessDeviceName(userAgent: string | null): string {
-  if (!userAgent) return 'Unknown device';
-  const ua = userAgent;
-  const isIOS = /iPhone|iPad|iPod/.test(ua);
-  const isAndroid = /Android/.test(ua);
-  const isMac = /Macintosh/.test(ua);
-  const isWindows = /Windows/.test(ua);
-  const browser = /Firefox/.test(ua) ? 'Firefox'
-    : /Edg\//.test(ua) ? 'Edge'
-    : /Chrome/.test(ua) ? 'Chrome'
-    : /Safari/.test(ua) ? 'Safari'
-    : 'Browser';
-  if (isIOS) return `${/iPad/.test(ua) ? 'iPad' : 'iPhone'} - ${browser}`;
-  if (isAndroid) return `Android - ${browser}`;
-  if (isMac) return `Mac - ${browser}`;
-  if (isWindows) return `Windows - ${browser}`;
-  return browser;
-}
 
 function isMobileDevice(userAgent: string | null): boolean {
   return !!userAgent && /iPhone|iPad|iPod|Android/.test(userAgent);
@@ -213,6 +192,8 @@ function findSettingElement(target: string): HTMLElement | null {
     // v2 renames some settings; the row remembers its older name.
     ?? document.querySelector(`[data-setting-also="${CSS.escape(target)}"]`);
   if (exact) return exact as HTMLElement;
+  const themesRow = settingRowByTitle(target);
+  if (themesRow) return themesRow;
   const t = target.trim().toLowerCase();
   for (const el of Array.from(document.querySelectorAll('label, h2, h3'))) {
     const txt = (el.textContent || '').trim().toLowerCase();
@@ -877,6 +858,18 @@ export default function SettingsPage() {
           return;
         }
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        // A section opened just now is still growing, so the row moves down
+        // after that scroll (a phone's long sections most): look again once
+        // it has opened, and scroll only if the row is still off screen.
+        if (tries > 0) {
+          for (const ms of [500, 1100]) {
+            setTimeout(() => {
+              if (cancelled) return;
+              const r = el.getBoundingClientRect();
+              if (r.top < 0 || r.bottom > window.innerHeight) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, ms);
+          }
+        }
         const prevShadow = el.style.boxShadow;
         el.style.transition = 'box-shadow 0.3s ease';
         el.style.boxShadow = '0 0 0 2px var(--color-primary)';
@@ -1231,7 +1224,11 @@ export default function SettingsPage() {
 
         {v2 && <ArrangeBar arrange={arranges[activeTab]} />}
 
-        {activeTab === 'themes' && <ThemesPanel embedded arrange={v2 ? arranges.themes : undefined} />}
+        {/* Always mounted (hidden when not open), like every other section, so
+            "Find a setting" can read its rows. */}
+        <div hidden={activeTab !== 'themes'} data-settings-pane="themes">
+          <ThemesPanel embedded active={activeTab === 'themes'} arrange={v2 ? arranges.themes : undefined} />
+        </div>
 
         {activeTab === 'about' && (v2
           ? <AboutV2 arrange={arranges.about} lumiere={!isPublicInstance && !!syncSettings.lumiereDbUrl} shared={isPublicInstance} />

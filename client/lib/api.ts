@@ -4,6 +4,7 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
 
 import type { HistoryImportFileResult } from './user-api';
+import type { PushTestResult } from '@/lib/pushDevices';
 import { loginUrlFor } from './safeNextPath';
 
 // One entry in a cast member's filmography, as /api/discover/person returns it.
@@ -1507,6 +1508,7 @@ class ApiClient {
       // Backend expects membershipDurationDays, not membershipDuration
       membershipDurationDays: data.membershipDuration ?? null,
       syncOnJoin: data.syncOnJoin ?? false,
+      autoApprove: data.autoApprove ?? false,
       jellyfinServerKey: data.jellyfinServerKey || null,
     };
     const result = await this.fetch<any>('/invitations', {
@@ -1527,6 +1529,7 @@ class ApiClient {
     if (data.expiresAt !== undefined) payload.expiresAt = data.expiresAt || null;
     if (data.membershipDuration !== undefined) payload.membershipDurationDays = data.membershipDuration ?? null;
     if (data.syncOnJoin !== undefined) payload.syncOnJoin = data.syncOnJoin;
+    if (data.autoApprove !== undefined) payload.autoApprove = data.autoApprove;
     if (data.jellyfinServerKey !== undefined) payload.jellyfinServerKey = data.jellyfinServerKey || null;
 
     return this.fetch<Invitation>(`/invitations/${id}`, {
@@ -2008,6 +2011,11 @@ class ApiClient {
     return this.fetch<{ success: boolean }>(`/push/devices/${id}`, { method: 'DELETE' });
   }
 
+  /** A real test push to every device on the account, answered device by device. */
+  async sendTestPush() {
+    return this.fetch<{ results: PushTestResult[] }>('/push/test', { method: 'POST' });
+  }
+
   async repairAddons() {
     return this.fetch<{ inspected: number; updated: number }>('/settings/repair-addons', {
       method: 'POST',
@@ -2200,7 +2208,7 @@ class ApiClient {
   }
 
   async reloadAllAddons() {
-    return this.fetch<{ reloaded: number }>('/addons/reload-all', { method: 'POST' });
+    return this.fetch<ReloadAllResult>('/addons/reload-all', { method: 'POST' });
   }
 
   // Import/Export
@@ -3137,6 +3145,11 @@ class ApiClient {
   async getVaultEntries(category?: string) {
     const qs = category ? `?category=${encodeURIComponent(category)}` : '';
     return this.fetch<VaultListResponse>(`/vault${qs}`);
+  }
+
+  /** Keys an addon's settings can take: name, kind and the last four characters only. */
+  async getVaultKeyPicker() {
+    return this.fetch<{ entries: VaultPickerKey[] }>('/vault/key-picker');
   }
 
   async getVaultEntry(id: string) {
@@ -4666,6 +4679,29 @@ export type VaultTestType = 'manual' | 'generic_http' | 'real_debrid' | 'torbox'
   // A playlist address, a real usenet sign-in, a Jellyfin (or AIOStreams app) sign-in, an AIOStreams configuration, and the four metadata keys SlickSync can ask about.
   | 'm3u_playlist' | 'nntp_auth' | 'jellyfin_auth' | 'aiostreams_config' | 'tmdb_key' | 'omdb_key' | 'mdblist_key' | 'rpdb_key';
 
+/** One row of GET /vault/key-picker (never the key itself). */
+export interface VaultPickerKey {
+  id: string;
+  name: string;
+  category: VaultCategory;
+  provider?: string | null;
+  testType?: string | null;
+  tail: string;
+}
+
+/** POST /addons/reload-all: one result per addon that was reloaded (switched-off ones are only counted). */
+export interface ReloadAllResult {
+  reloaded: number;
+  failed: number;
+  changed: number;
+  /** Switched-off addons, left alone. */
+  skipped: number;
+  total: number;
+  /** Groups carrying a changed addon were synced (once, after the reply). */
+  synced: boolean;
+  results: { name: string; ok: boolean; changed: boolean; gained: string[]; lost: string[]; reason?: string }[];
+}
+
 export interface VaultEntry {
   id: string;
   name: string;
@@ -4869,6 +4905,8 @@ export interface Invitation {
   membershipDuration?: number | null;
   membershipDurationDays?: number | null;
   syncOnJoin: boolean;
+  /** Approves a sign-in at once; the server only allows it with a use limit or an end date. */
+  autoApprove?: boolean;
   createdAt: string;
   isActive?: boolean;
   requests?: InviteRequest[];
@@ -4882,6 +4920,7 @@ export interface CreateInvitationData {
   expiresAt?: string;
   membershipDuration?: number;
   syncOnJoin?: boolean;
+  autoApprove?: boolean;
   /** A real Jellyfin server whose account this invitation makes; null for none. */
   jellyfinServerKey?: string | null;
 }
@@ -5040,6 +5079,12 @@ export interface SyncSettings {
    * watchdog rolls back automatically on a failed health check. */
   autoUpdateEnabled?: boolean;
   autoUpdateHour?: number;
+  /** The zone autoUpdateHour is read in (IANA name); null = the server's clock. Read-only. */
+  autoUpdateTimezone?: string | null;
+  /** What the last nightly look did, for the card's one status line. Read-only. */
+  autoUpdateStatus?: { kind: 'updated' | 'skipped' | 'held' | 'upToDate' | 'failed'; line: string | null; at: string | null; version: string | null; heldNights: number } | null;
+  /** On by default: the watchdog restarts the app when it freezes or stops. */
+  autoRestartEnabled?: boolean;
   /** Key Pool, opt-in: spread requests toward the pool key with the most
    * remaining quota (providers that report usage only - MDBList today). */
   keyPoolQuotaWeighting?: boolean;

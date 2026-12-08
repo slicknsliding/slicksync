@@ -5,6 +5,7 @@ import { Button, Input, Select } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
 import { api, Group } from '@/lib/api';
 import { InviteJellyfinAccountPicker } from '@/components/jellyfin/InviteJellyfinAccountPicker';
+import { autoApproveNote } from '@/lib/inviteAutoApprove';
 
 /** What the edit form needs from an invitation - shared by the Invitations
  *  list and an invitation's own page, so both edit it the same way. */
@@ -19,6 +20,10 @@ export interface EditableInvitation {
   uses: number;
   membershipDuration?: number;
   syncOnJoin: boolean;
+  /** Lets people in right away; needs a use limit or an end date. */
+  autoApprove?: boolean;
+  /** Its end date - this form does not change it, but the switch depends on it. */
+  expiresAt?: string;
   jellyfinServerKey?: string | null;
 }
 
@@ -38,8 +43,12 @@ export function EditInvitationForm({
     maxUses: invitation.maxUses?.toString() || '',
     membershipDuration: invitation.membershipDuration?.toString() || '',
     syncOnJoin: invitation.syncOnJoin,
+    autoApprove: invitation.autoApprove === true,
   });
   const [jellyfinServerKey, setJellyfinServerKey] = useState<string | null>(invitation.jellyfinServerKey || null);
+
+  const note = autoApproveNote(parseInt(formData.maxUses) || undefined, invitation.expiresAt);
+  const needsLimit = formData.autoApprove && note.warn;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,6 +64,7 @@ export function EditInvitationForm({
         maxUses: formData.maxUses ? parseInt(formData.maxUses) : undefined,
         membershipDuration: formData.membershipDuration ? parseInt(formData.membershipDuration) : undefined,
         syncOnJoin: formData.syncOnJoin,
+        autoApprove: formData.autoApprove,
       });
       toast.success('Invitation updated successfully');
       onClose();
@@ -138,13 +148,31 @@ export function EditInvitationForm({
         </div>
       </label>
 
+      <label className="flex items-center gap-3 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={formData.autoApprove}
+          onChange={(e) => setFormData({ ...formData, autoApprove: e.target.checked })}
+          className="w-5 h-5 rounded bg-subtle border-default accent-primary"
+        />
+        <div>
+          <p className="font-medium text-default">Let people in right away</p>
+          <p className="text-sm text-muted">No Approve needed: they get their group and end date as soon as they sign in</p>
+        </div>
+      </label>
+      {formData.autoApprove && (
+        <p className="-mt-4 text-xs px-1" style={{ color: note.warn ? 'var(--color-warning,#f59e0b)' : 'var(--color-text-muted)' }}>
+          {note.text}
+        </p>
+      )}
+
       <InviteJellyfinAccountPicker value={jellyfinServerKey} onChange={setJellyfinServerKey} />
 
       <div className="flex gap-3 justify-end pt-4">
         <Button type="button" variant="secondary" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" isLoading={isLoading}>
+        <Button type="submit" variant="primary" isLoading={isLoading} disabled={needsLimit}>
           Save Changes
         </Button>
       </div>
