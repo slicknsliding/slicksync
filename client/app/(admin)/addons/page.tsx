@@ -16,6 +16,7 @@ import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { useLongPress } from '@/lib/hooks/useLongPress';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
+import { useTVSelectionBar } from '@/components/tv/useTVSelectionBar';
 import { Header } from '@/components/layout/Header';
 import { Button, Card, ResourceBadge, SearchInput, Modal, Input, ConfirmModal, VersionBadge, ToggleSwitch, ContextMenu, useContextMenu, SelectAllCheckbox, SelectionCheckbox, PageToolbar } from '@/components/ui';
 import { showDeletedWithUndo } from '@/components/ui/undoToast';
@@ -558,6 +559,9 @@ export default function AddonsPage() {
   }, [deleteTarget]);
 
   const hasSelection = selectedIds.size > 0;
+  // TV: Down from the last row moves the remote into the selection bar.
+  const selectionBar = useRef<HTMLDivElement>(null);
+  useTVSelectionBar(hasSelection, selectionBar);
 
   // Drag an addon card onto the "Protected" filter tab to protect it (see
   // routes/addons.js's /:id/protect for why this is account-wide, not
@@ -1180,7 +1184,7 @@ export default function AddonsPage() {
                 completely unreachable on a 375px viewport before this.
                 Groups/Users' bars only have 2 short-label buttons and fit
                 without wrapping (verified live), so left as-is. */}
-            <div className="flex items-center gap-4 px-6 py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl flex-wrap justify-center">
+            <div ref={selectionBar} className="flex items-center gap-4 px-6 py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl flex-wrap justify-center">
               <div className="flex items-center gap-2 pr-4 border-r border-default">
                 <div className="w-8 h-8 rounded-lg bg-primary-muted flex items-center justify-center">
                   <span className="text-sm font-bold text-primary">{selectedIds.size}</span>
