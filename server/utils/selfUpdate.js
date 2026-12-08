@@ -74,6 +74,7 @@ async function getUpdateCapability() {
     containerId: null,
     containerName: null,
     image: null,
+    runningImageId: null,
     composeProject: null,
     composeWorkingDir: null,
     reason: '',
@@ -88,6 +89,7 @@ async function getUpdateCapability() {
     result.containerId = info?.Id || hostname
     result.containerName = (info?.Name || '').replace(/^\//, '') || null
     result.image = info?.Config?.Image || null
+    result.runningImageId = info?.Image || null
     const labels = info?.Config?.Labels || {}
     result.composeProject = labels['com.docker.compose.project'] || null
     result.composeWorkingDir = labels['com.docker.compose.project.working_dir'] || null
@@ -98,18 +100,41 @@ async function getUpdateCapability() {
       result.canSelfUpdate = true
     }
   } catch (e) {
-    result.reason = /ENOENT|EACCES/.test(e?.message || '')
-      ? 'The Docker socket is not mounted into this container.'
-      : `Could not talk to Docker: ${e?.message || e}`
+    result.reason = socketProblem(e)
   }
   return result
+}
+
+/** What to tell the operator when the Docker socket can't be used. The image
+ * runs as a normal user, so a mounted socket is refused (EACCES) unless the
+ * container also carries the socket's group - "not mounted" would send them
+ * looking for the wrong fix. */
+function socketProblem(e) {
+  const msg = String(e?.message || e || '')
+  if (/EACCES|EPERM/.test(msg)) return 'The Docker socket is mounted, but SlickSync isn\'t allowed to use it. Add the socket\'s group to the container (group_add); the guide shows how.'
+  if (/ENOENT/.test(msg)) return 'The Docker socket is not mounted into this container.'
+  return `Could not talk to Docker: ${msg}`
+}
+
+/**
+ * An image reference split into the name Docker pulls and its tag. The tag is
+ * whatever follows the LAST colon after the last slash, so a registry address
+ * with a port ("myserver:5000/slicksync:beta") keeps its port in the name. A
+ * digest reference is kept whole.
+ */
+function splitImageRef(ref) {
+  const s = String(ref || '')
+  if (s.includes('@')) return { name: s, tag: '' }
+  const slash = s.lastIndexOf('/')
+  const colon = s.lastIndexOf(':')
+  return colon > slash ? { name: s.slice(0, colon), tag: s.slice(colon + 1) || 'latest' } : { name: s, tag: 'latest' }
 }
 
 /** Pulls the newest image for this container's tag. Network-only: nothing
  * running is touched, so this is safe to offer even without self-update. */
 async function pullLatestImage(image) {
   if (!image) throw new Error('No image name to pull')
-  const [name, tag = 'latest'] = image.includes('@') ? [image, ''] : image.split(':')
+  const { name, tag } = splitImageRef(image)
   const path = `/images/create?fromImage=${encodeURIComponent(name)}&tag=${encodeURIComponent(tag || 'latest')}`
   await dockerRequest('POST', path, null, { timeoutMs: 900000 })
   return { pulled: `${name}:${tag || 'latest'}` }
@@ -137,34 +162,43 @@ async function performSelfUpdate(prisma, opts = {}) {
     throw err
   }
 
-  // 2. Record the way back BEFORE anything changes: the current image's ID
-  // survives the pull as an untagged blob, and retagging it over the
-  // compose tag is a complete rollback with no compose-file edits. Written
-  // to the data volume so it survives the recreate that is about to
-  // replace this process.
-  let oldImageId = null
-  try {
-    const img = await dockerRequest('GET', `/images/${encodeURIComponent(cap.image)}/json`, null, { timeoutMs: 10000 })
-    oldImageId = img?.Id || null
-  } catch { /* rollback info is best-effort - the update itself must not depend on it */ }
+  // 2. The way back: the image this container runs right now. It survives
+  // the pull as an untagged image, and retagging it over the compose tag is
+  // a complete rollback with no compose-file edits.
+  const imageIdOfTag = async () => {
+    try { return (await dockerRequest('GET', `/images/${encodeURIComponent(cap.image)}/json`, null, { timeoutMs: 10000 }))?.Id || null } catch { return null }
+  }
+  const oldImageId = cap.runningImageId || await imageIdOfTag() // best-effort: the update must not depend on it
   const fs = require('fs')
   const path = require('path')
   const dataDir = path.join(process.cwd(), 'data')
   const fromVersion = (() => { try { return require('../../package.json')?.version || null } catch { return null } })()
+  const fromBuild = process.env.APP_VERSION || null
   // The release being installed, so a rollback can be remembered against it.
   let toVersion = versionKey(opts.toVersion)
   if (!toVersion) {
     try { toVersion = versionKey((await require('./versionCheck').getVersionStatus()).latestRelease) } catch { toVersion = null }
   }
-  try {
-    fs.writeFileSync(path.join(dataDir, 'update-rollback.json'), JSON.stringify({ image: cap.image, oldImageId, fromVersion, toVersion, at: new Date().toISOString() }))
-    fs.writeFileSync(path.join(dataDir, 'pending-update-check.json'), JSON.stringify({ fromVersion, toVersion, at: new Date().toISOString(), auto: !!opts.auto }))
-    try { fs.unlinkSync(path.join(dataDir, PROOF_FILE)) } catch { /* none */ }
-  } catch { /* same - best-effort */ }
 
   // 3. Pull. Still non-destructive - on failure the running container is
   // untouched and the operator is exactly where they started.
   await pullLatestImage(cap.image)
+
+  // Nothing newer under this tag (a pinned version, or no new build yet):
+  // stop here. Restarting into the same image would disconnect everyone for
+  // nothing, and the next boot could not tell it from a rollback.
+  const newImageId = await imageIdOfTag()
+  if (oldImageId && newImageId && newImageId === oldImageId) {
+    return { started: false, upToDate: true, image: cap.image, note: 'Already up to date: there was nothing newer to install.' }
+  }
+
+  // Written to the data volume so they survive the recreate that is about
+  // to replace this process; the next boot reads them (handleUpdateVerdict).
+  try {
+    fs.writeFileSync(path.join(dataDir, 'update-rollback.json'), JSON.stringify({ image: cap.image, oldImageId, fromVersion, fromBuild, toVersion, at: new Date().toISOString() }))
+    fs.writeFileSync(path.join(dataDir, 'pending-update-check.json'), JSON.stringify({ fromVersion, fromBuild, oldImageId, toVersion, at: new Date().toISOString(), auto: !!opts.auto }))
+    try { fs.unlinkSync(path.join(dataDir, PROOF_FILE)) } catch { /* none */ }
+  } catch { /* best-effort */ }
 
   // 4. Recreate via a helper that outlives us - and, when rollback info
   // exists, the helper is also the WATCHDOG: it polls the recreated
@@ -220,10 +254,9 @@ async function performRollback() {
     throw err
   }
   const service = process.env.SLICKSYNC_COMPOSE_SERVICE || 'slicksync'
-  const repo = info.image.split(':')[0]
-  const tag = info.image.split(':')[1] || 'latest'
+  const { name: repo, tag } = splitImageRef(info.image)
   try {
-    await dockerRequest('POST', `/images/${encodeURIComponent(info.oldImageId)}/tag?repo=${encodeURIComponent(repo)}&tag=${encodeURIComponent(tag)}`, null, { timeoutMs: 15000 })
+    await dockerRequest('POST', `/images/${encodeURIComponent(info.oldImageId)}/tag?repo=${encodeURIComponent(repo)}&tag=${encodeURIComponent(tag || 'latest')}`, null, { timeoutMs: 15000 })
   } catch (e) {
     const err = new Error(`The previous image is no longer available locally (${e?.message || e}) - it may have been pruned`)
     err.status = 409
@@ -233,7 +266,7 @@ async function performRollback() {
   // release being left is skipped by the automatic update until a newer one is out.
   try {
     const runningVersion = (() => { try { return require('../../package.json')?.version || null } catch { return null } })()
-    fs.writeFileSync(path.join(process.cwd(), 'data', 'pending-update-check.json'), JSON.stringify({ fromVersion: info.fromVersion || null, rolledBackVersion: versionKey(runningVersion), manualRollback: true, at: new Date().toISOString() }))
+    fs.writeFileSync(path.join(process.cwd(), 'data', 'pending-update-check.json'), JSON.stringify({ fromVersion: info.fromVersion || null, toBuild: info.fromBuild || null, toImageId: info.oldImageId, rolledBackVersion: versionKey(runningVersion), manualRollback: true, at: new Date().toISOString() }))
     try { fs.unlinkSync(path.join(process.cwd(), 'data', PROOF_FILE)) } catch { /* none */ }
   } catch { /* best-effort */ }
   const helper = await dockerRequest('POST', '/containers/create', {
@@ -425,7 +458,16 @@ function scheduleProvenPrune(opts = {}) {
  * or by hand). A rollback remembers the release it left so the automatic
  * update skips it until a newer one appears. Returns the verdict, or null.
  */
-async function handleUpdateVerdict(prisma, accountId, { nowVersion, notify, dataDir = dataDirPath(), fs = require('fs'), schedulePrune = scheduleProvenPrune } = {}) {
+/** The image this container runs, or null (no Docker socket, or Docker did not answer). */
+async function readOwnImageId({ docker = dockerRequest, hostname = require('os').hostname() } = {}) {
+  try { return (await docker('GET', `/containers/${hostname}/json`, null, { timeoutMs: 5000 }))?.Image || null } catch { return null }
+}
+
+// A build name that says which build it is ("v1.114.0", "beta-v1.113.0-9");
+// a local build reports "dev", which says nothing.
+const realBuild = (b) => !!b && b !== 'dev'
+
+async function handleUpdateVerdict(prisma, accountId, { nowVersion, nowBuild = process.env.APP_VERSION || null, ownImageId = readOwnImageId, notify, dataDir = dataDirPath(), fs = require('fs'), schedulePrune = scheduleProvenPrune } = {}) {
   const path = require('path')
   const markerFile = path.join(dataDir, 'pending-update-check.json')
   const proofFile = path.join(dataDir, PROOF_FILE)
@@ -436,45 +478,61 @@ async function handleUpdateVerdict(prisma, accountId, { nowVersion, notify, data
     try { info = JSON.parse(fs.readFileSync(markerFile, 'utf8')) } catch { info = null }
     try { fs.unlinkSync(markerFile) } catch { /* gone */ }
   }
+  const hasProof = fs.existsSync(proofFile)
+  const running = info || hasProof ? await ownImageId() : null
 
-  const rolledBack = async (leftVersion, fromVersion, { manual }) => {
+  // Is this process that image / build / version? true, false, or null when
+  // nothing can tell. The running image decides first: two builds can carry
+  // the same version number (beta builds, a rebuilt release), so a version
+  // that did not change does not mean the update did not happen. The build
+  // name comes next, then the bare version for markers written before either.
+  const isThis = (imageId, build, version) => {
+    if (imageId && running) return running === imageId
+    if (realBuild(build) && realBuild(nowBuild)) return nowBuild === build
+    if (now && versionKey(version)) return now === versionKey(version)
+    return null
+  }
+  // How a version reads in a note: its build name when it has one, else v + the version.
+  const shown = (build, version) => (realBuild(build) ? build : versionKey(version) ? `v${versionKey(version)}` : null)
+
+  const rolledBack = async (leftVersion, fromVersion, fromBuild, { manual }) => {
     const left = versionKey(leftVersion)
     await recordResult(prisma, accountId, { kind: 'skipped', version: left, from: versionKey(fromVersion) }, left ? { skippedVersion: left } : {})
-    const back = fromVersion || 'the previous version'
-    const rest = left ? ` Automatic updates will skip ${left} and try again when a newer release is out.` : ''
+    const back = shown(fromBuild, fromVersion) || 'the previous version'
+    const rest = left ? ` Automatic updates will skip v${left} and try again when a newer release is out.` : ''
     await say(manual
       ? { type: 'task', title: 'Rolled back', body: `SlickSync is running ${back} again.${rest}` }
-      : { type: 'task', title: 'Update rolled back', body: `The new version${left ? ` (${left})` : ''} did not pass its health check, so SlickSync went back to ${back}. It is running normally on the old version.${rest || ' Check the release notes before updating again.'}` })
+      : { type: 'task', title: 'Update rolled back', body: `The new version${left ? ` (v${left})` : ''} did not pass its health check, so SlickSync went back to ${back}. It is running normally on the old version.${rest || ' Check the release notes before updating again.'}` })
     return { kind: 'rolledBack', manual, left }
   }
 
   if (info) {
     if (info.manualRollback) {
-      if (now && info.fromVersion && now !== versionKey(info.fromVersion)) return null // the rollback never happened
-      return rolledBack(info.rolledBackVersion, info.fromVersion, { manual: true })
+      if (isThis(info.toImageId, info.toBuild, info.fromVersion) === false) return null // the rollback never happened
+      return rolledBack(info.rolledBackVersion, info.fromVersion, info.toBuild, { manual: true })
     }
-    if (now && info.fromVersion && now !== versionKey(info.fromVersion)) {
-      try { fs.writeFileSync(proofFile, JSON.stringify({ fromVersion: versionKey(info.fromVersion), toVersion: now, at: new Date().toISOString() })) } catch { /* best-effort */ }
+    if (isThis(info.oldImageId, info.fromBuild, info.fromVersion) === false) {
+      try { fs.writeFileSync(proofFile, JSON.stringify({ fromVersion: versionKey(info.fromVersion), toVersion: now, fromBuild: info.fromBuild || null, toBuild: nowBuild || null, fromImageId: info.oldImageId || null, toImageId: running, at: new Date().toISOString() })) } catch { /* best-effort */ }
       await recordResult(prisma, accountId, { kind: 'updated', version: now, from: versionKey(info.fromVersion), auto: !!info.auto }, { skippedVersion: undefined })
-      await say({ type: 'task', title: `Updated to ${nowVersion}`, body: `Self-update from ${info.fromVersion} completed and the new version passed its health check.` })
+      await say({ type: 'task', title: `Updated to ${shown(nowBuild, nowVersion) || nowVersion}`, body: `Self-update from ${shown(info.fromBuild, info.fromVersion) || 'the previous version'} completed and the new version passed its health check.` })
       schedulePrune()
       return { kind: 'updated', version: now }
     }
-    if (info) return rolledBack(info.toVersion, info.fromVersion, { manual: false })
+    return rolledBack(info.toVersion, info.fromVersion, info.fromBuild, { manual: false })
   }
 
   // No marker. The new version may have booted, read its marker, and failed
   // afterwards: the watchdog then brings the old one back with nothing left to
   // read. The "still proving" file catches that.
-  if (fs.existsSync(proofFile)) {
+  if (hasProof) {
     let proof = null
     try { proof = JSON.parse(fs.readFileSync(proofFile, 'utf8')) } catch { proof = null }
     const age = proof ? Date.now() - Date.parse(proof.at || '') : Infinity
-    if (proof && now && now === proof.fromVersion && age < 60 * 60 * 1000) {
+    if (proof && isThis(proof.fromImageId, proof.fromBuild, proof.fromVersion) === true && age < 60 * 60 * 1000) {
       try { fs.unlinkSync(proofFile) } catch { /* gone */ }
-      return rolledBack(proof.toVersion, proof.fromVersion, { manual: false })
+      return rolledBack(proof.toVersion, proof.fromVersion, proof.fromBuild, { manual: false })
     }
-    if (proof && now && now === proof.toVersion && age < 7 * 86400000) { schedulePrune(); return null }
+    if (proof && isThis(proof.toImageId, proof.toBuild, proof.toVersion) === true && age < 7 * 86400000) { schedulePrune(); return null }
     try { fs.unlinkSync(proofFile) } catch { /* stale */ }
   }
   return null
@@ -544,7 +602,13 @@ async function autoUpdateTick(prisma, deps = {}) {
   await patchAccountSync(prisma, account.id, { lastAutoUpdateAt: now.toISOString(), skippedVersion: undefined, ...held })
   console.log('[AutoUpdate] Newer release available - starting scheduled self-update')
   try {
-    await (deps.performSelfUpdate || performSelfUpdate)(prisma, { auto: true, toVersion: latest })
+    const started = await (deps.performSelfUpdate || performSelfUpdate)(prisma, { auto: true, toVersion: latest })
+    // The pull brought nothing newer under this image's tag (a pinned version,
+    // or no new build on this channel yet): nothing was restarted.
+    if (started && started.upToDate) {
+      await recordResult(prisma, account.id, { kind: 'upToDate' })
+      return { action: 'up-to-date' }
+    }
     return { action: 'started', version: latest }
   } catch (e) {
     await recordResult(prisma, account.id, { kind: 'failed', version: latest, reason: /backup/i.test(e?.message || '') ? 'backup' : 'other' }).catch(() => {})
@@ -575,5 +639,6 @@ function scheduleAutoUpdate(prisma, { INSTANCE_TYPE } = {}) {
 module.exports = {
   getUpdateCapability, pullLatestImage, performSelfUpdate, performRollback, scheduleAutoUpdate,
   autoUpdateTick, handleUpdateVerdict, autoUpdateView, describeResult, pruneOldImages, proveAndPrune, repoOf, versionKey,
+  splitImageRef, socketProblem,
   MAX_HELD_NIGHTS,
 }

@@ -58,6 +58,9 @@ test('reasons read plainly', () => {
   assert.equal(plainReason(new Error(`Failed to fetch addon manifest: ${timeout.message}`)), 'it didn’t answer within 15 seconds')
   assert.equal(plainReason(timeout, 15000), 'it didn’t answer within 15 seconds')
   assert.equal(plainReason(new Error('Failed to fetch addon manifest: fetch failed')), 'it couldn’t be reached')
+  // A server that drops the connection before answering (seen live: a Node/Bun server's idle limit).
+  assert.equal(plainReason(new Error('Failed to fetch addon manifest: socket hang up')), 'it stopped answering')
+  assert.equal(plainReason(new Error('other side closed')), 'it stopped answering')
   assert.equal(plainReason(new Error('Failed to fetch addon manifest: That address points at a private network.')), 'That address points at a private network.')
   assert.deepEqual(catalogNames(['Top (movie)', 'Plain']), ['Top', 'Plain'])
 })

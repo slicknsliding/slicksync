@@ -37,7 +37,7 @@ test('a rolled-back release is skipped until a newer one appears', async () => {
   const verdict = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.113.0', dataDir, notify: (n) => notes.push(n), schedulePrune: noPrune })
   assert.equal(verdict.kind, 'rolledBack')
   assert.equal(prisma.cfg().skippedVersion, '1.114.0')
-  assert.match(notes[0].body, /skip 1\.114\.0/)
+  assert.match(notes[0].body, /skip v1\.114\.0/)
   assert.ok(!fs.existsSync(path.join(dataDir, 'pending-update-check.json')))
 
   const restore = quiet()
@@ -272,4 +272,111 @@ test('the status line says what happened last', () => {
   assert.equal(line({ kind: 'failed', reason: 'backup', at: '2026-12-07T04:00:00Z' }), 'Update did not start: the backup did not finish')
   assert.equal(su.describeResult(null), null)
   assert.equal(su.autoUpdateView({}).autoUpdateStatus, null)
+})
+
+// ---- which build is running (Dec 2026 live test) ------------------------------
+// Two builds can carry the same package version (beta builds, a rebuilt
+// release). The running image decides whether an update happened; before, an
+// update between two such builds was announced as a failed health check and
+// the release was skipped.
+
+const idsNow = (id) => async () => id
+
+test('an update between two builds of the same version is an update, not a rollback', async () => {
+  const prisma = fakePrisma({})
+  const dataDir = tmp()
+  fs.writeFileSync(path.join(dataDir, 'pending-update-check.json'), JSON.stringify({ fromVersion: '1.113.0', fromBuild: 'beta-v1.113.0-8', oldImageId: 'sha256:old', toVersion: '1.113.0' }))
+  const notes = []
+  const v = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.113.0', nowBuild: 'beta-v1.113.0-9', ownImageId: idsNow('sha256:new'), dataDir, notify: (n) => notes.push(n), schedulePrune: noPrune })
+  assert.equal(v.kind, 'updated')
+  assert.equal(prisma.cfg().skippedVersion, undefined)
+  assert.equal(notes[0].title, 'Updated to beta-v1.113.0-9')
+  assert.match(notes[0].body, /from beta-v1\.113\.0-8 completed/)
+  const proof = JSON.parse(fs.readFileSync(path.join(dataDir, 'update-proof.json'), 'utf8'))
+  assert.equal(proof.fromImageId, 'sha256:old')
+  assert.equal(proof.toImageId, 'sha256:new')
+})
+
+test('the watchdog bringing the old image back is a rollback even when the versions match', async () => {
+  const prisma = fakePrisma({})
+  const dataDir = tmp()
+  fs.writeFileSync(path.join(dataDir, 'pending-update-check.json'), JSON.stringify({ fromVersion: '1.113.0', fromBuild: 'beta-v1.113.0-8', oldImageId: 'sha256:old', toVersion: '1.114.0' }))
+  const notes = []
+  const v = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.113.0', nowBuild: 'beta-v1.113.0-8', ownImageId: idsNow('sha256:old'), dataDir, notify: (n) => notes.push(n), schedulePrune: noPrune })
+  assert.equal(v.kind, 'rolledBack')
+  assert.equal(prisma.cfg().skippedVersion, '1.114.0')
+  assert.match(notes[0].body, /\(v1\.114\.0\) did not pass its health check, so SlickSync went back to beta-v1\.113\.0-8/)
+  assert.match(notes[0].body, /will skip v1\.114\.0/)
+})
+
+test('without Docker the build name decides, then the version', async () => {
+  // Builds differ, versions equal, no image ids: updated.
+  let prisma = fakePrisma({})
+  let dataDir = tmp()
+  fs.writeFileSync(path.join(dataDir, 'pending-update-check.json'), JSON.stringify({ fromVersion: '1.113.0', fromBuild: 'beta-v1.113.0-8', toVersion: '1.113.0' }))
+  let v = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.113.0', nowBuild: 'beta-v1.113.0-9', ownImageId: idsNow(null), dataDir, notify: () => {}, schedulePrune: noPrune })
+  assert.equal(v.kind, 'updated')
+  // Local "dev" builds say nothing: the version decides, as before.
+  prisma = fakePrisma({})
+  dataDir = tmp()
+  fs.writeFileSync(path.join(dataDir, 'pending-update-check.json'), JSON.stringify({ fromVersion: '1.113.0', fromBuild: 'dev', toVersion: '1.114.0' }))
+  const notes = []
+  v = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.114.0', nowBuild: 'dev', ownImageId: idsNow(null), dataDir, notify: (n) => notes.push(n), schedulePrune: noPrune })
+  assert.equal(v.kind, 'updated')
+  assert.equal(notes[0].title, 'Updated to v1.114.0')
+  assert.match(notes[0].body, /from v1\.113\.0 completed/)
+})
+
+test('a manual rollback reads the image it went back to', async () => {
+  const marker = { fromVersion: '1.113.0', toBuild: 'beta-v1.113.0-8', toImageId: 'sha256:old', rolledBackVersion: '1.113.0', manualRollback: true }
+  // Running the image it went back to: rolled back.
+  let prisma = fakePrisma({})
+  let dataDir = tmp()
+  fs.writeFileSync(path.join(dataDir, 'pending-update-check.json'), JSON.stringify(marker))
+  let v = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.113.0', nowBuild: 'beta-v1.113.0-8', ownImageId: idsNow('sha256:old'), dataDir, notify: () => {}, schedulePrune: noPrune })
+  assert.equal(v.manual, true)
+  // Still on the newer image (the rollback never ran): no verdict.
+  prisma = fakePrisma({})
+  dataDir = tmp()
+  fs.writeFileSync(path.join(dataDir, 'pending-update-check.json'), JSON.stringify(marker))
+  v = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.113.0', nowBuild: 'beta-v1.113.0-9', ownImageId: idsNow('sha256:new'), dataDir, notify: () => {}, schedulePrune: noPrune })
+  assert.equal(v, null)
+  assert.equal(prisma.cfg().skippedVersion, undefined)
+})
+
+test('a rollback after boot is noticed by image when the versions match', async () => {
+  const prisma = fakePrisma({})
+  const dataDir = tmp()
+  fs.writeFileSync(path.join(dataDir, 'update-proof.json'), JSON.stringify({ fromVersion: '1.113.0', toVersion: '1.113.0', fromImageId: 'sha256:old', toImageId: 'sha256:new', at: new Date().toISOString() }))
+  let pruned = 0
+  // Still the new image: keep proving, no verdict.
+  let v = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.113.0', ownImageId: idsNow('sha256:new'), dataDir, notify: () => {}, schedulePrune: () => { pruned++ } })
+  assert.equal(v, null)
+  assert.equal(pruned, 1)
+  // Back on the old image: rolled back.
+  v = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.113.0', ownImageId: idsNow('sha256:old'), dataDir, notify: () => {}, schedulePrune: noPrune })
+  assert.equal(v.kind, 'rolledBack')
+})
+
+test('a scheduled update that finds nothing newer to pull says up to date and restarts nothing', async () => {
+  const restore = quiet()
+  try {
+    const prisma = fakePrisma({ autoUpdateEnabled: true, autoUpdateHour: 4, accountTimezone: 'UTC' })
+    const r = await su.autoUpdateTick(prisma, { now: '2026-12-08T04:10:00Z', getVersionStatus: latest('1.114.0'), getCapability: capOk, isWatching: async () => false, performSelfUpdate: async () => ({ started: false, upToDate: true }) })
+    assert.equal(r.action, 'up-to-date')
+    assert.equal(prisma.cfg().lastAutoUpdateResult.kind, 'upToDate')
+  } finally { restore() }
+})
+
+test('image names keep a registry port', () => {
+  assert.deepEqual(su.splitImageRef('ghcr.io/slicknsliding/slicksync:beta'), { name: 'ghcr.io/slicknsliding/slicksync', tag: 'beta' })
+  assert.deepEqual(su.splitImageRef('myserver:5000/slicksync:private'), { name: 'myserver:5000/slicksync', tag: 'private' })
+  assert.deepEqual(su.splitImageRef('myserver:5000/slicksync'), { name: 'myserver:5000/slicksync', tag: 'latest' })
+  assert.deepEqual(su.splitImageRef('slicksync'), { name: 'slicksync', tag: 'latest' })
+})
+
+test('a socket that is mounted but refused says so', () => {
+  assert.match(su.socketProblem(new Error('connect EACCES /var/run/docker.sock')), /mounted, but SlickSync isn't allowed to use it.*group_add/)
+  assert.equal(su.socketProblem(new Error('connect ENOENT /var/run/docker.sock')), 'The Docker socket is not mounted into this container.')
+  assert.match(su.socketProblem(new Error('Docker API GET -> 500')), /^Could not talk to Docker/)
 })

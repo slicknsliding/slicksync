@@ -97,7 +97,7 @@ async function prewarmManifests(urls, { concurrency = 6, timeoutMs = 8000 } = {}
 }
 
 // Shared helper function to reload a single addon
-async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestByResources, filterManifestByCatalogs, encrypt, decrypt, getDecryptedManifestUrl, manifestHash, silent = false, timeoutMs = 0 }, autoSelectNewElements = true) {
+async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestByResources, filterManifestByCatalogs, encrypt, decrypt, getDecryptedManifestUrl, manifestHash, silent = false, timeoutMs = 0, fresh = false }, autoSelectNewElements = true) {
   // Find the addon (scope to account to avoid cross-account mismatches)
   const addon = await prisma.addon.findFirst({
     where: { id: addonId, accountId: getAccountId(req) }
@@ -148,9 +148,11 @@ async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestB
   let removedRes = []
   let addedCat = []
   let removedCat = []
-  // Module-level cache to avoid hammering same manifest URL
+  // Module-level cache to avoid hammering same manifest URL. A reload someone
+  // pressed (fresh) always asks the addon: within a minute of an earlier read
+  // the cache would answer "nothing changed" for an addon that just changed.
   const cacheKey = transportUrl
-  const cached = getCachedManifest(cacheKey)
+  const cached = fresh ? null : getCachedManifest(cacheKey)
   if (cached) {
     manifestData = cached
   } else {
@@ -1423,7 +1425,8 @@ module.exports = ({ prisma, getAccountId, decrypt, encrypt, getDecryptedManifest
         encrypt,
         decrypt,
         getDecryptedManifestUrl,
-        manifestHash
+        manifestHash,
+        fresh: true
       }, autoSelectNewElements);
 
       res.json({
@@ -2488,7 +2491,8 @@ module.exports = ({ prisma, getAccountId, decrypt, encrypt, getDecryptedManifest
         getDecryptedManifestUrl,
         manifestHash,
         silent: true,
-        timeoutMs: TIMEOUT_MS
+        timeoutMs: TIMEOUT_MS,
+        fresh: true
       }), { timeoutMs: TIMEOUT_MS });
 
       for (const r of results) if (!r.ok) console.error(`Failed to reload addon ${r.id}: ${r.reason}`);

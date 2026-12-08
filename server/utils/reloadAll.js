@@ -23,6 +23,8 @@ function plainReason(err, timeoutMs = TIMEOUT_MS) {
     return `it didn’t answer within ${Math.round(timeoutMs / 1000)} seconds`
   }
   if (/^HTTP \d+/i.test(text)) return 'it answered with an error'
+  // The server closed the connection before it answered.
+  if (/socket hang up|other side closed|connection (was )?(closed|terminated)/i.test(text)) return 'it stopped answering'
   if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|fetch failed/i.test(`${code} ${text}`)) {
     return 'it couldn’t be reached'
   }
