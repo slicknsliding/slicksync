@@ -193,6 +193,36 @@ test('short plays hours apart are still short', async () => {
   assert.equal(db.raised.length, 0)
 })
 
+// A stream named in another language matches neither the recorded name nor an
+// id. Real case Dec 2026: "Dexter  Vzkříšení S02E06 Panický záchvat" streamed
+// with no id while the Nuvio sign-in recorded Dexter: Resurrection S2E6 the
+// minute the stream ended - and the bell said it was not recorded.
+const czech = (endedMinsAgo = 60) => stream('Dexter  Vzkříšení S02E06 Panický záchvat', null, endedMinsAgo)
+const dexter = (episode, watchedAt) => ({ accountId: 'acc', showName: 'Dexter: Resurrection', showId: 'tt33043892', season: 2, episode, watchedAt })
+
+test('the same episode recorded while it streamed counts as tracked, whatever the name', async () => {
+  const db = fakePrisma({
+    streams: [czech(60)],
+    episodes: [dexter(6, ago(60))],
+    notifications: [{ id: 'n0', accountId: 'acc', type: 'mismatch', dedupeKey: 'untracked-dexter vzk en' }],
+  })
+  await checkWatchSyncMismatch(db.prisma, 'acc', [])
+  assert.equal(db.raised.length, 0)
+  assert.equal(db.notifications.length, 0, 'the standing warning goes away')
+})
+
+test('another episode recorded at that time does not cover it', async () => {
+  const db = fakePrisma({ streams: [czech(60)], episodes: [dexter(5, ago(60))] })
+  await checkWatchSyncMismatch(db.prisma, 'acc', [])
+  assert.equal(db.raised.length, 1)
+})
+
+test('the same episode recorded on another day does not cover it', async () => {
+  const db = fakePrisma({ streams: [czech(60)], episodes: [dexter(6, ago(2 * 24 * 60))] })
+  await checkWatchSyncMismatch(db.prisma, 'acc', [])
+  assert.equal(db.raised.length, 1)
+})
+
 test('a warning cleared from the bell is not raised again', async () => {
   // Clear hides the row (dismissedAt) instead of deleting it - utils/bellState.js.
   const db = fakePrisma({
