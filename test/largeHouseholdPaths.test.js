@@ -231,6 +231,36 @@ test('a film finished on a later day shows that day\'s own time, not its running
   assert.deepEqual(extra.map((a) => [a.watchedAt.slice(0, 10), a.durationSeconds]), [[getAccountDayKey(dayBefore), 8518]])
 })
 
+test('a film watched across midnight: the later day\'s card keeps its own time, not the whole sitting', async () => {
+  // Real case (Dec 2026): Spider-Man started 10:17 PM, finished 12:41 AM.
+  // WatchActivity had 1h 42m on the first day and 41m on the second, but the
+  // second day's card paired with the session, whose 2h 23m is the whole
+  // sitting, and showed that: the first day's time counted twice.
+  const { getAccountDayKey } = require('../server/utils/dateUtils')
+  const finished = new Date(Date.now() - 2 * HOUR)
+  const dayBefore = new Date(finished.getTime() - DAY)
+  const asStored = (d) => new Date(`${getAccountDayKey(d)}T00:00:00Z`)
+  const row = (id, d, secs) => ({ id, accountId: 'acc', userId: 'p1', itemId: 'tt0000010', videoId: null, itemType: 'movie', date: asStored(d), createdAt: d, watchTimeSeconds: secs, profileLabel: null })
+  const tables = {
+    user: [person('p1')],
+    movieWatchHistory: [
+      { id: 'm10', accountId: 'acc', userId: 'p1', itemId: 'tt0000010', itemName: 'Example Ten', poster: null, durationSeconds: 8580, completed: true, watchedAt: finished },
+    ],
+    watchActivity: [row('a1', dayBefore, 6120), row('a2', finished, 2460)],
+    watchSession: [
+      { id: 's10', accountId: 'acc', userId: 'p1', itemId: 'tt0000010', itemName: 'Example Ten', itemType: 'movie', poster: null, season: null, episode: null, videoId: null,
+        startTime: finished, updatedAt: finished, endTime: finished, durationSeconds: 8580, isActive: false },
+    ],
+  }
+  const m = await buildMetricsForAccount({ prisma: fakeDb(tables), accountId: 'acc', period: 'all', decrypt: () => null })
+  const own = m.recentActivity.find((a) => !a.dateOnly)
+  assert.equal(own.durationSeconds, 2460)
+  const extra = m.recentActivity.filter((a) => a.dateOnly)
+  assert.deepEqual(extra.map((a) => [a.day, a.durationSeconds]), [[getAccountDayKey(dayBefore), 6120]])
+  // The session is still the same viewing, so it is not shown again on its own.
+  assert.deepEqual(m.watchSessions.map((s) => s.id), [])
+})
+
 // --- Continue Watching ---------------------------------------------------------
 
 test('Continue Watching reads where people left off a few hundred titles at a time', async (t) => {
