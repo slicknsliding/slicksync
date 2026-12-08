@@ -3194,6 +3194,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'On a phone, the group you are in is a button at the top: tap it for all the groups as tiles.',
       'The fastest way to a specific setting is the command palette: Ctrl+K (Cmd+K), type what you want - "digest", "2fa", "timezone" - and picking the result opens the right group and flashes the exact control.',
       'The old /themes address still works; it redirects into the Themes group.',
+      'The sections under Themes → Layout (Pages and cards and the others) start folded. One you open stays open while you are in Settings, and is folded again the next time you come to Settings.',
     ],
     related: ['command-palette', 'nebula-layout', 'tasks-categories'],
   },
