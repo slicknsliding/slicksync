@@ -140,6 +140,19 @@ async function pullLatestImage(image) {
   return { pulled: `${name}:${tag || 'latest'}` }
 }
 
+/** The helper image is not part of SlickSync's own install, and creating a
+ * container through the API never pulls: a host that has never had it would
+ * fail the update at the very last step. Fetch it first when it is missing. */
+async function ensureHelperImage(request = dockerRequest) {
+  try {
+    await request('GET', `/images/${encodeURIComponent(HELPER_IMAGE)}/json`, null, { timeoutMs: 10000 })
+    return { pulled: false }
+  } catch { /* not on this host yet */ }
+  const { name, tag } = splitImageRef(HELPER_IMAGE)
+  await request('POST', `/images/create?fromImage=${encodeURIComponent(name)}&tag=${encodeURIComponent(tag)}`, null, { timeoutMs: 300000 })
+  return { pulled: true }
+}
+
 /** Backs up, pulls, then hands the recreate to a detached helper container.
  * Resolves as soon as the helper is running - this process is about to be
  * replaced by the recreate, so there is nothing to wait for. */
@@ -191,6 +204,7 @@ async function performSelfUpdate(prisma, opts = {}) {
   if (oldImageId && newImageId && newImageId === oldImageId) {
     return { started: false, upToDate: true, image: cap.image, note: 'Already up to date: there was nothing newer to install.' }
   }
+  await ensureHelperImage()
 
   // Written to the data volume so they survive the recreate that is about
   // to replace this process; the next boot reads them (handleUpdateVerdict).
@@ -212,19 +226,27 @@ async function performSelfUpdate(prisma, opts = {}) {
   const healthGate = oldImageId && name
     ? `ok=0; for i in $(seq 1 24); do sleep 5; st=$(docker inspect -f '{{.State.Health.Status}}' ${name} 2>/dev/null || echo missing); if [ "$st" = healthy ]; then ok=1; break; fi; done; if [ "$ok" != 1 ]; then docker tag ${oldImageId} ${cap.image}; docker compose up -d --no-deps ${service}; fi`
     : 'true'
-  const helper = await dockerRequest('POST', '/containers/create', {
-    Image: HELPER_IMAGE,
-    Cmd: ['sh', '-c', `sleep 2; docker compose up -d --no-deps ${service}; ${healthGate}`],
-    WorkingDir: cap.composeWorkingDir,
-    HostConfig: {
-      AutoRemove: true,
-      Binds: [
-        `${DOCKER_SOCKET}:/var/run/docker.sock`,
-        `${cap.composeWorkingDir}:${cap.composeWorkingDir}`,
-      ],
-    },
-  })
-  await dockerRequest('POST', `/containers/${helper.Id}/start`, null, { timeoutMs: 15000 })
+  let helper
+  try {
+    helper = await dockerRequest('POST', '/containers/create', {
+      Image: HELPER_IMAGE,
+      Cmd: ['sh', '-c', `sleep 2; docker compose up -d --no-deps ${service}; ${healthGate}`],
+      WorkingDir: cap.composeWorkingDir,
+      HostConfig: {
+        AutoRemove: true,
+        Binds: [
+          `${DOCKER_SOCKET}:/var/run/docker.sock`,
+          `${cap.composeWorkingDir}:${cap.composeWorkingDir}`,
+        ],
+      },
+    })
+    await dockerRequest('POST', `/containers/${helper.Id}/start`, null, { timeoutMs: 15000 })
+  } catch (e) {
+    // Nothing restarted: drop the note for the next boot, or the next
+    // restart would read it as an update that was rolled back.
+    try { fs.unlinkSync(path.join(dataDir, 'pending-update-check.json')) } catch { /* gone */ }
+    throw e
+  }
 
   return {
     started: true,
@@ -254,6 +276,7 @@ async function performRollback() {
     throw err
   }
   const service = process.env.SLICKSYNC_COMPOSE_SERVICE || 'slicksync'
+  await ensureHelperImage()
   const { name: repo, tag } = splitImageRef(info.image)
   try {
     await dockerRequest('POST', `/images/${encodeURIComponent(info.oldImageId)}/tag?repo=${encodeURIComponent(repo)}&tag=${encodeURIComponent(tag || 'latest')}`, null, { timeoutMs: 15000 })
@@ -467,7 +490,7 @@ async function readOwnImageId({ docker = dockerRequest, hostname = require('os')
 // a local build reports "dev", which says nothing.
 const realBuild = (b) => !!b && b !== 'dev'
 
-async function handleUpdateVerdict(prisma, accountId, { nowVersion, nowBuild = process.env.APP_VERSION || null, ownImageId = readOwnImageId, notify, dataDir = dataDirPath(), fs = require('fs'), schedulePrune = scheduleProvenPrune } = {}) {
+async function handleUpdateVerdict(prisma, accountId, { nowVersion, nowBuild = process.env.APP_VERSION || null, ownImageId = readOwnImageId, notify, dataDir = dataDirPath(), fs = require('fs'), schedulePrune = scheduleProvenPrune, startedAt = Date.now() - process.uptime() * 1000 } = {}) {
   const path = require('path')
   const markerFile = path.join(dataDir, 'pending-update-check.json')
   const proofFile = path.join(dataDir, PROOF_FILE)
@@ -476,6 +499,11 @@ async function handleUpdateVerdict(prisma, accountId, { nowVersion, nowBuild = p
   let info = null
   if (fs.existsSync(markerFile)) {
     try { info = JSON.parse(fs.readFileSync(markerFile, 'utf8')) } catch { info = null }
+    // This check runs some seconds into boot, and the app already answers by
+    // then: an update or rollback pressed in that window writes its marker
+    // before this reads it. That marker belongs to the process that boots
+    // NEXT; read here it would announce a rollback that never happened.
+    if (info && Date.parse(info.at || '') > startedAt) return null
     try { fs.unlinkSync(markerFile) } catch { /* gone */ }
   }
   const hasProof = fs.existsSync(proofFile)
@@ -639,6 +667,6 @@ function scheduleAutoUpdate(prisma, { INSTANCE_TYPE } = {}) {
 module.exports = {
   getUpdateCapability, pullLatestImage, performSelfUpdate, performRollback, scheduleAutoUpdate,
   autoUpdateTick, handleUpdateVerdict, autoUpdateView, describeResult, pruneOldImages, proveAndPrune, repoOf, versionKey,
-  splitImageRef, socketProblem,
+  splitImageRef, ensureHelperImage, socketProblem,
   MAX_HELD_NIGHTS,
 }

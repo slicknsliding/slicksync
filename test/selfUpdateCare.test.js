@@ -380,3 +380,36 @@ test('a socket that is mounted but refused says so', () => {
   assert.equal(su.socketProblem(new Error('connect ENOENT /var/run/docker.sock')), 'The Docker socket is not mounted into this container.')
   assert.match(su.socketProblem(new Error('Docker API GET -> 500')), /^Could not talk to Docker/)
 })
+
+test('an update pressed while this process was still starting is left for the next boot', async () => {
+  // Seen live: update-apply within ~17 s of boot wrote its marker before this
+  // process's own boot check read it, which then announced a false rollback.
+  const prisma = fakePrisma({})
+  const dataDir = tmp()
+  const startedAt = Date.parse('2026-12-08T11:44:05Z')
+  const marker = path.join(dataDir, 'pending-update-check.json')
+  fs.writeFileSync(marker, JSON.stringify({ fromVersion: '1.112.9', oldImageId: 'sha256:old', toVersion: '1.113.0', at: '2026-12-08T11:44:20Z' }))
+  const notes = []
+  const v = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.112.9', ownImageId: idsNow('sha256:old'), startedAt, dataDir, notify: (n) => notes.push(n), schedulePrune: noPrune })
+  assert.equal(v, null)
+  assert.equal(notes.length, 0)
+  assert.equal(prisma.cfg().skippedVersion, undefined)
+  assert.ok(fs.existsSync(marker), 'the marker stays for the process that boots next')
+  // The next process (started after the marker) reads it: updated.
+  const v2 = await su.handleUpdateVerdict(prisma, 'default', { nowVersion: '1.113.0', ownImageId: idsNow('sha256:new'), startedAt: Date.parse('2026-12-08T11:45:00Z'), dataDir, notify: (n) => notes.push(n), schedulePrune: noPrune })
+  assert.equal(v2.kind, 'updated')
+  assert.ok(!fs.existsSync(marker))
+})
+
+test('the helper image is fetched when this host does not have it, and left alone when it does', async () => {
+  // Creating a container through the API never pulls, so a host without
+  // docker:cli failed the update at its very last step.
+  const calls = []
+  const missing = async (method, p) => { calls.push(`${method} ${p}`); if (method === 'GET') throw new Error('Docker API GET -> 404: No such image'); return null }
+  assert.deepEqual(await su.ensureHelperImage(missing), { pulled: true })
+  assert.deepEqual(calls, ['GET /images/docker%3Acli/json', 'POST /images/create?fromImage=docker&tag=cli'])
+  calls.length = 0
+  const present = async (method, p) => { calls.push(`${method} ${p}`); return { Id: 'sha256:cli' } }
+  assert.deepEqual(await su.ensureHelperImage(present), { pulled: false })
+  assert.deepEqual(calls, ['GET /images/docker%3Acli/json'])
+})
