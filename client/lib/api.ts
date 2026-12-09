@@ -3449,6 +3449,22 @@ class ApiClient {
     });
   }
 
+  /** "Already finished" on a card: that episode (or the movie, with no episode) counts as watched for them, in SlickSync only. */
+  async markContinueWatchingFinished(userId: string, showId: string, episode?: { season: number; episode: number } | null) {
+    return this.fetch<{ success: boolean }>('/users/continue-watching/finished', {
+      method: 'POST',
+      body: JSON.stringify({ userId, showId, ...(episode ? { season: episode.season, episode: episode.episode } : {}) }),
+    });
+  }
+
+  /** The household marks episodes of a show watched or not watched (details window); history is kept. */
+  async markEpisodesWatched(itemId: string, episodes: Array<{ season: number; episode: number }>, watched: boolean) {
+    return this.fetch<{ success: boolean; marked: number }>('/users/media-episodes/mark', {
+      method: 'POST',
+      body: JSON.stringify({ itemId, episodes, watched }),
+    });
+  }
+
   async getThemePref() {
     // A preference, not a page's data - and the theme provider asks for it on
     // every page, signed in or not. Without a session the answer is 401 and

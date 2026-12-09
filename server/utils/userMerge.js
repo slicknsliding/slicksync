@@ -125,6 +125,7 @@ const NATURAL_KEY = {
   watchSnapshot: (r) => ({ accountId: r.accountId, userId: r.userId, itemId: r.itemId, date: r.date }),
   watchSession: (r) => ({ accountId: r.accountId, userId: r.userId, itemId: r.itemId }),
   dismissedContinueWatching: (r) => ({ accountId: r.accountId, userId: r.userId, showId: r.showId }),
+  watchedMark: (r) => ({ accountId: r.accountId, userId: r.userId, videoId: r.videoId }),
 }
 
 // One consistent tie-break across every collision-prone table: keep
@@ -244,6 +245,12 @@ async function mergeUsers(prisma, survivorId, donorId, accountId, { dataDir = pa
     await migrateTable(tx, 'watchSession', survivorId, donorId, 'startTime', (row) => ({
       userId: survivorId, accountId: row.accountId, itemId: row.itemId,
     }), { archive, preferActive: true })
+    // "Already finished" marks follow the history they sit beside.
+    if (tx.watchedMark) {
+      await migrateTable(tx, 'watchedMark', survivorId, donorId, 'at', (row) => ({
+        userId: survivorId, accountId: row.accountId, videoId: row.videoId,
+      }), { archive })
+    }
 
     // 4. DismissedContinueWatching - union semantics, not pick-one: the fact
     // "this show is dismissed" survives either way, so on collision just
@@ -330,7 +337,7 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
     // 2. Every donor-owned row from the collision-prone tables + dismissed:
     // still live under the survivor (it won its collision, or had none) ->
     // point it back; hard-deleted (it lost a collision) -> recreate it.
-    const donorOwnedTables = ['movieWatchHistory', 'episodeWatchHistory', 'watchSnapshot', 'watchSession', 'dismissedContinueWatching']
+    const donorOwnedTables = ['movieWatchHistory', 'episodeWatchHistory', 'watchSnapshot', 'watchSession', 'dismissedContinueWatching', 'watchedMark']
     //
     // The donor's old id may already hold a row for the same title: while
     // merged, the absorbed login is read under that id and keeps its own

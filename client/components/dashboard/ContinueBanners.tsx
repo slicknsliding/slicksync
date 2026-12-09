@@ -11,7 +11,8 @@
 // episode each sit on the picture or in lines under the card (the default).
 // The title, Resume and the ... button always stay on the card.
 // Tapping the card opens its details; the ... button (or right-click, or a
-// long press) offers Details and Remove from Continue Watching.
+// long press) offers Details, Already finished (Already watched on an Up next
+// card) and Remove from Continue Watching.
 //
 // A card from a Jellyfin or AIOStreams sign-in has no app address of its own:
 // Resume opens the app this device chose, or the picker to choose one
@@ -25,7 +26,7 @@
 // (.cwb in globals.css, by container width).
 
 import { memo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { EllipsisHorizontalIcon, InformationCircleIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { CheckCircleIcon, EllipsisHorizontalIcon, InformationCircleIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { PlayIcon } from '@heroicons/react/24/solid';
 import type { ContinueWatchingItem } from '@/lib/api';
 import { UserAvatar } from '@/components/ui/UserAvatar';
@@ -103,6 +104,8 @@ type CardProps = {
   item: ContinueWatchingItem;
   wasDraggedRef: RefObject<boolean>;
   onRemove: (item: ContinueWatchingItem) => void;
+  /** "Already finished": that episode (or the movie) counts as watched for them, so the card moves on. */
+  onFinished?: (item: ContinueWatchingItem) => void;
   /** Tapping the card. Without it (a person's own Home) a tap opens the menu. */
   onOpenDetails?: (item: ContinueWatchingItem) => void;
   /** The first cards: fetched at once rather than when seen. */
@@ -265,11 +268,27 @@ function MoreButton({ anchorRef, open, onToggle, label, onPicture }: { anchorRef
   );
 }
 
-function CardMenu({ anchorRef, open, onClose, item, onRemove, onOpenDetails, resume }: { anchorRef: RefObject<HTMLButtonElement | null>; open: boolean; onClose: () => void; item: ContinueWatchingItem; onRemove: CardProps['onRemove']; onOpenDetails?: CardProps['onOpenDetails']; resume?: ResumeWithApp | null }) {
+/**
+ * The menu's "already done" row, worded by the card: one stopped partway was
+ * finished elsewhere; an Up next one was never started here, so it was
+ * watched elsewhere. Null when there is nothing to mark.
+ */
+function finishedRow(item: ContinueWatchingItem): { label: string; line: string } | null {
+  if (item.contentType === 'movie') return { label: 'Already finished', line: 'Counts the movie as watched and takes it off Continue Watching.' };
+  const e = item.nextEpisode;
+  if (!e) return null;
+  return {
+    label: item.resume ? 'Already finished' : 'Already watched',
+    line: `S${e.season} E${e.episode} counts as watched. The card moves on to the next episode.`,
+  };
+}
+
+function CardMenu({ anchorRef, open, onClose, item, onRemove, onFinished, onOpenDetails, resume }: { anchorRef: RefObject<HTMLButtonElement | null>; open: boolean; onClose: () => void; item: ContinueWatchingItem; onRemove: CardProps['onRemove']; onFinished?: CardProps['onFinished']; onOpenDetails?: CardProps['onOpenDetails']; resume?: ResumeWithApp | null }) {
   if (!open) return null;
   const row = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[15px] text-left text-default hover:bg-surface-hover transition-colors';
   const icon = 'w-[18px] h-[18px] shrink-0 text-muted';
   const close = onClose;
+  const finished = onFinished ? finishedRow(item) : null;
   return (
     <AnchoredPopup anchorRef={anchorRef} onClose={close} title={item.showName} width={280} align="end">
       <div className="space-y-1 -mx-1">
@@ -278,6 +297,15 @@ function CardMenu({ anchorRef, open, onClose, item, onRemove, onOpenDetails, res
           <button type="button" className={row} onClick={() => { close(); onOpenDetails(item); }}>
             <InformationCircleIcon className={icon} />
             Details
+          </button>
+        )}
+        {finished && (
+          <button type="button" className={row} onClick={() => { close(); onFinished?.(item); }}>
+            <CheckCircleIcon className={icon} />
+            <span className="min-w-0">
+              {finished.label}
+              <span className="block text-xs text-muted mt-0.5">{finished.line}</span>
+            </span>
           </button>
         )}
         <button type="button" className={row} onClick={() => { close(); onRemove(item); }}>
@@ -372,7 +400,7 @@ function Cell({ under, children }: { under: ReactNode | null; children: ReactNod
 }
 
 /** One of the smaller banners in the row. */
-export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDraggedRef, onRemove, onOpenDetails, priority = false, self, onMore, resumeApps }: CardProps) {
+export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, priority = false, self, onMore, resumeApps }: CardProps) {
   const plain = useCardBackground().bg === 'plain';
   const parts = useUnderParts();
   const { url: art, onError } = useCardArt(item, plain);
@@ -415,14 +443,14 @@ export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDr
         </div>
       </Frame>
       </Cell>
-      {!onMore && <CardMenu anchorRef={anchorRef} open={open} onClose={() => setOpen(false)} item={item} onRemove={onRemove} onOpenDetails={onOpenDetails} resume={resume} />}
+      {!onMore && <CardMenu anchorRef={anchorRef} open={open} onClose={() => setOpen(false)} item={item} onRemove={onRemove} onFinished={onFinished} onOpenDetails={onOpenDetails} resume={resume} />}
       <ResumePicker resume={resume} item={item} />
     </>
   );
 });
 
 /** The latest title, as wide as the section: the same shape as Now Playing's first banner. */
-export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDraggedRef, onRemove, onOpenDetails, self, onMore, resumeApps }: CardProps) {
+export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, self, onMore, resumeApps }: CardProps) {
   const plain = useCardBackground().bg === 'plain';
   const parts = useUnderParts();
   const { url: art, onError } = useCardArt(item, plain);
@@ -460,7 +488,7 @@ export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDr
         </div>
       </Frame>
       </Cell>
-      {!onMore && <CardMenu anchorRef={anchorRef} open={open} onClose={() => setOpen(false)} item={item} onRemove={onRemove} onOpenDetails={onOpenDetails} resume={resume} />}
+      {!onMore && <CardMenu anchorRef={anchorRef} open={open} onClose={() => setOpen(false)} item={item} onRemove={onRemove} onFinished={onFinished} onOpenDetails={onOpenDetails} resume={resume} />}
       <ResumePicker resume={resume} item={item} />
     </>
   );

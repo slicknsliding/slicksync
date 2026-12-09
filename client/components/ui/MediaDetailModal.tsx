@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { StarIcon, ClockIcon, FilmIcon, PlayIcon, XMarkIcon, BookmarkIcon as BookmarkSolidIcon, ShieldCheckIcon } from '@heroicons/react/24/solid';
 import { BookmarkIcon as BookmarkOutlineIcon, ChevronLeftIcon, ChevronDownIcon, HandThumbUpIcon, HandThumbDownIcon, CheckCircleIcon, CheckIcon as CheckIconMini, BellIcon } from '@heroicons/react/24/outline';
 import { Modal } from './Modal';
@@ -456,6 +456,32 @@ export function MediaDetailModal({
     // Reset whenever the modal moves to a different title.
     setSeasons(null); setSeasonsOpen(false); setActiveSeason(null); setSeasonRuntime(null); setSeasonResume(null);
   }, [effectiveId]);
+  // Marking episodes watched or not watched for the household (right-click or
+  // hold an episode). The admin's pages only: a person's own portal (/user)
+  // opens this window too, and has no say over the household's marks.
+  const pathname = usePathname();
+  const canMarkEpisodes = !(pathname === '/user' || pathname?.startsWith('/user/'));
+  const markEpisodes = async (season: number, list: number[], watched: boolean) => {
+    if (!effectiveId || !list.length) return;
+    const before = seasons;
+    const shownAs = (s: SeriesSeason) => {
+      if (s.season !== season) return s;
+      const eps = s.episodes.map((e) => (list.includes(e.episode) ? { ...e, watched } : e));
+      return { ...s, episodes: eps, watchedCount: eps.filter((e) => e.watched).length };
+    };
+    setSeasons((cur) => (cur ? cur.map(shownAs) : cur));
+    try {
+      await api.markEpisodesWatched(effectiveId, list.map((episode) => ({ season, episode })), watched);
+      // Continue Watching may have moved (a mark taken back puts a card back).
+      window.dispatchEvent(new CustomEvent('slicksync:watched-marks', { detail: { itemId: effectiveId } }));
+      const r = await api.getMediaEpisodes(effectiveId);
+      setSeasons(r.seasons || []);
+      setSeasonResume(r.resume ?? null);
+    } catch {
+      setSeasons(before);
+      toast.error(list.length > 1 ? 'Couldn’t mark those episodes' : 'Couldn’t mark that episode');
+    }
+  };
   const loadSeasons = async () => {
     setSeasonsOpen((v) => !v);
     if (seasons || seasonsLoading || !effectiveId) return;
@@ -1817,6 +1843,7 @@ export function MediaDetailModal({
                                 apps={v2 ? [one] : ['stremio', 'nuvio']}
                                 isTV={isTV}
                                 aboveFocusKey={`ep-season-${cur.season}`}
+                                onMark={canMarkEpisodes ? (list, watched) => { void markEpisodes(cur.season, list, watched); } : undefined}
                               />
                             );
                           })()}

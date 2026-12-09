@@ -20,6 +20,7 @@
 const { fetchMetadata } = require('./notify')
 const { buildStremioLinks, buildNuvioAppUrl } = require('./appLinks')
 const { profileName, latestProfileLabels } = require('./profileLabels')
+const { latestMarks, markWins } = require('./watchedMarks')
 
 const isStremio = (providerType) => (providerType || 'stremio') === 'stremio'
 
@@ -325,6 +326,8 @@ async function computeContinueWatching(prisma, accountId, limit = 8, onlyUserId 
     select: { id: true, userId: true, showId: true, createdAt: true, wipedAt: true }
   }))
   const dismissedKeys = new Set(dismissed.map((d) => `${d.userId}:${d.showId}`))
+  // "Already finished" on a card since their last viewing (utils/watchedMarks.js).
+  const marks = await latestMarks(prisma, accountIdValue, onlyUserId)
 
   const candidates = Array.from(latestPerShow.values())
     .filter((row) => !dismissedKeys.has(`${row.userId}:${row.showId}`))
@@ -361,10 +364,15 @@ async function computeContinueWatching(prisma, accountId, limit = 8, onlyUserId 
     // Everything below works from the watched episode as CINEMETA numbers
     // it, which is not always how it was recorded - see
     // placeAbsoluteEpisode.
-    let watchedSeason = row.season
-    let watchedEpisode = row.episode
+    // Marked "Already finished" since their last viewing: that episode is
+    // done, whatever position their app still holds for it. Its numbers came
+    // from this card, so they are already the show's own.
+    const mark = marks.get(`${row.userId}:${row.showId}`)
+    const finished = markWins(mark, row.watchedAt) && mark.season != null && mark.episode != null
+    let watchedSeason = finished ? mark.season : row.season
+    let watchedEpisode = finished ? mark.episode : row.episode
     const inList = metadata.allEpisodes.some((e) => e.season === watchedSeason && e.episode === watchedEpisode)
-    if (!inList) {
+    if (!inList && !finished) {
       const placed = placeAbsoluteEpisode(metadata, watchedSeason, watchedEpisode)
       if (placed) {
         watchedSeason = placed.season
@@ -375,7 +383,7 @@ async function computeContinueWatching(prisma, accountId, limit = 8, onlyUserId 
     let target
     let isResume = false
     // Cleared in an AIOStreams app: that same episode, from the start.
-    if ((resumeState.inProgress || resumeState.cleared) && watchedSeason != null && watchedEpisode != null) {
+    if (!finished && (resumeState.inProgress || resumeState.cleared) && watchedSeason != null && watchedEpisode != null) {
       const current = metadata.allEpisodes.find((e) => e.season === watchedSeason && e.episode === watchedEpisode)
       target = {
         season: watchedSeason,
@@ -479,7 +487,9 @@ async function computeContinueWatching(prisma, accountId, limit = 8, onlyUserId 
   // movies qualify, and only those pay for metadata - but both rounds happen
   // together rather than one film at a time.
   const movieCandidates = [...latestPerMovie.values()].filter((row) =>
-    !dismissedKeys.has(`${row.userId}:${row.itemId}`) && userMap.has(row.userId)
+    !dismissedKeys.has(`${row.userId}:${row.itemId}`) && userMap.has(row.userId) &&
+    // Marked "Already finished" since they last played it.
+    !markWins(marks.get(`${row.userId}:${row.itemId}`), row.watchedAt)
   )
   const movieResume = await getResumeStates(prisma, accountIdValue,
     movieCandidates.map((row) => ({ userId: row.userId, itemId: row.itemId, videoId: null })))

@@ -1422,12 +1422,11 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       if (all.length === 0) return res.json({ seasons: [] })
 
       // Which episodes anyone here has already watched - the reason to show
-      // this list at all is usually "where am I up to".
-      const watched = await prisma.episodeWatchHistory.findMany({
-        where: { accountId, showId: String(itemId) },
-        select: { season: true, episode: true },
-      }).catch(() => [])
-      const seen = new Set(watched.map((w) => `${w.season}:${w.episode}`))
+      // this list at all is usually "where am I up to". Someone's "Already
+      // finished" counts too, and the household's own marks win over both
+      // (utils/watchedMarks.js).
+      const { episodeWatchedView } = require('../utils/watchedMarks')
+      const view = await episodeWatchedView(prisma, accountId, String(itemId))
 
       const bySeason = new Map()
       for (const e of all) {
@@ -1439,7 +1438,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
           released: e.released,
           thumbnail: e.thumbnail || null,
           overview: e.overview || null,
-          watched: seen.has(`${e.season}:${e.episode}`),
+          watched: view.watched(e.season, e.episode),
         })
       }
       const seasons = [...bySeason.entries()]
@@ -1472,7 +1471,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
           if (cleared.has(s)) continue
           const [, se, ep] = String(s.videoId).split(':').map(Number)
           const st = resumeStateOf(s, s.videoId)
-          if (st.inProgress && Number.isInteger(se) && Number.isInteger(ep) && !seen.has(`${se}:${ep}`)) {
+          if (st.inProgress && Number.isInteger(se) && Number.isInteger(ep) && !view.watched(se, ep)) {
             resume = { season: se, episode: ep, progressPercent: st.progressPercent, remainingMinutes: st.remainingMinutes }
             break
           }
@@ -1960,6 +1959,64 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     } catch (error) {
       console.error('Error dismissing continue watching item:', error)
       res.status(500).json({ error: 'Failed to dismiss item' })
+    }
+  })
+
+  // POST /users/continue-watching/finished - "Already finished" on a card:
+  // that person has watched this episode (or this movie, with no season and
+  // episode) where SlickSync could not see it, so their card moves on.
+  // SlickSync's own mark: not history, not sent to their app.
+  router.post('/continue-watching/finished', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
+      const { userId, showId } = req.body || {}
+      const season = req.body?.season ?? null
+      const episode = req.body?.episode ?? null
+      if (typeof userId !== 'string' || !userId || typeof showId !== 'string' || !showId || showId.length > 200) {
+        return res.status(400).json({ error: 'userId and showId are required' })
+      }
+      const isEpisode = season != null || episode != null
+      if (isEpisode && !(Number.isInteger(season) && season >= 0 && Number.isInteger(episode) && episode >= 0)) {
+        return res.status(400).json({ error: 'season and episode must be whole numbers' })
+      }
+      const person = await prisma.user.findFirst({ where: { id: userId, accountId }, select: { id: true } })
+      if (!person) return res.status(404).json({ error: 'Person not found' })
+      const { markFinished } = require('../utils/watchedMarks')
+      const { invalidateContinueWatching } = require('../utils/continueWatching')
+      await markFinished(prisma, accountId, { userId, showId, season, episode })
+      invalidateContinueWatching(accountId)
+      res.json({ success: true })
+    } catch (error) {
+      console.error('Error marking a Continue Watching title finished:', error)
+      res.status(500).json({ error: 'Failed to mark it finished' })
+    }
+  })
+
+  // POST /users/media-episodes/mark - the household marks episodes of a show
+  // watched or not watched from the details window, like the title's own
+  // Watched pill: history is kept and nobody's app is changed. Not watched
+  // also takes back anyone's "Already finished" on those episodes.
+  router.post('/media-episodes/mark', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
+      const { itemId, episodes, watched } = req.body || {}
+      if (typeof itemId !== 'string' || !/^tt\d+$/.test(itemId) || typeof watched !== 'boolean') {
+        return res.status(400).json({ error: 'A valid itemId and watched are required' })
+      }
+      const ok = (e) => e && Number.isInteger(e.season) && e.season >= 0 && Number.isInteger(e.episode) && e.episode >= 0
+      if (!Array.isArray(episodes) || episodes.length === 0 || episodes.length > 500 || !episodes.every(ok)) {
+        return res.status(400).json({ error: 'episodes must be a list of { season, episode }' })
+      }
+      const { markEpisodes } = require('../utils/watchedMarks')
+      const { invalidateContinueWatching } = require('../utils/continueWatching')
+      const marked = await markEpisodes(prisma, accountId, itemId, episodes.map((e) => ({ season: e.season, episode: e.episode })), watched)
+      invalidateContinueWatching(accountId)
+      res.json({ success: true, marked })
+    } catch (error) {
+      console.error('Error marking episodes:', error)
+      res.status(500).json({ error: 'Failed to mark the episodes' })
     }
   })
 

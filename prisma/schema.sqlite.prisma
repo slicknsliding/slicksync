@@ -1018,6 +1018,27 @@ model ResumeDismissal {
   @@map("resume_dismissals")
 }
 
+// "Already finished" on a Continue Watching card: this person has watched
+// this episode (or movie) where SlickSync could not see it. SlickSync's own
+// record: never written to watch history and never sent to an app. For each
+// show, the newer of a person's mark and their history decides where their
+// card is, so any real viewing after a mark wins
+// (server/utils/watchedMarks.js).
+model WatchedMark {
+  id        String   @id @default(cuid())
+  accountId String   @default("default")
+  userId    String
+  showId    String // The show, or the movie
+  videoId   String // tt123:2:6 for an episode; the movie's own id for a movie
+  season    Int?
+  episode   Int?
+  at        DateTime @default(now())
+
+  @@unique([accountId, userId, videoId])
+  @@index([accountId, showId])
+  @@map("watched_marks")
+}
+
 /// Who a Nuvio profile's viewing counts for, when that is not the default.
 /// The default: a profile with its own person here counts for them, any other
 /// profile counts for the account's main person. A row exists only to say

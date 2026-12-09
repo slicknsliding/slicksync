@@ -187,6 +187,27 @@ export default function DashboardPage() {
   useLastKnown<ContinueWatchingItem[]>('/users/continue-watching', (cached) => setContinueWatching((now) => (now.length ? now : cached)));
   useEffect(() => {
     api.getContinueWatching().then(setContinueWatching).catch(() => setContinueWatching([]));
+    // Episodes marked in the details window can move a card (a mark taken
+    // back puts it back where their history has them).
+    const marked = () => { api.getContinueWatching().then(setContinueWatching).catch(() => {}); };
+    window.addEventListener('slicksync:watched-marks', marked);
+    return () => window.removeEventListener('slicksync:watched-marks', marked);
+  }, []);
+
+  // "Already finished": that episode (or the movie) counts as watched for
+  // them, in SlickSync only, and the card moves on to whatever comes next -
+  // which the server works out, so the row is fetched again. A movie is
+  // simply done, so its card goes at once.
+  const handleFinishedContinueWatching = useCallback((item: ContinueWatchingItem) => {
+    const same = (i: ContinueWatchingItem) => i.userId === item.userId && i.showId === item.showId;
+    if (item.contentType === 'movie') setContinueWatching((prev) => prev.filter((i) => !same(i)));
+    api.markContinueWatchingFinished(item.userId, item.showId, item.contentType === 'series' ? item.nextEpisode : null)
+      .then(() => api.getContinueWatching())
+      .then(setContinueWatching)
+      .catch(() => {
+        setContinueWatching((prev) => (prev.some(same) ? prev : [item, ...prev]));
+        toast.error(`Couldn’t mark ${item.showName} as watched`);
+      });
   }, []);
 
   // Dismissal is persisted server-side (DismissedContinueWatching), not
@@ -705,7 +726,7 @@ export default function DashboardPage() {
     if (!continueShown.length) return null;
     const lead = wideFirst ? continueShown[0] : null;
     const rest = wideFirst ? continueShown.slice(1) : continueShown;
-    const leadCard = lead && <ContinueLeadBanner item={lead} wasDraggedRef={wasDraggedRef} onRemove={handleDismissContinueWatching} onOpenDetails={setDetailModalItem} resumeApps={RESUME_APPS} />;
+    const leadCard = lead && <ContinueLeadBanner item={lead} wasDraggedRef={wasDraggedRef} onRemove={handleDismissContinueWatching} onFinished={handleFinishedContinueWatching} onOpenDetails={setDetailModalItem} resumeApps={RESUME_APPS} />;
     return (
       <>
         {lead && (isTV
@@ -724,7 +745,7 @@ export default function DashboardPage() {
               : 'arrange-cardrow grid grid-flow-col gap-3 overflow-x-auto pb-1 cursor-grab active:cursor-grabbing no-scrollbar paint-isolated auto-cols-[82%] min-[640px]:auto-cols-[calc((100%-24px)/3)] min-[1100px]:auto-cols-[calc((100%-36px)/4)] min-[1700px]:auto-cols-[calc((100%-48px)/5)]'}
           >
             {rest.map((item, index) => {
-              const card = <ContinueBannerCard item={item} priority={index < 6} wasDraggedRef={wasDraggedRef} onRemove={handleDismissContinueWatching} onOpenDetails={setDetailModalItem} resumeApps={RESUME_APPS} />;
+              const card = <ContinueBannerCard item={item} priority={index < 6} wasDraggedRef={wasDraggedRef} onRemove={handleDismissContinueWatching} onFinished={handleFinishedContinueWatching} onOpenDetails={setDetailModalItem} resumeApps={RESUME_APPS} />;
               const key = `${item.userId}-${item.showId}`;
               return isTV
                 ? <TVFocusable key={key} ringInside className="w-[300px] shrink-0" onEnterPress={() => setDetailModalItem(item)}>{card}</TVFocusable>

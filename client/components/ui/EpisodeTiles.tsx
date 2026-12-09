@@ -1,12 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckIcon, PlayIcon } from '@heroicons/react/24/solid';
-import { CalendarDaysIcon, FilmIcon } from '@heroicons/react/24/outline';
+import { CalendarDaysIcon, CheckCircleIcon, EllipsisHorizontalIcon, EyeSlashIcon, FilmIcon, ListBulletIcon } from '@heroicons/react/24/outline';
 import { api, type SeriesSeason, type EpisodeResume } from '@/lib/api';
 import { buildStremioAppUrl, buildNuvioAppUrl } from '@/lib/appLinks';
 import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import { TVFocusable } from '@/components/tv/TVFocusable';
+import { AnchoredPopup } from '@/components/user/AnchoredPopup';
+import { pointAnchor, HIDDEN_ANCHOR } from '@/lib/pointAnchor';
+
+const HOLD_MS = 500;
 
 type App = 'stremio' | 'nuvio';
 const APP_NAME: Record<App, string> = { stremio: 'Stremio', nuvio: 'Nuvio' };
@@ -32,8 +36,13 @@ const dateShort = (iso: string, today: string) => (iso.slice(0, 4) === today.sli
  * length, air date and the start of its summary, with what's watched, what's
  * part-watched (and how much is left), what's next and what's still to come.
  * A tile opens to the whole summary and the apps to open that episode in.
+ *
+ * With onMark (the admin's details window), right-clicking or holding an
+ * aired episode opens a small menu to mark it watched or not watched for the
+ * household, or everything in the season up to it; on a TV, an opened tile
+ * has a ... button for the same menu.
  */
-export function EpisodeTiles({ imdbId, season, episodes, runtime, resume, started, apps, isTV, aboveFocusKey }: {
+export function EpisodeTiles({ imdbId, season, episodes, runtime, resume, started, apps, isTV, aboveFocusKey, onMark }: {
   imdbId: string;
   season: number;
   episodes: SeriesSeason['episodes'];
@@ -52,6 +61,8 @@ export function EpisodeTiles({ imdbId, season, episodes, runtime, resume, starte
    * full-width header straight above.
    */
   aboveFocusKey?: string;
+  /** Marks these episodes of the season watched or not watched for the household. */
+  onMark?: (episodes: number[], watched: boolean) => void;
 }) {
   const upTo = (direction: string) => {
     if (direction !== 'up' || !aboveFocusKey) return true;
@@ -85,6 +96,86 @@ export function EpisodeTiles({ imdbId, season, episodes, runtime, resume, starte
   const shown = showAll || episodes.length <= FIRST_TILES ? episodes : episodes.slice(0, FIRST_TILES);
   const next = view.soon[0];
 
+  // The episode menu: opened where the right-click or hold happened (an
+  // invisible anchor moved there), or from the ... button on a TV.
+  const [menu, setMenu] = useState<{ episode: number; tv: boolean } | null>(null);
+  const pointRef = useRef<HTMLButtonElement | null>(null);
+  const tvMoreRef = useRef<HTMLButtonElement | null>(null);
+  const hold = useRef<{ timer: ReturnType<typeof setTimeout> | null; x: number; y: number; held: boolean }>({ timer: null, x: 0, y: 0, held: false });
+  const stopHold = () => { if (hold.current.timer) { clearTimeout(hold.current.timer); hold.current.timer = null; } };
+  useEffect(() => stopHold, []);
+  const openMenuAt = (episode: number, at: { clientX: number; clientY: number }) => {
+    pointAnchor(pointRef.current, at);
+    setMenu({ episode, tv: false });
+  };
+  const holdHandlers = (episode: number) => ({
+    'data-hold': '',
+    onContextMenu: (ev: React.MouseEvent) => { ev.preventDefault(); openMenuAt(episode, ev); },
+    onTouchStart: (ev: React.TouchEvent) => {
+      const t = ev.touches[0];
+      if (!t) return;
+      stopHold();
+      hold.current.held = false;
+      hold.current.x = t.clientX;
+      hold.current.y = t.clientY;
+      const at = { clientX: t.clientX, clientY: t.clientY };
+      hold.current.timer = setTimeout(() => { hold.current.timer = null; hold.current.held = true; openMenuAt(episode, at); }, HOLD_MS);
+    },
+    onTouchMove: (ev: React.TouchEvent) => {
+      const t = ev.touches[0];
+      if (t && (Math.abs(t.clientX - hold.current.x) > 10 || Math.abs(t.clientY - hold.current.y) > 10)) stopHold();
+    },
+    onTouchEnd: stopHold,
+    onTouchCancel: stopHold,
+  });
+  /** The tap that ends a hold opened the menu; it doesn't also open the tile. */
+  const heldJustNow = () => { const h = hold.current.held; hold.current.held = false; return h; };
+
+  const menuFor = menu && onMark ? episodes.find((x) => x.episode === menu.episode) ?? null : null;
+  const menuPopup = menuFor && onMark && (() => {
+    const e = menuFor;
+    const earlier = episodes.filter((x) => x.episode < e.episode && view.aired(x));
+    const catchUp = !e.watched && earlier.some((x) => !x.watched);
+    const first = earlier[0]?.episode ?? e.episode;
+    const close = () => setMenu(null);
+    const mark = (list: number[], watched: boolean) => { close(); onMark(list, watched); };
+    const row = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[15px] text-left text-default hover:bg-surface-hover transition-colors';
+    const icon = 'w-[18px] h-[18px] shrink-0 text-muted';
+    return (
+      <AnchoredPopup
+        anchorRef={menu?.tv ? tvMoreRef : pointRef}
+        onClose={close}
+        title={`S${season} E${e.episode} · ${e.title || `Episode ${e.episode}`}`}
+        width={280}
+        align={menu?.tv ? 'end' : 'start'}
+        remote={isTV}
+      >
+        <div className="space-y-1 -mx-1">
+          {e.watched ? (
+            <button type="button" className={row} onClick={() => mark([e.episode], false)}>
+              <EyeSlashIcon className={icon} />
+              Mark not watched
+            </button>
+          ) : (
+            <>
+              <button type="button" className={row} onClick={() => mark([e.episode], true)}>
+                <CheckCircleIcon className={icon} />
+                Mark watched
+              </button>
+              {catchUp && (
+                <button type="button" className={row} onClick={() => mark([...earlier.map((x) => x.episode), e.episode], true)}>
+                  <ListBulletIcon className={icon} />
+                  Mark E{first}–E{e.episode} watched
+                </button>
+              )}
+            </>
+          )}
+          <p className="px-3 pt-1 text-xs" style={{ color: 'var(--color-text-subtle)' }}>For the household, like the Watched pill. Nobody’s app is changed.</p>
+        </div>
+      </AnchoredPopup>
+    );
+  })();
+
   return (
     <div>
       <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted mx-0.5 mb-2.5">
@@ -93,6 +184,9 @@ export function EpisodeTiles({ imdbId, season, episodes, runtime, resume, starte
         {view.doneN > 0 && <span>{view.doneN} of {episodes.length - view.soon.length} watched</span>}
         {next && <span className="text-primary">E{next.episode} {next.released ? `airs ${dateShort(next.released, today)}` : 'is coming'}</span>}
       </p>
+      {/* The list is the box the menu's invisible anchor moves within. */}
+      <div className="relative">
+      {onMark && <button ref={pointRef} type="button" tabIndex={-1} aria-hidden="true" className={HIDDEN_ANCHOR} />}
       <ul className="flex flex-col gap-1">
         {shown.map((e, i) => {
           const soon = !view.aired(e);
@@ -103,11 +197,13 @@ export function EpisodeTiles({ imdbId, season, episodes, runtime, resume, starte
             ? <Tag soon>{e.released ? dateShort(e.released, today) : 'Coming'}</Tag>
             : resumeHere ? <Tag>Resume</Tag> : view.upNext === e.episode ? <Tag>Up next</Tag> : null;
           const toggle = () => setOpen(isOpen ? null : e.episode);
+          const markable = !!onMark && !soon;
 
           const tile = (
             <button
               type="button"
-              onClick={toggle}
+              onClick={() => { if (markable && heldJustNow()) return; toggle(); }}
+              {...(markable ? holdHandlers(e.episode) : {})}
               aria-expanded={isOpen}
               className={`relative w-full grid text-left rounded-[14px] ${isTV ? 'grid-cols-[236px_1fr] gap-4 p-2' : 'grid-cols-[120px_1fr] gap-3 p-1.5 sm:grid-cols-[172px_1fr] sm:gap-4 sm:p-2'} ${isOpen ? 'bg-surface-hover' : 'hover:bg-surface-hover'}`}
             >
@@ -193,17 +289,36 @@ export function EpisodeTiles({ imdbId, season, episodes, runtime, resume, starte
                       ? <TVFocusable key={a} onEnterPress={() => { window.location.href = href; }}>{link}</TVFocusable>
                       : <span key={a}>{link}</span>;
                   })}
+                  {/* A remote has no right-click: the opened episode's menu is here. */}
+                  {isTV && onMark && (
+                    <TVFocusable onEnterPress={() => setMenu({ episode: e.episode, tv: true })}>
+                      <button
+                        ref={tvMoreRef}
+                        type="button"
+                        tabIndex={-1}
+                        onClick={() => setMenu({ episode: e.episode, tv: true })}
+                        aria-label={`More for episode ${e.episode}`}
+                        aria-haspopup="dialog"
+                        className="inline-flex items-center justify-center w-10 h-full min-h-[30px] rounded-[10px] text-default"
+                        style={{ background: 'color-mix(in srgb, var(--color-text) 10%, transparent)' }}
+                      >
+                        <EllipsisHorizontalIcon className="w-5 h-5" />
+                      </button>
+                    </TVFocusable>
+                  )}
                 </div>
               )}
             </li>
           );
         })}
       </ul>
+      </div>
       {shown.length < episodes.length && (
         isTV
           ? <TVFocusable onEnterPress={() => setShowAll(true)} className="inline-block mt-1.5"><MoreButton n={episodes.length} onClick={() => setShowAll(true)} /></TVFocusable>
           : <MoreButton n={episodes.length} onClick={() => setShowAll(true)} />
       )}
+      {menuPopup}
     </div>
   );
 }
