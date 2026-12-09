@@ -19,6 +19,8 @@ import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVModalContext, useTVModal } from '@/components/tv/useTVModal';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { useTVSelectionBar } from '@/components/tv/useTVSelectionBar';
+import { useBottomBarUp } from '@/lib/pageHeader';
+import { useIsMobile } from '@/lib/hooks/useIsMobile';
 import { TVLink } from '@/components/tv/TVLink';
 import { Button, Card, Badge, Avatar, Modal, Input, Select, ConfirmModal, ToggleSwitch, DateTimePicker, UserAvatar, ContextMenu, useContextMenu, SelectAllCheckbox, SelectionCheckbox, PageToolbar } from '@/components/ui';
 import { Dialog, DialogPanel } from '@headlessui/react';
@@ -404,6 +406,10 @@ export default function InvitationsPage() {
   // TV: Down from the last row moves the remote into the selection bar.
   const selectionBar = useRef<HTMLDivElement>(null);
   useTVSelectionBar(hasSelection, selectionBar);
+  // Phones and tablets: while anything is picked, the round + and the account
+  // picture step aside so neither sits on the selection bar.
+  const plusShown = useIsMobile(1024);
+  useBottomBarUp(hasSelection && plusShown);
 
   const classicInvitesBody = (
     <>
@@ -808,7 +814,9 @@ export default function InvitationsPage() {
       {/* Floating Add Button - Mobile Only */}
       <button
         onClick={() => setIsCreateModalOpen(true)}
-        className="lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill"
+        className={`lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill transition-[opacity,transform] duration-200 ${hasSelection ? 'opacity-0 translate-y-3 pointer-events-none' : ''}`}
+        tabIndex={hasSelection ? -1 : undefined}
+        aria-hidden={hasSelection || undefined}
         style={{ boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)' }}
       >
         <PlusIcon className="w-6 h-6" />

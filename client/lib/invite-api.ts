@@ -23,6 +23,8 @@ export interface InviteRequestStatus {
   email: string;
   username: string;
   groupName?: string;
+  /** The app joining put addons in, or null when it sent none. */
+  addonsIn?: 'stremio' | 'nuvio' | null;
 }
 
 export interface OAuthGenerateResponse {

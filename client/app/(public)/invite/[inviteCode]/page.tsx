@@ -34,6 +34,12 @@ type InviteState =
  * Step 1: User enters username + does Stremio OAuth (single step)
  * Step 2: Admin accepts → user auto-created
  */
+// The app joining put addons in, from a status or submit reply, or null.
+function addonsInOf(reply?: { addonsIn?: unknown } | null): 'stremio' | 'nuvio' | null {
+  const app = reply?.addonsIn;
+  return app === 'stremio' || app === 'nuvio' ? app : null;
+}
+
 export default function InviteRequestPage() {
   const params = useParams();
   const inviteCode = params?.inviteCode as string;
@@ -53,6 +59,8 @@ export default function InviteRequestPage() {
   // create Stremio users before, so that stays the default.
   const [joinProvider, setJoinProvider] = useState<'stremio' | 'nuvio' | 'jellyfin'>('stremio');
   const [groupName, setGroupName] = useState<string | undefined>();
+  // Where joining put addons ('stremio' | 'nuvio'), or null when none were sent.
+  const [addonsIn, setAddonsIn] = useState<'stremio' | 'nuvio' | null>(null);
   // An invitation that makes Jellyfin accounts, and whether this person wants one.
   const [jellyfinOffer, setJellyfinOffer] = useState<{ server: string } | null>(null);
   const [jellyfinMode, setJellyfinMode] = useState<'new' | 'existing'>('new');
@@ -156,6 +164,7 @@ export default function InviteRequestPage() {
                 return;
               }
               if (status.status === 'completed') {
+                setAddonsIn(addonsInOf(status));
                 setState('completed');
                 return;
               }
@@ -214,6 +223,7 @@ export default function InviteRequestPage() {
       try {
         const status = await inviteApi.checkStatus(inviteCode, email, username);
         if (status.status === 'completed') {
+          setAddonsIn(addonsInOf(status));
           setState('completed');
           clearStorage();
         } else if (status.status === 'rejected') {
@@ -240,6 +250,7 @@ export default function InviteRequestPage() {
   const showAfterSubmit = (result: { [key: string]: any } | undefined) => {
     if (result?.status === 'completed') {
       clearStorage();
+      setAddonsIn(addonsInOf(result));
       setState('completed');
     } else {
       setState('pending');
@@ -361,6 +372,7 @@ export default function InviteRequestPage() {
               const status = await inviteApi.checkStatus(inviteCode, parsedEmail, username.trim());
               setEmail(parsedEmail);
               if (status.status === 'completed') {
+                setAddonsIn(addonsInOf(status));
                 setState('completed');
               } else if (status.status === 'rejected') {
                 setState('rejected');
@@ -649,7 +661,7 @@ export default function InviteRequestPage() {
         return <StatusCards.Rejected />;
 
       case 'completed':
-        return <StatusCards.Completed />;
+        return <StatusCards.Completed addonsIn={addonsIn} />;
 
       default:
         return null;

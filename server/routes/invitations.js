@@ -40,6 +40,31 @@ async function tellGroupMissing(prisma, accountId, { username, userId, groupName
   }
 }
 
+// Which app joining put addons in ('stremio' or 'nuvio'), or null when it sent
+// none: no group, Sync on join off, a group with no addons, a Jellyfin sign-in,
+// or a sync that failed. Read back from the sync history, so the join page
+// only says the addons arrived when they did.
+async function addonsSentTo(prisma, request) {
+  try {
+    if (request?.status !== 'completed' || !prisma?.syncLog) return null
+    const kind = request.providerType || 'stremio'
+    if (kind !== 'stremio' && kind !== 'nuvio') return null
+    const user = await prisma.user.findFirst({
+      where: { accountId: request.accountId || request.invitation?.accountId, email: request.email, providerType: kind },
+      select: { id: true },
+    })
+    if (!user) return null
+    const sent = await prisma.syncLog.findFirst({
+      where: { userId: user.id, provider: kind, source: 'invite', ok: true, added: { not: null } },
+      select: { id: true },
+    })
+    return sent ? kind : null
+  } catch (e) {
+    console.warn('[invitations] could not tell whether addons were sent:', e?.message)
+    return null
+  }
+}
+
 // Approving a sign-in request: the one code path behind the Approve button and
 // behind an invitation that lets people in right away (autoApprove). Returns
 // { status, body } for the route to send; throws only on an unexpected failure.
@@ -1468,7 +1493,7 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
 
       // The stored sign-in stays on the server.
       const { jellyfinToken: _token, stremioAuthKey: _key, nuvioRefreshToken: _refresh, ...safeRequest } = shown
-      res.json(safeRequest)
+      res.json({ ...safeRequest, addonsIn: await addonsSentTo(prisma, shown) })
     } catch (error) {
       await discardMade()
       console.error('Error submitting invite request:', error)
@@ -1520,7 +1545,9 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
       res.json({
         status: request.status,
         groupName: request.groupName || request.invitation.groupName || null,
-        createdAt: request.createdAt
+        createdAt: request.createdAt,
+        // 'stremio' or 'nuvio' once joining put addons there, else null.
+        addonsIn: await addonsSentTo(prisma, request),
       })
     } catch (error) {
       console.error('Error checking request status:', error)

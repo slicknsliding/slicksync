@@ -127,7 +127,9 @@ test('the status answer says where a request stands and gives nothing to sign in
 
   const accepted = await call('GET', '/invite/Q3ZV8W/status?email=new%40example.com&username=Newcomer')
   assert.equal(accepted.status, 200)
-  assert.deepEqual(Object.keys(accepted.body).sort(), ['createdAt', 'groupName', 'status'])
+  // addonsIn names the app joining put addons in (here: none yet), never a sign-in.
+  assert.deepEqual(Object.keys(accepted.body).sort(), ['addonsIn', 'createdAt', 'groupName', 'status'])
+  assert.equal(accepted.body.addonsIn, null)
   assert.equal(accepted.body.status, 'accepted')
   assert.equal(accepted.body.groupName, 'Family')
   assert.ok(!JSON.stringify(accepted.body).includes('LINKCODE'))

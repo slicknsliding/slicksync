@@ -482,6 +482,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     answer: 'Invitations → New Invitation. Share the generated link - whoever opens it connects their own Stremio, Nuvio or Jellyfin login without you doing it for them, and they land in your account\'s Users list automatically. Right-click an invitation -> Show QR to hand it to a phone: point the camera, the invite opens, they connect their own account, and sync sets them up - nothing typed, no credentials through you.',
     details: [
       'Normally each person waits until you press Approve. Let people in right away, on a link with Max uses or an end date, approves them as soon as they sign in.',
+      'Once they are in, the invite page tells them whether their addons are already in Stremio or Nuvio. That happens when the invitation has a group and Sync on Join is on; otherwise it says they can sign in to SlickSync now.',
       'Whoever opens the link chooses Stremio, Nuvio or Jellyfin and signs in with that account. Which one they pick decides what kind of user the invite creates, so a Nuvio or Jellyfin household can be built entirely through invitations.',
       'Jellyfin covers a Jellyfin server and the media server AIOStreams and AIOMetadata run: they type the server address and sign in, or approve a Quick Connect code. The server keeps the sign-in; it never passes through the page.',
       'Signing in with Nuvio shows a short code to enter in the Nuvio app, the same device sign-in used when you connect an account yourself. The credential is exchanged on the server and never passes through the page.',
@@ -3608,7 +3609,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     ],
     details: [
       'Without Max uses or an end date, anyone who gets the link would be in, so the invitation can’t be created with the switch on until one is set. It can be turned on or off later from the invitation’s own page.',
-      'Sync on Join still decides whether the person’s addons go to their app straight away. With both on, someone joins and has their addons within seconds.',
+      'Sync on Join still decides whether the person’s addons go to their app straight away. With both on, someone joins and has their addons within seconds, and their You’re in page says the addons are in Stremio (or Nuvio). When nothing was sent, it just says they can sign in to SlickSync now.',
       'Once the link is full or past its end date, nobody else gets in. If two people sign in at the same moment for the last place, only one gets it; the other waits for you in the usual way.',
       'It works the same whether they join with Stremio, Nuvio, Jellyfin or AIOStreams.',
     ],

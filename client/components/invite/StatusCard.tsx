@@ -72,19 +72,24 @@ export const StatusCards = {
     </StatusCard>
   ),
 
-  Completed: () => (
-    <StatusCard
-      type="completed"
-      title="You’re in"
-      footer={
-        <TVLink href="/login" className="block">
-          <PubButton primary>Open SlickSync</PubButton>
-        </TVLink>
-      }
-    >
-      <p>Your addons are on their way to your app.</p>
-    </StatusCard>
-  ),
+  // `addonsIn` is the app joining put addons in; with none sent (no group,
+  // Sync on join off, a Jellyfin sign-in) the card promises nothing.
+  Completed: ({ addonsIn }: { addonsIn?: 'stremio' | 'nuvio' | null } = {}) => {
+    const app = addonsIn === 'nuvio' ? 'Nuvio' : addonsIn === 'stremio' ? 'Stremio' : null;
+    return (
+      <StatusCard
+        type="completed"
+        title="You’re in"
+        footer={
+          <TVLink href="/login" className="block">
+            <PubButton primary>Open SlickSync</PubButton>
+          </TVLink>
+        }
+      >
+        <p>{app ? `Your addons are in ${app}. Restart ${app} if you don’t see them yet.` : 'You can sign in to SlickSync now.'}</p>
+      </StatusCard>
+    );
+  },
 
   Disabled: () => (
     <StatusCard type="disabled" title="This link has ended">
