@@ -16,8 +16,8 @@
 // changes it. All plain links, not scripted navigation - an app address
 // opened from a click handler is unreliable on phones.
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EllipsisHorizontalIcon, PlayIcon, Squares2X2Icon, XMarkIcon } from '@heroicons/react/24/outline';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircleIcon, EllipsisHorizontalIcon, PlayIcon, Squares2X2Icon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Badge } from '@/components/ui';
 import { OpenWithPicker } from '@/components/ui/OpenWithPicker';
 import { ScrollRow } from '@/components/ui/ScrollRow';
@@ -34,7 +34,7 @@ import { startAdaptivePoll } from '@/lib/adaptivePoll';
 import { availableApps, linksFor, rememberApp, resumeAppName, safeOpenUrl, type OpenTargets, type OpenWithAppId } from '@/lib/openWith';
 import { userContinueWatching, userOpenTargets, type ContinueWatchingCardData } from '@/lib/user-api';
 import { useArtworkFallback } from '@/lib/hooks/useArtworkFallback';
-import { ContinueBannerCard, ContinueLeadBanner } from '@/components/dashboard/ContinueBanners';
+import { ContinueBannerCard, ContinueLeadBanner, finishedRow } from '@/components/dashboard/ContinueBanners';
 import { useRememberedApp, type ResumeApps } from '@/components/dashboard/ResumeWithApp';
 import type { ContinueWatchingItem } from '@/lib/api';
 
@@ -271,6 +271,41 @@ export function ContinueWatchingRow({ view = 'grid', playingId = null }: {
     }
   }, [userId, authKey]);
 
+  // "Already finished": that episode (or the movie) counts as watched for
+  // them, in SlickSync only, and the card moves on to whatever comes next -
+  // which the server works out, so the row is read again. The message's Undo
+  // takes back just this click (an earlier mark on it comes back).
+  const finish = useCallback(async (card: ContinueWatchingCardData) => {
+    if (!userId || !authKey) return;
+    setMenuFor(null);
+    const ep = card.contentType === 'series' && card.season != null && card.episode != null ? { season: card.season, episode: card.episode } : null;
+    const reload = () => userContinueWatching.list(userId, authKey).then((r) => { setLoaded({ forUser: userId, items: r.items }); return r.items; });
+    if (!ep) setLoaded((cur) => (cur ? { ...cur, items: cur.items.filter((c) => c.showId !== card.showId) } : cur));
+    let previousAt: string | null = null;
+    try {
+      previousAt = (await userContinueWatching.finished(userId, authKey, card.showId, ep)).previousAt;
+    } catch (e) {
+      reload().catch(() => {});
+      toast.error((e as Error)?.message || `Couldn’t mark ${card.name} as watched`);
+      return;
+    }
+    const items = await reload().catch(() => null);
+    const stillHere = !items || items.some((c) => c.showId === card.showId);
+    toast.success(ep ? `${card.name} S${ep.season} E${ep.episode} counts as watched` : `${card.name} counts as watched`, {
+      line: !ep ? 'It’s off your Continue Watching.' : stillHere ? 'Your card moved on to the next episode.' : 'Your card comes back when the next episode is out.',
+      poster: card.poster,
+      duration: 8000,
+      actions: [{
+        label: 'Undo',
+        onClick: () => {
+          userContinueWatching.undoFinished(userId, authKey, card.showId, ep, previousAt)
+            .then(() => reload())
+            .catch(() => { reload().catch(() => {}); toast.error(`Couldn’t take that back for ${card.name}`); });
+        },
+      }],
+    });
+  }, [userId, authKey]);
+
   // Resume on a Jellyfin or AIOStreams banner: their own server, the app this device chose.
   const resumeApps = useMemo<ResumeApps | undefined>(() => (userId && authKey ? {
     key: `own:${userId}`,
@@ -312,20 +347,19 @@ export function ContinueWatchingRow({ view = 'grid', playingId = null }: {
       ) : (
         <>
           {lead && (() => {
-            const leadCard = <ContinueLeadBanner item={lead} wasDraggedRef={notDragged} onRemove={noRemove} self onMore={moreFor} resumeApps={resumeApps} />;
-            return isTV
-              ? <TVFocusable ringInside className={rest.length ? 'mb-3' : ''} onEnterPress={() => tvOpen(lead)}>{leadCard}</TVFocusable>
-              : <div className={rest.length ? 'mb-3' : ''}>{leadCard}</div>;
+            // On a TV each card is one remote stop: OK as below, Right lights its ... (the menu).
+            const leadCard = <ContinueLeadBanner item={lead} wasDraggedRef={notDragged} onRemove={noRemove} self onMore={moreFor} resumeApps={resumeApps}
+              tvClassName={rest.length ? 'mb-3' : ''} onTVEnter={tvOpen} />;
+            return isTV ? leadCard : <div className={rest.length ? 'mb-3' : ''}>{leadCard}</div>;
           })()}
           {rest.length > 0 && (
             <ScrollRow className={isTV
               ? 'flex gap-3 pb-1'
               : 'grid grid-flow-col gap-3 pb-1 auto-cols-[82%] min-[640px]:auto-cols-[calc((100%-24px)/3)] min-[1100px]:auto-cols-[calc((100%-36px)/4)] min-[1700px]:auto-cols-[calc((100%-48px)/5)]'}>
               {rest.map((item, index) => {
-                const card = <ContinueBannerCard item={item} priority={index < 6} wasDraggedRef={notDragged} onRemove={noRemove} self onMore={moreFor} resumeApps={resumeApps} />;
-                return isTV
-                  ? <TVFocusable key={item.showId} ringInside className="w-[300px] shrink-0" onEnterPress={() => tvOpen(item)}>{card}</TVFocusable>
-                  : <div key={item.showId} className="min-w-0">{card}</div>;
+                const card = <ContinueBannerCard item={item} priority={index < 6} wasDraggedRef={notDragged} onRemove={noRemove} self onMore={moreFor} resumeApps={resumeApps}
+                  tvClassName="w-[300px] shrink-0" onTVEnter={tvOpen} />;
+                return isTV ? <Fragment key={item.showId}>{card}</Fragment> : <div key={item.showId} className="min-w-0">{card}</div>;
               })}
             </ScrollRow>
           )}
@@ -339,8 +373,11 @@ export function ContinueWatchingRow({ view = 'grid', playingId = null }: {
         const canChoose = resume.apps.length > 0 || (resume.loaded?.devices.length ?? 0) > 0;
         const current = resume.current;
         const resumeName = current ? resumeAppName(current) : '';
+        const finished = finishedRow(asBannerItem(menuFor, userId || ''));
+        // On a TV the remote starts on the first line, not the X.
+        const resumeFirst = (own && resume.loaded && canChoose) || ((!own || (resume.loaded && !canChoose)) && !!href);
         return (
-          <AnchoredPopup anchorRef={menuAnchor} onClose={closeMenu} title={menuFor.name} width={280} align="end">
+          <AnchoredPopup anchorRef={menuAnchor} onClose={closeMenu} title={menuFor.name} width={280} align="end" remote={isTV}>
             <div className="space-y-1 -mx-1">
               {own && !resume.loaded && <p className="px-3 py-2.5 text-[15px]" style={{ color: 'var(--color-text-muted)' }}>Checking your apps…</p>}
               {own && resume.loaded && canChoose && (
@@ -352,12 +389,13 @@ export function ContinueWatchingRow({ view = 'grid', playingId = null }: {
                       rel={/^https?:/i.test(resume.url) ? 'noopener noreferrer' : undefined}
                       onClick={closeMenu}
                       className={row}
+                      data-tv-initial=""
                     >
                       <PlayIcon className={icon} />
                       {`Resume in ${resumeName}`}
                     </a>
                   ) : (
-                    <button type="button" onClick={() => choose(menuFor)} className={row}>
+                    <button type="button" onClick={() => choose(menuFor)} className={row} data-tv-initial="">
                       <PlayIcon className={icon} />
                       Choose an app to resume in
                     </button>
@@ -377,12 +415,22 @@ export function ContinueWatchingRow({ view = 'grid', playingId = null }: {
                   rel={appUrl ? undefined : 'noopener noreferrer'}
                   onClick={closeMenu}
                   className={row}
+                  data-tv-initial=""
                 >
                   <PlayIcon className={icon} />
                   {appUrl ? `Resume in ${app}` : 'Open title page'}
                 </a>
               )}
-              <button type="button" onClick={() => remove(menuFor)} className={row}>
+              {finished && (
+                <button type="button" onClick={() => { void finish(menuFor); }} className={row} data-tv-initial={resumeFirst ? undefined : ''}>
+                  <CheckCircleIcon className={icon} />
+                  <span className="min-w-0">
+                    {finished.label}
+                    <span className="block text-xs text-muted mt-0.5">{finished.line}</span>
+                  </span>
+                </button>
+              )}
+              <button type="button" onClick={() => remove(menuFor)} className={row} data-tv-initial={resumeFirst || finished ? undefined : ''}>
                 <XMarkIcon className={icon} />
                 Remove from Continue Watching
               </button>

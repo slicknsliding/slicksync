@@ -1051,6 +1051,14 @@ export const userContinueWatching = {
   async dismiss(userId: string, authKey: string, showId: string): Promise<{ success: boolean }> {
     return request('/public-library/continue-watching/dismiss', { method: 'POST', authKey, body: JSON.stringify({ userId, showId }) });
   },
+  /** "Already finished": that episode (or the movie, with no episode) counts as watched for them, in SlickSync only. */
+  async finished(userId: string, authKey: string, showId: string, episode: { season: number; episode: number } | null): Promise<{ success: boolean; previousAt: string | null }> {
+    return request('/public-library/continue-watching/finished', { method: 'POST', authKey, body: JSON.stringify({ userId, showId, ...(episode || {}) }) });
+  },
+  /** Undo for finished: puts back an earlier mark on it (previousAt) or takes the mark away. */
+  async undoFinished(userId: string, authKey: string, showId: string, episode: { season: number; episode: number } | null, previousAt: string | null): Promise<{ success: boolean }> {
+    return request('/public-library/continue-watching/finished', { method: 'POST', authKey, body: JSON.stringify({ userId, showId, ...(episode || {}), undo: true, previousAt }) });
+  },
 };
 
 /**

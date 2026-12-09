@@ -117,8 +117,10 @@ type CardProps = {
   onMore?: (item: ContinueWatchingItem, anchor: HTMLElement) => void;
   /** Where a Jellyfin or AIOStreams card looks up the apps that can open it. */
   resumeApps?: ResumeApps;
-  /** On a TV: the card is one remote stop, and OK on it does this. */
-  tv?: { className?: string; onEnter: () => void };
+  /** On a TV: the card is one remote stop, and OK on it does this (ignored off a TV). */
+  onTVEnter?: (item: ContinueWatchingItem) => void;
+  /** The card's classes as a remote stop. */
+  tvClassName?: string;
 };
 
 /**
@@ -126,13 +128,14 @@ type CardProps = {
  * lights the card's ... (OK then opens its menu), and Right again or Left
  * moves on. The same as Coming up's tiles.
  */
-function RemoteStop({ tv, lit, setLit, openMenu, children }: { tv?: CardProps['tv']; lit: boolean; setLit: (v: boolean) => void; openMenu: () => void; children: ReactNode }) {
-  if (!tv) return <>{children}</>;
+function RemoteStop({ onEnter, className, lit, setLit, openMenu, children }: { onEnter?: (() => void) | null; className?: string; lit: boolean; setLit: (v: boolean) => void; openMenu: () => void; children: ReactNode }) {
+  const isTV = useIsTV();
+  if (!isTV || !onEnter) return <>{children}</>;
   return (
     <TVFocusable
       ringInside
-      className={tv.className}
-      onEnterPress={() => (lit ? openMenu() : tv.onEnter())}
+      className={className}
+      onEnterPress={() => (lit ? openMenu() : onEnter())}
       onArrowPress={(dir) => {
         if (dir === 'right' && !lit) { setLit(true); return false; }
         if (lit) { setLit(false); if (dir === 'left') return false; }
@@ -299,7 +302,7 @@ function MoreButton({ anchorRef, open, onToggle, label, onPicture, lit = false }
  * finished elsewhere; an Up next one was never started here, so it was
  * watched elsewhere. Null when there is nothing to mark.
  */
-function finishedRow(item: ContinueWatchingItem): { label: string; line: string } | null {
+export function finishedRow(item: ContinueWatchingItem): { label: string; line: string } | null {
   if (item.contentType === 'movie') return { label: 'Already finished', line: 'Counts the movie as watched and takes it off Continue Watching.' };
   const e = item.nextEpisode;
   if (!e) return null;
@@ -428,7 +431,7 @@ function Cell({ under, children }: { under: ReactNode | null; children: ReactNod
 }
 
 /** One of the smaller banners in the row. */
-export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, priority = false, self, onMore, resumeApps, tv }: CardProps) {
+export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, priority = false, self, onMore, resumeApps, onTVEnter, tvClassName }: CardProps) {
   const plain = useCardBackground().bg === 'plain';
   const parts = useUnderParts();
   const { url: art, onError } = useCardArt(item, plain);
@@ -440,7 +443,7 @@ export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDr
   const [lit, setLit] = useState(false);
   return (
     <>
-      <RemoteStop tv={tv} lit={lit} setLit={setLit} openMenu={() => setOpen(true)}>
+      <RemoteStop onEnter={onTVEnter ? () => onTVEnter(item) : null} className={tvClassName} lit={lit} setLit={setLit} openMenu={() => setOpen(true)}>
       <Cell under={parts.any ? <UnderParts item={item} parts={parts} press={press} self={self} /> : null}>
       <Frame item={item} press={press}
         className={`rounded-2xl flex flex-col ${parts.any ? 'flex-1' : 'h-full'} ${plain ? '' : 'min-h-[230px] sm:min-h-[250px]'}`}
@@ -481,7 +484,7 @@ export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDr
 });
 
 /** The latest title, as wide as the section: the same shape as Now Playing's first banner. */
-export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, self, onMore, resumeApps, tv }: CardProps) {
+export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, self, onMore, resumeApps, onTVEnter, tvClassName }: CardProps) {
   const plain = useCardBackground().bg === 'plain';
   const parts = useUnderParts();
   const { url: art, onError } = useCardArt(item, plain);
@@ -494,7 +497,7 @@ export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDr
   const [lit, setLit] = useState(false);
   return (
     <>
-      <RemoteStop tv={tv} lit={lit} setLit={setLit} openMenu={() => setOpen(true)}>
+      <RemoteStop onEnter={onTVEnter ? () => onTVEnter(item) : null} className={tvClassName} lit={lit} setLit={setLit} openMenu={() => setOpen(true)}>
       <Cell under={parts.any ? <UnderParts item={item} parts={parts} press={press} extra={extra} self={self} /> : null}>
       <Frame item={item} press={press}
         className={`rounded-[20px] flex flex-col min-h-[230px] sm:min-h-[250px] ${parts.any ? 'flex-1' : ''}`}

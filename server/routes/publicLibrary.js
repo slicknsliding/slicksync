@@ -4030,6 +4030,44 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     }
   });
 
+  // "Already finished" on a card of their own: the same mark the admin makes
+  // from the Dashboard (utils/watchedMarks.js), for this person only. undo:
+  // true takes the click back (the message's Undo). SlickSync's own mark: not
+  // history, not sent to their app.
+  router.post('/continue-watching/finished', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const showId = req.body?.showId;
+      const season = req.body?.season ?? null;
+      const episode = req.body?.episode ?? null;
+      if (typeof showId !== 'string' || !showId || showId.length > 200) return res.status(400).json({ error: 'showId required', message: 'showId required' });
+      const isEpisode = season != null || episode != null;
+      if (isEpisode && !(Number.isInteger(season) && season >= 0 && Number.isInteger(episode) && episode >= 0)) {
+        return res.status(400).json({ error: 'season and episode must be whole numbers', message: 'season and episode must be whole numbers' });
+      }
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      // Only a title in their own history.
+      const [asShow, asMovie] = await Promise.all([
+        prisma.episodeWatchHistory.findFirst({ where: { accountId, userId: user.id, showId }, select: { id: true } }),
+        prisma.movieWatchHistory.findFirst({ where: { accountId, userId: user.id, itemId: showId }, select: { id: true } }),
+      ]);
+      if (!asShow && !asMovie) return res.status(404).json({ error: 'Not in your Continue Watching', message: 'Not in your Continue Watching' });
+      const { markFinished, undoFinished } = require('../utils/watchedMarks');
+      const { invalidateContinueWatching } = require('../utils/continueWatching');
+      if (req.body?.undo === true) {
+        const previousAt = typeof req.body.previousAt === 'string' ? req.body.previousAt : null;
+        await undoFinished(prisma, accountId, { userId: user.id, showId, season, episode, previousAt });
+        invalidateContinueWatching(accountId);
+        return res.json({ success: true });
+      }
+      const { previousAt } = await markFinished(prisma, accountId, { userId: user.id, showId, season, episode });
+      invalidateContinueWatching(accountId);
+      res.json({ success: true, previousAt });
+    } catch (error) {
+      pushError(res, error, 'Could not mark that as watched');
+    }
+  });
+
   // ---- "Resume in your app" on a Continue Watching card ----
   // What the card's app picker needs (lib/openWith.ts), for a Jellyfin or
   // AIOStreams person asking about themselves: their own server (address, kind,

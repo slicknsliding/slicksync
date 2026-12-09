@@ -758,7 +758,7 @@ export default function DashboardPage() {
     const rest = wideFirst ? continueShown.slice(1) : continueShown;
     // On a TV each card is one remote stop: OK opens its details, Right lights its ... (its menu).
     const leadCard = lead && <ContinueLeadBanner item={lead} wasDraggedRef={wasDraggedRef} onRemove={handleDismissContinueWatching} onFinished={handleFinishedContinueWatching} onOpenDetails={setDetailModalItem} resumeApps={RESUME_APPS}
-      tv={isTV ? { className: rest.length ? 'mb-3' : '', onEnter: () => setDetailModalItem(lead) } : undefined} />;
+      tvClassName={rest.length ? 'mb-3' : ''} onTVEnter={setDetailModalItem} />;
     return (
       <>
         {lead && (isTV ? leadCard : <div className={rest.length ? 'mb-3' : ''}>{leadCard}</div>)}
@@ -776,7 +776,7 @@ export default function DashboardPage() {
           >
             {rest.map((item, index) => {
               const card = <ContinueBannerCard item={item} priority={index < 6} wasDraggedRef={wasDraggedRef} onRemove={handleDismissContinueWatching} onFinished={handleFinishedContinueWatching} onOpenDetails={setDetailModalItem} resumeApps={RESUME_APPS}
-                tv={isTV ? { className: 'w-[300px] shrink-0', onEnter: () => setDetailModalItem(item) } : undefined} />;
+                tvClassName="w-[300px] shrink-0" onTVEnter={setDetailModalItem} />;
               return <Fragment key={`${item.userId}-${item.showId}`}>{card}</Fragment>;
             })}
             {!isTV && <StretchHandle arrange={dashArrange} id="continue" kind="row" label="Continue Watching" />}
