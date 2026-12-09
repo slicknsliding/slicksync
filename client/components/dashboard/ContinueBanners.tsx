@@ -40,6 +40,7 @@ import { cachedImageUrl } from '@/lib/posterUrl';
 import { useBarFill } from '@/lib/effects';
 import { providerTypeLabel } from '@/lib/providers';
 import { ResumeMenuRows, ResumePicker, useResumeWithApp, type ResumeApps, type ResumeWithApp } from './ResumeWithApp';
+import { TVFocusable } from '@/components/tv/TVFocusable';
 
 const LONG_PRESS_MS = 500;
 const imdbOf = (id: string) => /^tt\d+/.exec(id || '')?.[0] || null;
@@ -116,7 +117,32 @@ type CardProps = {
   onMore?: (item: ContinueWatchingItem, anchor: HTMLElement) => void;
   /** Where a Jellyfin or AIOStreams card looks up the apps that can open it. */
   resumeApps?: ResumeApps;
+  /** On a TV: the card is one remote stop, and OK on it does this. */
+  tv?: { className?: string; onEnter: () => void };
 };
+
+/**
+ * On a TV the card is one remote stop: OK does the page's own thing, Right
+ * lights the card's ... (OK then opens its menu), and Right again or Left
+ * moves on. The same as Coming up's tiles.
+ */
+function RemoteStop({ tv, lit, setLit, openMenu, children }: { tv?: CardProps['tv']; lit: boolean; setLit: (v: boolean) => void; openMenu: () => void; children: ReactNode }) {
+  if (!tv) return <>{children}</>;
+  return (
+    <TVFocusable
+      ringInside
+      className={tv.className}
+      onEnterPress={() => (lit ? openMenu() : tv.onEnter())}
+      onArrowPress={(dir) => {
+        if (dir === 'right' && !lit) { setLit(true); return false; }
+        if (lit) { setLit(false); if (dir === 'left') return false; }
+        return true;
+      }}
+    >
+      {children}
+    </TVFocusable>
+  );
+}
 
 /** Right-click, long press and the ... button all open the same anchored menu. */
 function useCardMenu(wasDraggedRef: RefObject<boolean>, onMore?: (anchor: HTMLElement) => void) {
@@ -247,7 +273,7 @@ function Chip({ item, onPicture }: { item: ContinueWatchingItem; onPicture: bool
   );
 }
 
-function MoreButton({ anchorRef, open, onToggle, label, onPicture }: { anchorRef: RefObject<HTMLButtonElement | null>; open: boolean; onToggle: () => void; label: string; onPicture: boolean }) {
+function MoreButton({ anchorRef, open, onToggle, label, onPicture, lit = false }: { anchorRef: RefObject<HTMLButtonElement | null>; open: boolean; onToggle: () => void; label: string; onPicture: boolean; lit?: boolean }) {
   const isTV = useIsTV();
   // Right-click or a long press opens the menu where it happened; a remote has
   // neither, so only TV shows the button.
@@ -261,7 +287,7 @@ function MoreButton({ anchorRef, open, onToggle, label, onPicture }: { anchorRef
       aria-haspopup="dialog"
       aria-expanded={open}
       className="absolute top-2 right-2 z-[2] w-9 h-9 rounded-full flex items-center justify-center"
-      style={{ background: onPicture ? 'rgba(0,0,0,0.5)' : 'var(--color-surface-hover)', color: onPicture ? '#fff' : 'var(--color-text)' }}
+      style={{ background: onPicture ? 'rgba(0,0,0,0.5)' : 'var(--color-surface-hover)', color: onPicture ? '#fff' : 'var(--color-text)', boxShadow: lit ? '0 0 0 3px var(--color-primary)' : undefined }}
     >
       <EllipsisHorizontalIcon className="w-5 h-5" />
     </button>
@@ -284,17 +310,19 @@ function finishedRow(item: ContinueWatchingItem): { label: string; line: string 
 }
 
 function CardMenu({ anchorRef, open, onClose, item, onRemove, onFinished, onOpenDetails, resume }: { anchorRef: RefObject<HTMLButtonElement | null>; open: boolean; onClose: () => void; item: ContinueWatchingItem; onRemove: CardProps['onRemove']; onFinished?: CardProps['onFinished']; onOpenDetails?: CardProps['onOpenDetails']; resume?: ResumeWithApp | null }) {
+  const isTV = useIsTV();
   if (!open) return null;
   const row = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[15px] text-left text-default hover:bg-surface-hover transition-colors';
   const icon = 'w-[18px] h-[18px] shrink-0 text-muted';
   const close = onClose;
   const finished = onFinished ? finishedRow(item) : null;
   return (
-    <AnchoredPopup anchorRef={anchorRef} onClose={close} title={item.showName} width={280} align="end">
+    <AnchoredPopup anchorRef={anchorRef} onClose={close} title={item.showName} width={280} align="end" remote={isTV}>
       <div className="space-y-1 -mx-1">
         {resume && <ResumeMenuRows resume={resume} anchorRef={anchorRef} onClose={close} />}
         {onOpenDetails && (
-          <button type="button" className={row} onClick={() => { close(); onOpenDetails(item); }}>
+          // On a TV the remote starts here, not on the X.
+          <button type="button" className={row} data-tv-initial="" onClick={() => { close(); onOpenDetails(item); }}>
             <InformationCircleIcon className={icon} />
             Details
           </button>
@@ -400,7 +428,7 @@ function Cell({ under, children }: { under: ReactNode | null; children: ReactNod
 }
 
 /** One of the smaller banners in the row. */
-export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, priority = false, self, onMore, resumeApps }: CardProps) {
+export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, priority = false, self, onMore, resumeApps, tv }: CardProps) {
   const plain = useCardBackground().bg === 'plain';
   const parts = useUnderParts();
   const { url: art, onError } = useCardArt(item, plain);
@@ -409,8 +437,10 @@ export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDr
   const onPicture = !plain;
   const ep = episodeLong(item);
   const press: Press = { handlers, ignoreClick: () => justOpened() || open, wasDraggedRef, onActivate: () => (onOpenDetails ? onOpenDetails(item) : setOpen(true)) };
+  const [lit, setLit] = useState(false);
   return (
     <>
+      <RemoteStop tv={tv} lit={lit} setLit={setLit} openMenu={() => setOpen(true)}>
       <Cell under={parts.any ? <UnderParts item={item} parts={parts} press={press} self={self} /> : null}>
       <Frame item={item} press={press}
         className={`rounded-2xl flex flex-col ${parts.any ? 'flex-1' : 'h-full'} ${plain ? '' : 'min-h-[230px] sm:min-h-[250px]'}`}
@@ -432,7 +462,7 @@ export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDr
             {!parts.time && <Chip item={item} onPicture={false} />}
           </div>
         )}
-        <MoreButton anchorRef={anchorRef} open={open} onToggle={() => setOpen(!open)} label={item.showName} onPicture={onPicture} />
+        <MoreButton anchorRef={anchorRef} open={open} onToggle={() => setOpen(!open)} label={item.showName} onPicture={onPicture} lit={lit} />
         <div className={`relative mt-auto flex flex-col gap-[3px] px-3.5 pb-3.5 ${plain ? "pt-3" : "pt-0"}`}>
           {!parts.who && <Who item={item} onPicture={onPicture} self={self} />}
           <p className="cwb-title font-bold leading-tight break-words mt-0.5" style={{ color: onPicture ? '#fff' : 'var(--color-text)' }}>{item.showName}</p>
@@ -443,6 +473,7 @@ export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDr
         </div>
       </Frame>
       </Cell>
+      </RemoteStop>
       {!onMore && <CardMenu anchorRef={anchorRef} open={open} onClose={() => setOpen(false)} item={item} onRemove={onRemove} onFinished={onFinished} onOpenDetails={onOpenDetails} resume={resume} />}
       <ResumePicker resume={resume} item={item} />
     </>
@@ -450,7 +481,7 @@ export const ContinueBannerCard = memo(function ContinueBannerCard({ item, wasDr
 });
 
 /** The latest title, as wide as the section: the same shape as Now Playing's first banner. */
-export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, self, onMore, resumeApps }: CardProps) {
+export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDraggedRef, onRemove, onFinished, onOpenDetails, self, onMore, resumeApps, tv }: CardProps) {
   const plain = useCardBackground().bg === 'plain';
   const parts = useUnderParts();
   const { url: art, onError } = useCardArt(item, plain);
@@ -460,8 +491,10 @@ export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDr
   const ep = episodeLong(item);
   const extra = 'Pick up where you left off';
   const press: Press = { handlers, ignoreClick: () => justOpened() || open, wasDraggedRef, onActivate: () => (onOpenDetails ? onOpenDetails(item) : setOpen(true)) };
+  const [lit, setLit] = useState(false);
   return (
     <>
+      <RemoteStop tv={tv} lit={lit} setLit={setLit} openMenu={() => setOpen(true)}>
       <Cell under={parts.any ? <UnderParts item={item} parts={parts} press={press} extra={extra} self={self} /> : null}>
       <Frame item={item} press={press}
         className={`rounded-[20px] flex flex-col min-h-[230px] sm:min-h-[250px] ${parts.any ? 'flex-1' : ''}`}
@@ -477,7 +510,7 @@ export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDr
             className="absolute right-3.5 top-14 w-[60px] h-[90px] sm:right-16 sm:top-1/2 sm:-translate-y-1/2 sm:w-[130px] sm:h-[195px] rounded-lg object-cover pointer-events-none"
             style={{ boxShadow: '0 2px 8px rgba(0,0,0,.35)' }} />
         )}
-        <MoreButton anchorRef={anchorRef} open={open} onToggle={() => setOpen(!open)} label={item.showName} onPicture={onPicture} />
+        <MoreButton anchorRef={anchorRef} open={open} onToggle={() => setOpen(!open)} label={item.showName} onPicture={onPicture} lit={lit} />
         <div className={`relative flex-1 flex flex-col justify-end gap-1.5 p-[18px] sm:p-[26px] max-w-full sm:max-w-[60%] ${plain ? 'pr-[92px] sm:pr-[26px]' : ''}`}>
           {!parts.who && <Who item={item} extra={extra} onPicture={onPicture} self={self} />}
           <h4 className="text-2xl sm:text-[30px] font-bold leading-tight break-words" style={{ color: onPicture ? '#fff' : 'var(--color-text)' }}>{item.showName}</h4>
@@ -488,6 +521,7 @@ export const ContinueLeadBanner = memo(function ContinueLeadBanner({ item, wasDr
         </div>
       </Frame>
       </Cell>
+      </RemoteStop>
       {!onMore && <CardMenu anchorRef={anchorRef} open={open} onClose={() => setOpen(false)} item={item} onRemove={onRemove} onFinished={onFinished} onOpenDetails={onOpenDetails} resume={resume} />}
       <ResumePicker resume={resume} item={item} />
     </>

@@ -18,15 +18,37 @@
 const episodeId = (showId, season, episode) => `${showId}:${season}:${episode}`
 const key = (season, episode) => `${season}:${episode}`
 
-/** Records that a person finished this episode now (or the movie, with no season and episode). */
+const videoIdFor = (showId, season, episode) =>
+  (Number.isInteger(season) && Number.isInteger(episode) ? episodeId(showId, season, episode) : showId)
+
+/**
+ * Records that a person finished this episode now (or the movie, with no
+ * season and episode). Returns when an earlier mark on it was made, or null,
+ * so Undo can put things back exactly as they were.
+ */
 async function markFinished(prisma, accountId, { userId, showId, season = null, episode = null, at = new Date() }) {
   const isEpisode = Number.isInteger(season) && Number.isInteger(episode)
-  const videoId = isEpisode ? episodeId(showId, season, episode) : showId
+  const videoId = videoIdFor(showId, season, episode)
+  const where = { accountId_userId_videoId: { accountId, userId, videoId } }
+  const before = await prisma.watchedMark.findFirst({ where: { accountId, userId, videoId }, select: { at: true } }).catch(() => null)
+  const previousAt = before?.at ? new Date(before.at).toISOString() : null
   await prisma.watchedMark.upsert({
-    where: { accountId_userId_videoId: { accountId, userId, videoId } },
+    where,
     create: { accountId, userId, showId, videoId, season: isEpisode ? season : null, episode: isEpisode ? episode : null, at },
     update: { at },
   })
+  return { videoId, previousAt }
+}
+
+/** Undo for markFinished: the earlier mark comes back if there was one, otherwise the mark goes. */
+async function undoFinished(prisma, accountId, { userId, showId, season = null, episode = null, previousAt = null }) {
+  const videoId = videoIdFor(showId, season, episode)
+  const at = previousAt ? new Date(previousAt) : null
+  if (at && !Number.isNaN(at.getTime())) {
+    await prisma.watchedMark.updateMany({ where: { accountId, userId, videoId }, data: { at } })
+  } else {
+    await prisma.watchedMark.deleteMany({ where: { accountId, userId, videoId } })
+  }
   return videoId
 }
 
@@ -117,4 +139,4 @@ async function markEpisodes(prisma, accountId, showId, episodes, watched) {
   return list.length
 }
 
-module.exports = { markFinished, latestMarks, markWins, episodeWatchedView, markEpisodes, episodeId }
+module.exports = { markFinished, undoFinished, latestMarks, markWins, episodeWatchedView, markEpisodes, episodeId }

@@ -46,6 +46,11 @@ function table(rows = []) {
       for (let i = rows.length - 1; i >= 0; i--) if (matches(rows[i], where)) rows.splice(i, 1)
       return { count: before - rows.length }
     },
+    updateMany: async ({ where, data } = {}) => {
+      const hit = rows.filter((r) => matches(r, where))
+      for (const r of hit) Object.assign(r, data)
+      return { count: hit.length }
+    },
     upsert: async ({ where, create, update }) => {
       const [uniq] = Object.values(where)
       const found = rows.find((r) => matches(r, uniq))
@@ -274,6 +279,37 @@ test('finished: only for someone in this account, with whole episode numbers', a
   const movie = await api.post('/continue-watching/finished', { userId: 'p1', showId: 'tt9500002' })
   assert.equal(movie.status, 200)
   assert.equal(db.watchedMark.rows[1].videoId, 'tt9500002')
+})
+
+test('Undo takes back only that click: the mark goes, or an earlier one comes back', async (t) => {
+  const earlier = new Date(NOW - 5 * HOUR)
+  const db = database({
+    people: [{ id: 'p1', accountId: 'acc-r' }, { id: 'p2', accountId: 'acc-r' }],
+    marks: [
+      { accountId: 'acc-r', userId: 'p1', showId: 'tt9500003', videoId: 'tt9500003:1:4', season: 1, episode: 4, at: earlier },
+      { accountId: 'acc-r', userId: 'p2', showId: 'tt9500001', videoId: 'tt9500001:1:2', season: 1, episode: 2, at: earlier },
+    ],
+  })
+  const api = await serve(t, db)
+  const fresh = await api.post('/continue-watching/finished', { userId: 'p1', showId: 'tt9500001', season: 1, episode: 2 })
+  assert.equal(fresh.body.previousAt, null)
+  assert.equal((await api.post('/continue-watching/finished', { userId: 'p1', showId: 'tt9500001', season: 1, episode: 2, undo: true })).status, 200)
+  assert.equal(db.watchedMark.rows.some((m) => m.userId === 'p1' && m.videoId === 'tt9500001:1:2'), false)
+  // Someone else's mark on the same episode stays.
+  assert.equal(db.watchedMark.rows.some((m) => m.userId === 'p2' && m.videoId === 'tt9500001:1:2'), true)
+
+  // Marked again over an earlier mark: Undo puts the earlier time back.
+  const again = await api.post('/continue-watching/finished', { userId: 'p1', showId: 'tt9500003', season: 1, episode: 4 })
+  assert.equal(again.body.previousAt, earlier.toISOString())
+  await api.post('/continue-watching/finished', { userId: 'p1', showId: 'tt9500003', season: 1, episode: 4, undo: true, previousAt: again.body.previousAt })
+  const back = db.watchedMark.rows.find((m) => m.userId === 'p1' && m.videoId === 'tt9500003:1:4')
+  assert.equal(new Date(back.at).getTime(), earlier.getTime())
+
+  // A movie, and someone outside the account is refused.
+  await api.post('/continue-watching/finished', { userId: 'p1', showId: 'tt9500002' })
+  await api.post('/continue-watching/finished', { userId: 'p1', showId: 'tt9500002', undo: true })
+  assert.equal(db.watchedMark.rows.some((m) => m.videoId === 'tt9500002'), false)
+  assert.equal((await api.post('/continue-watching/finished', { userId: 'p9', showId: 'tt9500001', season: 1, episode: 2, undo: true })).status, 404)
 })
 
 test('the episode list shows marks, and the mark route checks what it is given', async (t) => {

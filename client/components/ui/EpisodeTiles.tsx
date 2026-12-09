@@ -152,13 +152,13 @@ export function EpisodeTiles({ imdbId, season, episodes, runtime, resume, starte
       >
         <div className="space-y-1 -mx-1">
           {e.watched ? (
-            <button type="button" className={row} onClick={() => mark([e.episode], false)}>
+            <button type="button" className={row} data-tv-initial="" onClick={() => mark([e.episode], false)}>
               <EyeSlashIcon className={icon} />
               Mark not watched
             </button>
           ) : (
             <>
-              <button type="button" className={row} onClick={() => mark([e.episode], true)}>
+              <button type="button" className={row} data-tv-initial="" onClick={() => mark([e.episode], true)}>
                 <CheckCircleIcon className={icon} />
                 Mark watched
               </button>

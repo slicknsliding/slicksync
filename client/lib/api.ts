@@ -3451,9 +3451,17 @@ class ApiClient {
 
   /** "Already finished" on a card: that episode (or the movie, with no episode) counts as watched for them, in SlickSync only. */
   async markContinueWatchingFinished(userId: string, showId: string, episode?: { season: number; episode: number } | null) {
-    return this.fetch<{ success: boolean }>('/users/continue-watching/finished', {
+    return this.fetch<{ success: boolean; previousAt: string | null }>('/users/continue-watching/finished', {
       method: 'POST',
       body: JSON.stringify({ userId, showId, ...(episode ? { season: episode.season, episode: episode.episode } : {}) }),
+    });
+  }
+
+  /** Undo for markContinueWatchingFinished: puts back the earlier mark on it (previousAt) or takes the mark away. */
+  async undoContinueWatchingFinished(userId: string, showId: string, episode: { season: number; episode: number } | null, previousAt: string | null) {
+    return this.fetch<{ success: boolean }>('/users/continue-watching/finished', {
+      method: 'POST',
+      body: JSON.stringify({ userId, showId, ...(episode ? { season: episode.season, episode: episode.episode } : {}), undo: true, previousAt }),
     });
   }
 

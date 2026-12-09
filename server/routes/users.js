@@ -1982,11 +1982,19 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       }
       const person = await prisma.user.findFirst({ where: { id: userId, accountId }, select: { id: true } })
       if (!person) return res.status(404).json({ error: 'Person not found' })
-      const { markFinished } = require('../utils/watchedMarks')
+      const { markFinished, undoFinished } = require('../utils/watchedMarks')
       const { invalidateContinueWatching } = require('../utils/continueWatching')
-      await markFinished(prisma, accountId, { userId, showId, season, episode })
+      // undo: true takes the click back (the message's Undo), restoring an
+      // earlier mark on it when there was one.
+      if (req.body?.undo === true) {
+        const previousAt = typeof req.body.previousAt === 'string' ? req.body.previousAt : null
+        await undoFinished(prisma, accountId, { userId, showId, season, episode, previousAt })
+        invalidateContinueWatching(accountId)
+        return res.json({ success: true })
+      }
+      const { previousAt } = await markFinished(prisma, accountId, { userId, showId, season, episode })
       invalidateContinueWatching(accountId)
-      res.json({ success: true })
+      res.json({ success: true, previousAt })
     } catch (error) {
       console.error('Error marking a Continue Watching title finished:', error)
       res.status(500).json({ error: 'Failed to mark it finished' })
