@@ -23,6 +23,7 @@ import { OpenWithPicker } from '@/components/ui/OpenWithPicker';
 import { ScrollRow } from '@/components/ui/ScrollRow';
 import { toast } from '@/components/ui/Toast';
 import { AnchoredPopup } from '@/components/user/AnchoredPopup';
+import { focusStop } from '@/components/tv/useTVModal';
 import { useUserAuth } from '@/lib/hooks/useUserAuth';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { useCwFirst } from '@/lib/arrange';
@@ -259,6 +260,22 @@ export function ContinueWatchingRow({ view = 'grid', playingId = null }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- shortcutSaved: availableApps re-reads the saved Shortcut
   }, [menuFor, pickerFor, targets, chosen, shortcutSaved]);
 
+  // On a TV the remote waits on the menu's X while a Jellyfin or AIOStreams
+  // card checks its apps (so a quick second OK marks nothing), then moves to
+  // the first line once they are in - unless it was moved meanwhile.
+  const menuReady = !!menuFor && (!choosesApp(menuFor) || !!resume.loaded);
+  useEffect(() => {
+    if (!isTV || !menuReady) return;
+    const t = setTimeout(() => {
+      const panel = document.querySelector('[data-anchored-popup]');
+      const at = document.activeElement;
+      if (!panel || !(at instanceof HTMLElement) || !panel.contains(at) || at.getAttribute('aria-label') !== 'Close') return;
+      const first = panel.querySelector<HTMLElement>('[data-tv-initial]');
+      if (first) focusStop(first);
+    }, 50);
+    return () => clearTimeout(t);
+  }, [isTV, menuReady]);
+
   const remove = useCallback(async (card: ContinueWatchingCardData) => {
     if (!userId || !authKey) return;
     setMenuFor(null);
@@ -376,6 +393,8 @@ export function ContinueWatchingRow({ view = 'grid', playingId = null }: {
         const finished = finishedRow(asBannerItem(menuFor, userId || ''));
         // On a TV the remote starts on the first line, not the X.
         const resumeFirst = (own && resume.loaded && canChoose) || ((!own || (resume.loaded && !canChoose)) && !!href);
+        // Still checking the apps: no line is the remote's first stop yet (see above).
+        const waiting = own && !resume.loaded;
         return (
           <AnchoredPopup anchorRef={menuAnchor} onClose={closeMenu} title={menuFor.name} width={280} align="end" remote={isTV}>
             <div className="space-y-1 -mx-1">
@@ -422,7 +441,7 @@ export function ContinueWatchingRow({ view = 'grid', playingId = null }: {
                 </a>
               )}
               {finished && (
-                <button type="button" onClick={() => { void finish(menuFor); }} className={row} data-tv-initial={resumeFirst ? undefined : ''}>
+                <button type="button" onClick={() => { void finish(menuFor); }} className={row} data-tv-initial={resumeFirst || waiting ? undefined : ''}>
                   <CheckCircleIcon className={icon} />
                   <span className="min-w-0">
                     {finished.label}
@@ -430,7 +449,7 @@ export function ContinueWatchingRow({ view = 'grid', playingId = null }: {
                   </span>
                 </button>
               )}
-              <button type="button" onClick={() => remove(menuFor)} className={row} data-tv-initial={resumeFirst || finished ? undefined : ''}>
+              <button type="button" onClick={() => remove(menuFor)} className={row} data-tv-initial={resumeFirst || finished || waiting ? undefined : ''}>
                 <XMarkIcon className={icon} />
                 Remove from Continue Watching
               </button>
