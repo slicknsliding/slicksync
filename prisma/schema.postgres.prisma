@@ -647,6 +647,10 @@ model MovieWatchHistory {
   // episode-to-episode progression, not a rewatch.
   rewatchCount Int     @default(0)
   rewatchArmed Boolean @default(false)
+  // While rewatchArmed: the furthest point (ms) the rewatch in progress has
+  // reached. The per-day record counts a rewatch from here, not from where
+  // the first viewing got to (metricsProcessor detectMovieRewatch).
+  rewatchReachedMs Int?
   watchedAt DateTime // When this movie was watched
   createdAt DateTime @default(now())
 
