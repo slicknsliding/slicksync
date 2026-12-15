@@ -45,9 +45,12 @@ module.exports = ({ prisma, JWT_SECRET, isProdEnv, cookieName, parseCookies, ale
     }
   }
 
-  const cookieOpts = {
+  // Secure follows the request too, like the sign-in cookies: an install
+  // behind an HTTPS proxy often has no NODE_ENV, and the panel's cookie must
+  // still never travel over plain http there.
+  const cookieOpts = (req) => ({
     httpOnly: true,
-    secure: isProdEnv ? isProdEnv() : false,
+    secure: (isProdEnv ? isProdEnv() : false) || req?.secure === true,
     // 'strict' is the actual CSRF defense for this panel (no separate CSRF
     // token exchange, unlike the per-account auth flow) - a strict cookie is
     // simply never sent on a cross-site request, which is sufficient for an
@@ -55,7 +58,7 @@ module.exports = ({ prisma, JWT_SECRET, isProdEnv, cookieName, parseCookies, ale
     sameSite: 'strict',
     path: '/',
     maxAge: 12 * 60 * 60 * 1000,
-  };
+  });
 
   router.post('/login', async (req, res) => {
     try {
@@ -75,7 +78,7 @@ module.exports = ({ prisma, JWT_SECRET, isProdEnv, cookieName, parseCookies, ale
         console.warn('[Superadmin] Could not log a panel sign-in:', e?.message);
       }
       if (!ok) return res.status(401).json({ message: 'Incorrect password' });
-      res.cookie(COOKIE, issueSuperAdminToken(row?.id), cookieOpts);
+      res.cookie(COOKIE, issueSuperAdminToken(row?.id), cookieOpts(req));
       return res.json({ message: 'Signed in' });
     } catch (error) {
       console.error('Error signing in to superadmin panel:', error);

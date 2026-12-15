@@ -66,24 +66,48 @@ async function checkShow(prisma, accountId, row, tmdbKey) {
   return { signature, title: `${row.name}: ${label}`, body, url: `/discover?q=${encodeURIComponent(row.name)}` }
 }
 
+// TV genres that are appearances, not work: Talk, News, Reality (awards
+// shows and late-night spots are listed under these).
+const APPEARANCE_GENRES = new Set([10767, 10763, 10764])
+const AS_THEMSELVES = /\b(self|himself|herself|themselves)\b|archive footage/i
+
+const creditDate = (c) => String(c?.release_date || c?.first_air_date || '')
+
+/**
+ * The credits that count as their work and are already out, newest first.
+ * A title dated later is a listing, not news; a talk-show or awards spot, or
+ * a role as themselves, is an appearance. Either one used to become the
+ * remembered credit and swallow the alert for the real release after it.
+ */
+function releasedWork(credits, today) {
+  const cast = (Array.isArray(credits?.cast) ? credits.cast : [])
+    .filter((c) => !AS_THEMSELVES.test(String(c?.character || '')))
+  const crew = (Array.isArray(credits?.crew) ? credits.crew : [])
+    .filter((c) => c?.job !== 'Thanks')
+  return [...cast, ...crew]
+    .filter((c) => c?.id && /^\d{4}-\d{2}-\d{2}/.test(creditDate(c)) && creditDate(c).slice(0, 10) <= today)
+    .filter((c) => !(Array.isArray(c.genre_ids) && c.genre_ids.some((g) => APPEARANCE_GENRES.has(g))))
+    // Same date: the higher id first, so the pick doesn't flip between checks.
+    .sort((a, b) => creditDate(b).localeCompare(creditDate(a)) || Number(b.id) - Number(a.id))
+}
+
 /** New credits for a followed person. */
-async function checkPerson(prisma, accountId, row, tmdbKey) {
+async function checkPerson(prisma, accountId, row, tmdbKey, now = new Date()) {
   const credits = await tmdbGet(`/person/${encodeURIComponent(row.subjectId)}/combined_credits`, tmdbKey)
-  const cast = Array.isArray(credits?.cast) ? credits.cast : []
-  const crew = Array.isArray(credits?.crew) ? credits.crew : []
-  const all = [...cast, ...crew]
-    .filter((c) => c?.id && (c.release_date || c.first_air_date))
-    .sort((a, b) => String(b.release_date || b.first_air_date).localeCompare(String(a.release_date || a.first_air_date)))
+  const all = releasedWork(credits, now.toISOString().slice(0, 10))
   const newest = all[0]
   if (!newest) return null
 
   const signature = String(newest.id)
   if (row.lastSeen === signature) return null
   if (!row.lastSeen) return { signature, silent: true }
+  // The remembered credit isn't among their released work: a listing or an
+  // appearance remembered before this check existed (or one TMDb dropped).
+  // Take the newest real release quietly - announcing it now would call an
+  // older title new.
+  if (!all.some((c) => String(c.id) === row.lastSeen)) return { signature, silent: true }
 
-  // Only announce something that is actually out or imminent - a credit
-  // dated three years out is a listing, not news.
-  const date = newest.release_date || newest.first_air_date
+  const date = creditDate(newest)
   const title = newest.title || newest.name
   return {
     signature,
@@ -153,4 +177,4 @@ function clearFollowWatch() {
   if (timer) { clearInterval(timer); timer = null }
 }
 
-module.exports = { runFollowSweep, scheduleFollowWatch, clearFollowWatch }
+module.exports = { runFollowSweep, scheduleFollowWatch, clearFollowWatch, checkPerson, releasedWork }

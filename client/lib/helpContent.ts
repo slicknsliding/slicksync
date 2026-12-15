@@ -357,6 +357,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     details: [
       'This deliberately mirrors Trakt\'s own scrobble API shape, so any client that already speaks Trakt works without needing a SlickSync-specific plugin.',
       'It covers sources SlickSync can otherwise never see - a local file in Infuse, a Plex/Jellyfin play via Kodi - which is the whole point of having it alongside the proxy and native tracking.',
+      'Players that name a title by its IMDb id work as they are. Players that send only a TMDb or TVDB number work too once a TMDb key is set in Settings; without one, those plays are refused and the player is told a TMDb key is needed.',
     ],
     tips: [
       'The admin account\'s API key will NOT work here. It has to be the individual user\'s own key from their user portal.',
@@ -3362,6 +3363,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'The episode calendar already covers a show while it is airing. This covers the gap afterwards - the wait between a finale and any news, which is exactly when people forget a show existed.',
       'Muting is per subject and keeps the follow: a muted show stops alerting but stays in the list, and un-muting will not replay news you already received.',
       'The first check after following is deliberately silent - it records where things stand rather than announcing the state the title was already in.',
+      'For a person, only their work that is already out counts: a title listed for a later date is announced when it comes out, and talk-show, awards or news appearances and roles as themselves are not announced at all.',
       'Checks run twice a day. Renewals and new credits are not minute-scale news, and a gentler cadence keeps this from becoming another feed to ignore.',
       'Uses your own TMDb key from Settings. Without one, following still records your choices but no alerts can be raised.',
     ],

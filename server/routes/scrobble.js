@@ -37,28 +37,31 @@ module.exports = ({ prisma }) => {
   })
 
   // Resolves the { movie: {...} } | { show: {...}, episode: {...} } body
-  // shape into { itemId, itemType, season, episode, title } - itemId is
-  // always the IMDb id (the one identifier every provider in this codebase
-  // already keys on), even though Trakt's real API accepts tmdb/trakt/slug
-  // ids too - imdb is required here, since that's the only id scheme the
-  // rest of SlickSync's watch-tracking tables use.
+  // shape into { ids, itemType, season, episode, title }. History is keyed on
+  // the IMDb id (the one identifier every provider in this codebase already
+  // keys on); a player that sends only a TMDb or TVDB number gets it turned
+  // into the IMDb id at /stop with the account's TMDb key (scrobbleIds.js).
+  const { usableIds, imdbIdFor } = require('../utils/scrobbleIds')
+  const NEEDS_IDS = 'movie.ids (imdb, tmdb or tvdb) or show.ids + episode.season/number is required'
   function resolveScrobbleTarget(body) {
-    if (body?.movie?.ids?.imdb) {
-      return { itemId: body.movie.ids.imdb, itemType: 'movie', title: body.movie.title || null, season: null, episode: null }
+    const movieIds = usableIds(body?.movie?.ids)
+    if (movieIds) {
+      return { ids: movieIds, itemType: 'movie', title: body.movie.title || null, season: null, episode: null }
     }
-    if (body?.show?.ids?.imdb && body?.episode) {
+    const showIds = usableIds(body?.show?.ids)
+    if (showIds && body?.episode) {
       const season = Number(body.episode.season)
       const episode = Number(body.episode.number)
       if (!Number.isFinite(season) || !Number.isFinite(episode)) return null
-      return { itemId: body.show.ids.imdb, itemType: 'series', title: body.show.title || null, season, episode }
+      return { ids: showIds, itemType: 'series', title: body.show.title || null, season, episode }
     }
     return null
   }
 
   async function handleEphemeral(req, res) {
     const target = resolveScrobbleTarget(req.body)
-    if (!target || !/^tt\d+$/.test(target.itemId)) {
-      return res.status(400).json({ error: 'invalid_request', error_description: 'movie.ids.imdb or show.ids.imdb + episode.season/number is required' })
+    if (!target) {
+      return res.status(400).json({ error: 'invalid_request', error_description: NEEDS_IDS })
     }
     const progress = Number(req.body?.progress)
     res.json({
@@ -76,8 +79,8 @@ module.exports = ({ prisma }) => {
   router.post('/stop', async (req, res) => {
     try {
       const target = resolveScrobbleTarget(req.body)
-      if (!target || !/^tt\d+$/.test(target.itemId)) {
-        return res.status(400).json({ error: 'invalid_request', error_description: 'movie.ids.imdb or show.ids.imdb + episode.season/number is required' })
+      if (!target) {
+        return res.status(400).json({ error: 'invalid_request', error_description: NEEDS_IDS })
       }
       const progress = Number(req.body?.progress)
       const accountId = req.appAccountId || 'default'
@@ -87,6 +90,15 @@ module.exports = ({ prisma }) => {
       if (!watched) {
         return res.json({ action: 'stop', progress: Number.isFinite(progress) ? progress : 0, [target.itemType]: target.itemType === 'movie' ? req.body.movie : req.body.show })
       }
+
+      const found = await imdbIdFor(prisma, accountId, target.ids, target.itemType)
+      if (!found.imdb) {
+        const why = found.reason === 'no-key'
+          ? 'Only a TMDb or TVDB id was sent; SlickSync needs a TMDb key in its Settings to match those'
+          : 'Could not find an IMDb id for this title'
+        return res.status(422).json({ error: 'unprocessable', error_description: why })
+      }
+      target.itemId = found.imdb
 
       // Shared with the Watch State exchange (utils/watchState.js), so the two
       // ways an outside player reports a finished title record it the same way.

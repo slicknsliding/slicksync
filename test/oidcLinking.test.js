@@ -69,7 +69,7 @@ function fakeDb(initial = []) {
   return { rows, prisma: { appAccount } }
 }
 
-async function startApp(t, { instanceType, prisma }) {
+async function startApp(t, { instanceType, prisma, trustProxy = false }) {
   const router = publicAuth({
     prisma,
     INSTANCE_TYPE: instanceType,
@@ -82,6 +82,7 @@ async function startApp(t, { instanceType, prisma }) {
     parseCookies,
   })
   const app = express()
+  if (trustProxy) app.set('trust proxy', 1)
   app.use('/api/public-auth', router)
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => server.close())
@@ -353,4 +354,17 @@ test('a failure to reach the provider while starting also shows a fixed message'
   assert.equal(errorOf(res.headers.get('location')), 'Failed to start SSO login')
   assert.ok(!String(res.headers.get('location')).includes('203.0.113.9'))
   assert.equal(cookieValue(res, 'sfm_oidc'), undefined, 'no cookie when nothing was started')
+})
+
+// Behind an HTTPS proxy without NODE_ENV=production, the sign-in round trip's
+// cookies still go out Secure; over plain http on the LAN they stay usable.
+test('the sign-in round trip cookies are Secure whenever the request came in over HTTPS', async (t) => {
+  const { prisma } = fakeDb()
+  const base = await startApp(t, { instanceType: 'public', prisma, trustProxy: true })
+  const viaHttps = await realFetch(`${base}/oidc/start?next=%2Fusers`, { redirect: 'manual', headers: { 'x-forwarded-proto': 'https' } })
+  const httpsCookies = cookieHeaders(viaHttps)
+  assert.ok(httpsCookies.length >= 2, httpsCookies.join(' | '))
+  assert.ok(httpsCookies.every((c) => /;\s*Secure/i.test(c)), httpsCookies.join(' | '))
+  const viaHttp = await realFetch(`${base}/oidc/start?next=%2Fusers`, { redirect: 'manual' })
+  assert.ok(cookieHeaders(viaHttp).every((c) => !/;\s*Secure/i.test(c)))
 })
