@@ -45,7 +45,8 @@ function userIdFor(uuid, userId) {
   return crypto.createHash('md5').update(`${serverId}|user|${userId}`).digest('hex')
 }
 
-async function request(url, { method = 'GET', body } = {}) {
+// A refusal carries AIOMetadata's own status as `upstream`.
+async function request(url, { method = 'GET', body, headers } = {}) {
   const strict = restrictsPrivateAddresses()
   if (strict) {
     const { assertSafeUrl } = require('./safeUrl')
@@ -55,7 +56,7 @@ async function request(url, { method = 'GET', body } = {}) {
   try {
     const init = {
       method,
-      headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     }
@@ -69,7 +70,7 @@ async function request(url, { method = 'GET', body } = {}) {
     throw fail(refused ? 'AIOMetadata sent this server to an address it does not connect to' : `Could not reach AIOMetadata: ${e?.cause?.code || e?.message || 'network error'}`, 502)
   }
   const data = await res.json().catch(() => null)
-  if (!res.ok) throw fail(data?.error || `AIOMetadata answered ${res.status}`, res.status === 401 ? 409 : res.status >= 500 ? 502 : 400)
+  if (!res.ok) throw Object.assign(fail(data?.error || `AIOMetadata answered ${res.status}`, res.status === 401 ? 409 : res.status >= 500 ? 502 : 400), { upstream: res.status })
   return data
 }
 
@@ -194,4 +195,4 @@ async function setUserPin(prisma, decrypt, encrypt, owner, profile, pin) {
   return { tracked }
 }
 
-module.exports = { rememberAccess, canManage, hasPins, addUser, setUserPin, userIdFor, configOf, accessFor, readConfig, writeConfig }
+module.exports = { rememberAccess, canManage, hasPins, addUser, setUserPin, userIdFor, configOf, accessFor, readConfig, writeConfig, request }

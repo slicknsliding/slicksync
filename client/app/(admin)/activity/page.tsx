@@ -2946,15 +2946,26 @@ function ActivityPageContent() {
                 .then(() => toast.success(`${a.contentName} marked as not watched`), () => toast.error('Could not change that')),
               buryShow: () => api.dismissContinueWatching(a.userId, a.contentId)
                 .then(() => toast.success(`${a.contentName} rests in the Graveyard now`), () => toast.error('Could not bury it')),
-              remove: async (w) => {
+              remove: async (w, apps) => {
                 // That day on this screen's clock - the day the card is filed under.
                 const d = a.timestamp;
                 const from = new Date(d.getFullYear(), d.getMonth(), d.getDate());
                 const to = new Date(from.getTime() + 86400000);
                 const day = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
                 try {
-                  const r = await api.removeActivityViewing(w.userId, { itemId: a.contentId, videoId: a.videoId || null, day, from: from.toISOString(), to: to.toISOString() });
-                  showDeletedWithUndo(`${r.label} from ${w.userName}’s Activity`, r.trashId, () => fetchData(false));
+                  const r = await api.removeActivityViewing(w.userId, { itemId: a.contentId, videoId: a.videoId || null, day, from: from.toISOString(), to: to.toISOString(), ...(apps.length ? { apps } : {}) });
+                  // What the app did, said before the Trash line.
+                  const inApp = (r.apps || []).map((x) => (
+                    x.outcome === 'removed' || x.outcome === 'unwatched' ? `Also taken out of ${x.name}.`
+                      : x.outcome === 'none' ? `${x.name} had no viewing of it then.`
+                        : x.outcome === 'locked' ? `${x.name} keeps that profile behind a PIN, so it’s still there.`
+                          : `${x.name} didn’t take it out${x.message ? ` (${x.message})` : ''}, so it’s still there.`
+                  )).join(' ');
+                  const marked = (r.apps || []).find((x) => x.outcome === 'unwatched');
+                  showDeletedWithUndo(`${r.label} from ${w.userName}’s Activity`, r.trashId, () => fetchData(false), {
+                    before: inApp || undefined,
+                    restoredInApp: marked ? `Marked watched in ${marked.name} again.` : undefined,
+                  });
                   await fetchData(false);
                 } catch (e) {
                   toast.error((e as Error)?.message || 'Could not remove that viewing');

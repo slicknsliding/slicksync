@@ -656,10 +656,10 @@ async function restoreExtendedKind(prisma, accountIdValue, item, payload, option
 
   // "Remove from Activity" (utils/removeViewing.js).
   if (item.kind === 'viewing') {
-    const restored = await require('./removeViewing').restoreViewing(prisma, payload)
+    const { restored, inApps } = await require('./removeViewing').restoreViewing(prisma, payload, accountIdValue)
     try { require('./metricsCache').clearMetricsForAccount(accountIdValue) } catch { /* optional */ }
     try { require('./continueWatching').invalidateContinueWatching(accountIdValue) } catch { /* optional */ }
-    return { kind: 'viewing', label: item.label, restored }
+    return { kind: 'viewing', label: item.label, restored, inApps }
   }
 
   if (item.kind === 'import') {

@@ -9,6 +9,11 @@
 //   - the viewing sessions that started that day.
 // Everything removed goes to the Trash first (kind 'viewing') and comes back
 // from there for 30 days - see restoreExtendedKind in trash.js.
+//
+// With `apps` (keys from removeViewingApps.appsFor - asked for each time,
+// off by default) the viewing is also taken out of the person's history in
+// those apps, after SlickSync's own is gone; what each did is kept with the
+// Trash entry so a restore can undo it there too.
 
 function fail(message, status = 400) {
   return Object.assign(new Error(message), { status })
@@ -18,7 +23,7 @@ function fail(message, status = 400) {
  * from/to: the start and end of that day on the viewer's clock (ISO).
  * day: that day as YYYY-MM-DD, for the per-day watch time rows.
  */
-async function removeViewing(prisma, accountId, userId, { itemId, videoId = null, day, from, to } = {}) {
+async function removeViewing(prisma, accountId, userId, { itemId, videoId = null, day, from, to, apps = [] } = {}, deps = undefined) {
   if (!itemId || !day || !from || !to) throw fail('Missing which viewing to remove')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) throw fail('Bad day')
   const start = new Date(from)
@@ -64,15 +69,36 @@ async function removeViewing(prisma, accountId, userId, { itemId, videoId = null
   ])
   try { require('./metricsCache').clearMetricsForAccount(accountId) } catch { /* optional */ }
   try { require('./continueWatching').invalidateContinueWatching(accountId) } catch { /* optional */ }
+
+  const inApps = []
+  const wanted = new Set((Array.isArray(apps) ? apps : []).map(String))
+  if (wanted.has(require('./removeViewingApps').KEY)) {
+    const msOf = (d) => (d ? new Date(d).getTime() : NaN)
+    const history = [...movies, ...episodes]
+    // The finished viewings that day; with none, when its sessions ended.
+    const ats = history.length ? history.map((r) => msOf(r.watchedAt)) : sessions.map((s) => msOf(s.endTime || s.startTime))
+    const r = await require('./removeViewingApps').takeBack(prisma, accountId, userId, { itemId, videoId, ats, profileLabel: history.find((h) => h.profileLabel)?.profileLabel || null }, deps)
+    inApps.push({ key: r.key, name: r.name, outcome: r.outcome, ...(r.message ? { message: r.message } : {}) })
+    if (r.record) {
+      await prisma.trashItem.update({
+        where: { id: trash.id },
+        data: { payload: JSON.stringify({ userId, movies, episodes, activity, sessions, apps: [r.record] }) },
+      }).catch(() => {})
+    }
+  }
   return {
     trashId: trash.id,
     label: what,
     removed: { history: movies.length + episodes.length, watchTimeSeconds: activity.reduce((n, r) => n + (r.watchTimeSeconds || 0), 0), sessions: sessions.length },
+    apps: inApps,
   }
 }
 
-/** Puts a removed viewing back (from the Trash). Rows recorded again since are kept. */
-async function restoreViewing(prisma, payload) {
+/**
+ * Puts a removed viewing back (from the Trash). Rows recorded again since are
+ * kept. What it did in an app is undone there where it can be (`apps`).
+ */
+async function restoreViewing(prisma, payload, accountId = 'default', deps) {
   let restored = 0
   const put = async (model, rows) => {
     for (const row of rows || []) {
@@ -83,7 +109,11 @@ async function restoreViewing(prisma, payload) {
   await put('episodeWatchHistory', payload.episodes)
   await put('watchActivity', payload.activity)
   await put('watchSession', payload.sessions)
-  return restored
+  let inApps = 0
+  for (const record of payload.apps || []) {
+    try { inApps += await require('./removeViewingApps').putBack(prisma, accountId, record, deps) } catch { /* left as it is there */ }
+  }
+  return { restored, inApps }
 }
 
 module.exports = { removeViewing, restoreViewing }

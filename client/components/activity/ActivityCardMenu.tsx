@@ -6,13 +6,28 @@
 //
 // "Remove from Activity" asks first, in the menu itself, because it takes the
 // viewing out of that person's watch time and history too (into the Trash).
+// Where it can also take it out of their history in an app (AIOMetadata
+// from 4.3 - server/utils/removeViewingApps.js), the question carries a
+// switch for that app, off each time it is asked.
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   InformationCircleIcon, FunnelIcon, UserIcon, BookmarkIcon, CheckCircleIcon, ArchiveBoxIcon, XCircleIcon,
 } from '@heroicons/react/24/outline';
 import { ContextMenu } from '@/components/ui/ContextMenu';
 import { UserAvatar } from '@/components/ui/UserAvatar';
+import { api } from '@/lib/api';
+
+interface RemoveApp { key: string; name: string }
+const APP_LOGO: Record<string, string> = { aiometadata: '/logos/aiometadata.png' };
+// What each person's apps are, kept a few minutes: asked when the menu opens,
+// so the question has it ready.
+const appsCache = new Map<string, { at: number; apps: RemoveApp[] }>();
+const APPS_TTL = 5 * 60 * 1000;
+function cachedApps(userId: string): RemoveApp[] | null {
+  const hit = appsCache.get(userId);
+  return hit && Date.now() - hit.at < APPS_TTL ? hit.apps : null;
+}
 
 export interface MenuWatcher { userId: string; userName: string; userEmail?: string; userAvatarUrl?: string | null; userUseGravatar?: boolean; userColorIndex?: number }
 export interface MenuTarget {
@@ -65,7 +80,8 @@ export function ActivityCardMenu({ target, onClose, actions }: {
     addToWatchlist: () => void;
     markNotWatched: () => void;
     buryShow: () => void;
-    remove: (watcher: MenuWatcher) => Promise<void>;
+    /** `apps`: the app keys whose switch was on. */
+    remove: (watcher: MenuWatcher, apps: string[]) => Promise<void>;
   };
 }) {
   // The question belongs to the card it was asked on. Right-clicking another
@@ -73,12 +89,30 @@ export function ActivityCardMenu({ target, onClose, actions }: {
   // new card's viewing under the old card's person - nothing was found.
   const [asked, setAsked] = useState<{ card: string; watcher: MenuWatcher } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Bumped when a person's apps arrive, to draw them; they live in appsCache.
+  const [, setAppsArrived] = useState(0);
+  // The switches that are on; emptied whenever the question is asked again.
+  const [appsOn, setAppsOn] = useState<string[]>([]);
+  const watcherIds = target ? target.watchers.map((w) => w.userId).join(',') : '';
+  useEffect(() => {
+    if (!watcherIds) return;
+    let live = true;
+    for (const id of watcherIds.split(',')) {
+      if (cachedApps(id)) continue;
+      api.getRemoveViewingApps(id).then((r) => {
+        appsCache.set(id, { at: Date.now(), apps: Array.isArray(r?.apps) ? r.apps : [] });
+        if (live) setAppsArrived((n) => n + 1);
+      }).catch(() => { /* no switch */ });
+    }
+    return () => { live = false; };
+  }, [watcherIds]);
   if (!target) return null;
   // Which card: where it was opened and what it is (the page rebuilds the
   // target object on every refresh, so not the object itself).
   const card = `${target.x},${target.y}|${target.title}|${target.watchers.map((w) => w.userId).join(',')}`;
   const confirm = asked && asked.card === card ? asked.watcher : null;
-  const setConfirm = (w: MenuWatcher | null) => setAsked(w ? { card, watcher: w } : null);
+  const setConfirm = (w: MenuWatcher | null) => { setAppsOn([]); setAsked(w ? { card, watcher: w } : null); };
+  const confirmApps = confirm ? appsCache.get(confirm.userId)?.apps || [] : [];
   const close = () => { setConfirm(null); onClose(); };
   const item = 'w-full flex items-center gap-2.5 px-3 py-2 text-sm text-default hover:bg-surface-hover transition-colors text-left';
   const icon = 'w-4 h-4 text-muted shrink-0';
@@ -108,12 +142,43 @@ export function ActivityCardMenu({ target, onClose, actions }: {
             <p className="text-[13px] text-muted mt-1">
               It comes off the Activity page and out of {confirm.userName}&rsquo;s watch time and history for that day, so their totals and stats drop too. The Trash keeps it for 30 days if you want it back.
             </p>
+            {/* It reaches past SlickSync into their app, so it reads like the
+                Graveyard's "Also remove it from their apps" and turns red when on. */}
+            {confirmApps.map((app) => {
+              const on = appsOn.includes(app.key);
+              return (
+                <button
+                  key={app.key}
+                  type="button"
+                  role="switch"
+                  aria-checked={on}
+                  disabled={busy}
+                  onClick={() => setAppsOn((list) => (list.includes(app.key) ? list.filter((k) => k !== app.key) : [...list, app.key]))}
+                  className={`wipe-app-opt ${on ? 'wipe-app-opt-on' : ''}`}
+                  style={{ marginTop: '0.75rem', padding: '0.625rem 0.75rem', gap: '0.625rem' }}
+                >
+                  <span className="wipe-app-mark" aria-hidden="true" style={APP_LOGO[app.key] ? { background: 'transparent', overflow: 'hidden' } : undefined}>
+                    {APP_LOGO[app.key]
+                      // eslint-disable-next-line @next/next/no-img-element
+                      ? <img src={APP_LOGO[app.key]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '0.5625rem' }} />
+                      : '!'}
+                  </span>
+                  <span className="min-w-0 text-left">
+                    <span className="block text-sm font-semibold text-default">Also remove it from {app.name}</span>
+                    <span className="block text-xs text-muted mt-0.5 leading-relaxed">
+                      Only this viewing goes from {confirm.userName}&rsquo;s history there; watched just once, it turns unwatched. Restoring from the Trash marks it watched there again.
+                    </span>
+                  </span>
+                  <span className="wipe-app-switch" aria-hidden="true"><i /></span>
+                </button>
+              );
+            })}
             <div className="flex justify-end gap-2 mt-3">
               <button type="button" onClick={() => setConfirm(null)} className="px-3 py-1.5 rounded-lg text-sm text-default hover:bg-surface-hover">Cancel</button>
               <button
                 type="button"
                 disabled={busy}
-                onClick={async () => { setBusy(true); try { await actions.remove(confirm); } finally { setBusy(false); close(); } }}
+                onClick={async () => { setBusy(true); try { await actions.remove(confirm, appsOn.filter((k) => confirmApps.some((a) => a.key === k))); } finally { setBusy(false); close(); } }}
                 className="px-3 py-1.5 rounded-lg text-sm font-semibold text-white disabled:opacity-60"
                 style={{ background: 'var(--color-error)' }}
               >

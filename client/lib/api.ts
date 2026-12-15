@@ -11,6 +11,9 @@ import { loginUrlFor } from './safeNextPath';
 /** One of a person's SlickTrax rows - see server/routes/traxAddon.js orderedTraxRows. */
 export interface TraxRow { key: string; name: string; hidden: boolean }
 
+/** What Remove from Activity did in an app (server/utils/removeViewingApps.js). */
+export interface RemoveViewingAppResult { key: string; name: string; outcome: 'removed' | 'unwatched' | 'none' | 'locked' | 'unavailable' | 'failed'; message?: string }
+
 /** Where "finished" starts and when a started show counts as unfinished. */
 export interface WatchTrackingSettings {
   finishedPercent: number;
@@ -2088,7 +2091,7 @@ class ApiClient {
 
   /** `days` (0 = no end date) is for a person whose membership ended. */
   async restoreFromTrash(trashId: string, options?: { days: number }) {
-    return this.fetch<{ kind: string; label: string; expiresAt?: string | null }>(`/settings/trash/${encodeURIComponent(trashId)}/restore`, {
+    return this.fetch<{ kind: string; label: string; expiresAt?: string | null; inApps?: number }>(`/settings/trash/${encodeURIComponent(trashId)}/restore`, {
       method: 'POST',
       ...(options ? { body: JSON.stringify(options) } : {}),
     });
@@ -2729,8 +2732,14 @@ class ApiClient {
 
   // "Remove from Activity": one viewing (person, title or episode, one day)
   // out of the page and their watch time and history; Undo via the Trash.
-  async removeActivityViewing(userId: string, body: { itemId: string; videoId?: string | null; day: string; from: string; to: string }) {
-    return this.fetch<{ trashId: string; label: string; removed: { history: number; watchTimeSeconds: number; sessions: number } }>(`/users/${encodeURIComponent(userId)}/activity/remove`, { method: 'POST', body: JSON.stringify(body) });
+  // `apps`: also out of their history in these (keys from the GET below).
+  async removeActivityViewing(userId: string, body: { itemId: string; videoId?: string | null; day: string; from: string; to: string; apps?: string[] }) {
+    return this.fetch<{ trashId: string; label: string; removed: { history: number; watchTimeSeconds: number; sessions: number }; apps?: RemoveViewingAppResult[] }>(`/users/${encodeURIComponent(userId)}/activity/remove`, { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  // The apps Remove from Activity can also take this person's viewing out of.
+  async getRemoveViewingApps(userId: string) {
+    return this.fetch<{ apps: { key: string; name: string }[] }>(`/users/${encodeURIComponent(userId)}/activity/remove/apps`);
   }
 
   // Who has Keep in step on (the AIOSync card on Tasks).

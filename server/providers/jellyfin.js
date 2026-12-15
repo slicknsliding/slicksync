@@ -888,4 +888,4 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
   }
 }
 
-module.exports = { createJellyfinProvider, stremioIdFromProviderIds, decodePackedId, encodePackedId, ticksToMs, splitStremioId, takesRemoteControl }
+module.exports = { createJellyfinProvider, stremioIdFromProviderIds, decodePackedId, encodePackedId, ticksToMs, splitStremioId, takesRemoteControl, aiomAtLeast }

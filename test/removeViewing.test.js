@@ -53,8 +53,9 @@ test('removes just that episode, person and day - and the Trash brings it back',
   assert.deepEqual(t.watchActivity.map((w) => w.id), ['w2'], 'the day before stays')
   assert.equal(t.watchSession.length, 0)
   const payload = JSON.parse(t.trash[0].payload)
-  const restored = await restoreViewing(prisma, payload)
+  const { restored, inApps } = await restoreViewing(prisma, payload)
   assert.equal(restored, 3)
+  assert.equal(inApps, 0, 'nothing was done in an app')
   assert.equal(t.episodeWatchHistory.length, 3)
 })
 

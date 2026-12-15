@@ -1210,10 +1210,20 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
   })
 
   // "Remove from Activity": one viewing out of the page and the person's
-  // watch time and history, into the Trash (utils/removeViewing.js).
+  // watch time and history, into the Trash (utils/removeViewing.js) - and,
+  // when asked, out of their history in the apps listed by the GET below
+  // (utils/removeViewingApps.js).
+  router.get('/:id/activity/remove/apps', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      res.json({ apps: await require('../utils/removeViewingApps').appsFor(prisma, accountId, String(req.params.id), watchCopyDeps(req)) })
+    } catch {
+      res.json({ apps: [] })
+    }
+  })
   router.post('/:id/activity/remove', async (req, res) => {
     try {
-      const r = await require('../utils/removeViewing').removeViewing(prisma, getAccountId(req), String(req.params.id), req.body || {})
+      const r = await require('../utils/removeViewing').removeViewing(prisma, getAccountId(req), String(req.params.id), req.body || {}, watchCopyDeps(req))
       res.json(r)
     } catch (error) {
       const status = error?.status && error.status < 500 ? error.status : 500
