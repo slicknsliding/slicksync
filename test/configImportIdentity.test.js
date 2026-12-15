@@ -231,3 +231,69 @@ test('import on a household install is unchanged: nothing is asked of any server
   assert.equal(created.jellyfinProfile[1].token, 'sealed:victim-token')
   assert.equal(outbound, 0)
 })
+
+// ---------------------------------------------------------------- Nuvio
+// The same rule for a Nuvio account id: a person holding someone else's is
+// handed their next Nuvio sign-in (and the refresh token that comes with it).
+
+const nuvioAuth = require('../server/providers/nuvioAuth')
+const jwtFor = (sub) => `x.${Buffer.from(JSON.stringify({ sub })).toString('base64')}.y`
+
+// Nuvio's token endpoint: which refresh token is whose, and what it was asked.
+function fakeNuvio(t, owners) {
+  const asked = []
+  const originalFetch = global.fetch
+  global.fetch = async (input, init = {}) => {
+    const url = String(input)
+    if (url.startsWith('http://127.0.0.1')) return realFetch(input, init)
+    if (!url.includes('/auth/v1/token')) return originalFetch(input, init)
+    const token = JSON.parse(init.body || '{}').refresh_token
+    asked.push(token)
+    const sub = owners[token]
+    if (!sub) return new Response(JSON.stringify({ error_description: 'Invalid Refresh Token' }), { status: 400 })
+    return new Response(JSON.stringify({ access_token: jwtFor(sub), refresh_token: `${token}-next` }), { status: 200 })
+  }
+  t.after(() => { global.fetch = originalFetch })
+  return asked
+}
+
+const NUVIO_OWNERS = { 'rt-honest': 'nu-honest', 'rt-attacker': 'nu-attacker' }
+
+test('a Nuvio identity in the file is kept only when Nuvio says the token is that account\'s', async (t) => {
+  const asked = fakeNuvio(t, NUVIO_OWNERS)
+  const honest = { nuvioUserId: 'nu-honest', nuvioRefreshToken: 'rt-honest' }
+  const forged = { nuvioUserId: 'nu-victim', nuvioRefreshToken: 'rt-attacker' }
+  const tokenless = { nuvioUserId: 'nu-victim' }
+  const stremio = { email: 'a@example.com' }
+  const proven = await nuvioAuth.proveImportedNuvio([honest, forged, tokenless, stremio], null)
+  assert.equal(proven.get(honest), 'rt-honest-next', 'the fresh token Nuvio handed back')
+  assert.equal(proven.get(forged), null)
+  assert.equal(proven.get(tokenless), null)
+  assert.equal(proven.has(stremio), false, 'someone with no Nuvio account id is left alone')
+  assert.deepEqual(asked.sort(), ['rt-attacker', 'rt-honest'])
+})
+
+test('import on an instance serving strangers: a forged Nuvio account id is emptied, a proven one kept with its fresh token', async (t) => {
+  fakeNuvio(t, NUVIO_OWNERS)
+  const { status, created } = await runImport(t, 'public', [
+    { username: 'Honest', providerType: 'nuvio', nuvioUserId: 'nu-honest', nuvioRefreshToken: 'rt-honest' },
+    { username: 'Forger', providerType: 'nuvio', nuvioUserId: 'nu-victim', nuvioRefreshToken: 'rt-attacker' },
+  ])
+  assert.equal(status, 200)
+  const [honest, forger] = created.user
+  assert.equal(honest.nuvioUserId, 'nu-honest')
+  assert.equal(honest.nuvioRefreshToken, 'sealed:rt-honest-next')
+  assert.equal(forger.nuvioUserId, null)
+  assert.equal(forger.nuvioRefreshToken, null)
+})
+
+test('import on a household install keeps Nuvio identities as they are, asking nobody', async (t) => {
+  const asked = fakeNuvio(t, NUVIO_OWNERS)
+  const { status, created } = await runImport(t, 'private', [
+    { username: 'Forger', providerType: 'nuvio', nuvioUserId: 'nu-victim', nuvioRefreshToken: 'rt-attacker' },
+  ])
+  assert.equal(status, 200)
+  assert.equal(created.user[0].nuvioUserId, 'nu-victim')
+  assert.equal(created.user[0].nuvioRefreshToken, 'sealed:rt-attacker')
+  assert.equal(asked.length, 0)
+})

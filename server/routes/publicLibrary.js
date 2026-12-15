@@ -63,6 +63,19 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     }
   }
 
+  // Whether a kept Stremio key belongs to the same Stremio account as the one
+  // signing in. A key Stremio no longer accepts proves nothing.
+  async function sameStremioAccount(storedKey, signer) {
+    try {
+      const kept = (await validateStremioAuthKey(storedKey))?.user;
+      if (!kept) return false;
+      if (kept._id && signer?._id) return String(kept._id) === String(signer._id);
+      return !!kept.email && String(kept.email).toLowerCase() === String(signer?.email || '').toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+
   // `targetId`, when the request is about one particular person, narrows the
   // lookup to that person: the same Stremio email can belong to people in more
   // than one household, and a key proves "this Stremio account", not which of
@@ -79,115 +92,71 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       const stremioUser = validation.user;
       const stremioEmail = stremioUser.email || null;
 
-      // Try to find existing user by email (search across all accounts first to get the user's accountId).
-      // Must scope to providerType: 'stremio' - email is only unique per (email, providerType), by design,
-      // so the same person can have both a Stremio and a Nuvio user row sharing one email. Without this,
-      // findFirst can non-deterministically resolve a Stremio login to the Nuvio row instead (or vice versa
-      // in a household where two different people share an email pattern), logging someone into the wrong
-      // account entirely. The Nuvio registration path (server/routes/nuvio.js) already scopes by
-      // providerType correctly - this call site predates that field and was never updated to match.
-      let user = null
-      if (stremioEmail) {
-        user = await prisma.user.findFirst({
-          where: {
-            ...(targetId ? { id: targetId } : {}),
-            email: stremioEmail.toLowerCase(),
-            providerType: 'stremio',
-            isActive: true  // Only find active users
-          },
-          select: {
-            id: true,
-            username: true,
-            email: true,
-            accountId: true,  // Include accountId to use for group lookup
-            stremioAuthKey: true,
-            isActive: true,
-            protectedAddons: true
-          }
-        });
-      }
-
-      // If user not found, throw error
-      if (!user) {
-        throw new Error('USER_NOT_FOUND');
-      }
-
-      // Check if user is active (double check even though we filtered)
-      if (!user.isActive) {
-        throw new Error('USER_NOT_ACTIVE');
-      }
-
-      // Check if user belongs to at least one active group
-      // Check across all accounts (not just user's accountId) to handle cases where
-      // user's accountId might be 'default' but groups are in other accounts
-      const groups = await prisma.group.findMany({
+      // Every active Stremio person with this email, oldest first: the same
+      // Stremio account can be a person in more than one household. Scoped to
+      // providerType 'stremio' - email is only unique per (email, providerType),
+      // so a Nuvio person can share it.
+      const select = { id: true, username: true, email: true, accountId: true, stremioAuthKey: true, isActive: true, protectedAddons: true }
+      const people = stremioEmail ? await prisma.user.findMany({
         where: {
-          isActive: true
+          ...(targetId ? { id: targetId } : {}),
+          email: stremioEmail.toLowerCase(),
+          providerType: 'stremio',
+          isActive: true,
         },
-        select: {
-          id: true,
-          userIds: true,
-          accountId: true
-        }
-      });
+        select,
+        orderBy: { createdAt: 'asc' },
+        take: 20,
+      }) : [];
+      if (!people.length) throw new Error('USER_NOT_FOUND');
 
-      // Find groups that contain this user (same logic as getGroupMembers)
-      const userGroups = groups.filter(group => {
-        if (!group.userIds) return false
+      // Only someone in an active group can sign in.
+      const groups = await prisma.group.findMany({ where: { isActive: true }, select: { id: true, userIds: true, accountId: true } });
+      const inAGroup = (person) => groups.some((group) => {
         try {
-          const userIds = JSON.parse(group.userIds)
-          return Array.isArray(userIds) && userIds.includes(user.id)
-        } catch (e) {
-          console.error(`[getPublicUser] Error parsing userIds for group ${group.id}:`, e)
-          return false
-        }
-      })
-
-      if (userGroups.length === 0) {
-        const userAccountId = user.accountId || DEFAULT_ACCOUNT_ID;
-        console.error(`[getPublicUser] User ${user.id} not found in any active group. User accountId: ${userAccountId}, Total groups checked: ${groups.length}`)
+          const userIds = JSON.parse(group.userIds || '[]');
+          return Array.isArray(userIds) && userIds.includes(person.id);
+        } catch { return false }
+      });
+      const grouped = people.filter(inAGroup);
+      if (!grouped.length) {
+        console.error(`[getPublicUser] None of the ${people.length} matching people is in an active group`);
         throw new Error('USER_NOT_IN_GROUP');
       }
 
-      // Use the user's accountId for encryption/decryption
-      const userAccountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      const storedKeyOf = (person) => {
+        if (!person.stremioAuthKey) return null;
+        try { return decrypt(person.stremioAuthKey, { appAccountId: person.accountId || DEFAULT_ACCOUNT_ID }) || null } catch { return null }
+      };
+      const keep = async (person) => {
+        const updated = await prisma.user.update({
+          where: { id: person.id },
+          data: { stremioAuthKey: encrypt(authKey, { appAccountId: person.accountId || DEFAULT_ACCOUNT_ID }), isActive: true },
+          select,
+        });
+        await healedBySignIn(updated.id);
+        return updated;
+      };
 
-      // Check if found user's auth key matches
-      if (user.stremioAuthKey) {
-        try {
-          // Create a mock request for decrypt (needs accountId)
-          const mockReq = { appAccountId: userAccountId };
-          const storedAuthKey = decrypt(user.stremioAuthKey, mockReq);
-          if (storedAuthKey === authKey) {
-            // User exists, is active, and auth key matches
-            return user;
-          }
-        } catch (e) {
-          // Decryption failed, might be different encryption or user
-          // Still allow login if user exists (auth key might have been updated)
-        }
+      // The same key: nothing to change.
+      const same = grouped.find((person) => storedKeyOf(person) === authKey);
+      if (same) return same;
+
+      // A different key is replaced only when Stremio says it belongs to this
+      // same account (a newer sign-in of the same person). An email alone
+      // proves nothing: on an instance serving strangers anyone can add a
+      // person with someone else's email, and the next sign-in would hand
+      // that household this person's Stremio key.
+      for (const person of grouped) {
+        const stored = storedKeyOf(person);
+        if (stored && await sameStremioAccount(stored, stremioUser)) return keep(person);
       }
 
-      // If user exists but auth key doesn't match, update it
-      const mockReq = { appAccountId: userAccountId };
-      const encryptedAuthKey = encrypt(authKey, mockReq);
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          stremioAuthKey: encryptedAuthKey,
-          isActive: true  // Ensure user is active
-        },
-        select: {
-          id: true,
-          username: true,
-          email: true,
-          stremioAuthKey: true,
-          isActive: true,
-          protectedAddons: true
-        }
-      });
-      await healedBySignIn(user.id);
-      return user;
+      // No key left to ask (none kept, or Stremio no longer accepts it). A
+      // household's own install has no strangers, so the sign-in mends it;
+      // on an instance serving strangers their admin reconnects them.
+      if (require('../utils/config').INSTANCE_TYPE === 'public') throw new Error('USER_NOT_FOUND');
+      return keep(grouped[0]);
     } catch (error) {
       console.error('Error in getPublicUser:', error);
       throw error;

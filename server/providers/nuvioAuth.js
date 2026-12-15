@@ -210,7 +210,38 @@ async function exchangeNuvioTvLogin(code, deviceNonce, anonToken, serverConfig) 
   }
 }
 
+/**
+ * Config import on an instance serving strangers: a file can name any Nuvio
+ * account id, and a person holding someone else's would be handed their next
+ * sign-in. So an imported Nuvio identity is kept only once Nuvio says the
+ * file's refresh token belongs to that same account. Asking spends the token,
+ * so the fresh one Nuvio hands back is the one to keep.
+ * Returns a Map: person from the file -> fresh refresh token, or null when
+ * unproven. At most `max` are asked, `limit` at a time.
+ */
+async function proveImportedNuvio(users, serverConfig, { limit = 4, max = 200, refresh = refreshNuvioToken } = {}) {
+  const proven = new Map()
+  const asks = []
+  for (const u of Array.isArray(users) ? users : []) {
+    if (!u || typeof u !== 'object' || !u.nuvioUserId) continue
+    proven.set(u, null)
+    if (u.nuvioRefreshToken && asks.length < max) asks.push(u)
+  }
+  let next = 0
+  const worker = async () => {
+    while (next < asks.length) {
+      const u = asks[next++]
+      try {
+        const fresh = await refresh(String(u.nuvioRefreshToken), serverConfig)
+        if (parseJwtPayload(fresh?.access_token || '')?.sub === String(u.nuvioUserId) && fresh.refresh_token) proven.set(u, fresh.refresh_token)
+      } catch { /* unproven: the person reconnects */ }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, asks.length) }, worker))
+  return proven
+}
+
 module.exports = {
-  validateNuvioCredentials, refreshNuvioToken, isTokenExpired,
+  validateNuvioCredentials, refreshNuvioToken, isTokenExpired, proveImportedNuvio,
   startNuvioTvLogin, pollNuvioTvLogin, exchangeNuvioTvLogin, parseJwtPayload
 }

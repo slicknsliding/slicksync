@@ -2496,6 +2496,11 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
         const jellyfinProofs = INSTANCE_TYPE === 'public'
           ? await require('../utils/jellyfinConnect').proveImportedSignIns(users)
           : null;
+        // The same for a Nuvio account id: kept only once Nuvio says the
+        // file's token is that account's (providers/nuvioAuth.js).
+        const nuvioProofs = INSTANCE_TYPE === 'public'
+          ? await require('../providers/nuvioAuth').proveImportedNuvio(users, await require('../providers/supabase').resolveServerConfigForAccount(prisma, accountId))
+          : null;
 
         for (const userData of users) {
           const provenUrl = jellyfinProofs ? (jellyfinProofs.personUrl.get(userData) || null) : null;
@@ -2565,10 +2570,13 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
             data: {
               ...userFields,
               ...(jellyfinProofs ? { jellyfinServerUrl: provenUrl, ...(provenUrl ? {} : { jellyfinServerId: null, jellyfinUserId: null }) } : {}),
+              ...(nuvioProofs && nuvioProofs.has(userData) && !nuvioProofs.get(userData) ? { nuvioUserId: null } : {}),
               ...(keepId ? { id: keepId } : {}),
               accountId,
               stremioAuthKey: stremioAuthKey ? encrypt(stremioAuthKey, req) : null,
-              nuvioRefreshToken: nuvioRefreshToken ? encrypt(nuvioRefreshToken, req) : null,
+              nuvioRefreshToken: nuvioProofs && nuvioProofs.has(userData)
+                ? (nuvioProofs.get(userData) ? encrypt(nuvioProofs.get(userData), req) : null)
+                : (nuvioRefreshToken ? encrypt(nuvioRefreshToken, req) : null),
               jellyfinToken: jellyfinToken && (!jellyfinProofs || provenUrl) ? encrypt(jellyfinToken, req) : null,
               aioConfigPassword: aioConfigPassword ? encrypt(aioConfigPassword, req) : null,
               simklAccessToken: simklAccessToken ? encrypt(simklAccessToken, req) : null,
