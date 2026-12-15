@@ -73,3 +73,61 @@ jobs:
         run: node_modules/.bin/next build
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+
+  # A page that builds fine but crashes when it opens used to reach a release
+  # unnoticed. This starts a fresh private install and opens every admin page
+  # in Chromium on a computer and a phone (scripts/ci/browser-smoke.js).
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: file:${{ github.workspace }}/ci-smoke.db
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          bun install --frozen-lockfile
+          cd client && bun install --frozen-lockfile
+
+      - name: Build the frontend
+        working-directory: client
+        run: node_modules/.bin/next build
+
+      - name: Prepare an empty database
+        run: |
+          cp prisma/schema.sqlite.prisma prisma/schema.prisma
+          bunx prisma generate
+          bunx prisma db push --skip-generate
+
+      - name: Install Chromium
+        working-directory: client
+        run: node_modules/.bin/playwright install --with-deps chromium
+
+      # The same two servers the image runs: the backend on 4000 and Next's
+      # standalone server on 3000, which forwards /api to it.
+      - name: Start SlickSync
+        run: |
+          INSTANCE_TYPE=private PORT=4000 nohup bun server/index.js > backend.log 2>&1 &
+          cp -r client/.next/static client/.next/standalone/.next/static
+          cp -r client/public client/.next/standalone/public
+          cd client/.next/standalone && HOSTNAME=127.0.0.1 PORT=3000 nohup node server.js > "$GITHUB_WORKSPACE/frontend.log" 2>&1 &
+
+      - name: Open every page
+        run: node scripts/ci/browser-smoke.js
+
+      - name: Server logs
+        if: failure()
+        run: tail -n 150 backend.log frontend.log
