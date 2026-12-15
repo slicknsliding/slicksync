@@ -236,4 +236,4 @@ function forgetForTests() {
   statusByBase.clear()
 }
 
-module.exports = { appsFor, takeBack, putBack, forgetForTests, KEY }
+module.exports = { appsFor, takeBack, putBack, defaultDeps, forgetForTests, KEY }

@@ -1211,14 +1211,32 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
 
   // "Remove from Activity": one viewing out of the page and the person's
   // watch time and history, into the Trash (utils/removeViewing.js) - and,
-  // when asked, out of their history in the apps listed by the GET below
-  // (utils/removeViewingApps.js).
+  // when asked, out of their AIOMetadata history or their other apps' watched
+  // marks, for the apps listed by the GET below (utils/removeViewingApps.js,
+  // utils/removeViewingMarks.js).
   router.get('/:id/activity/remove/apps', async (req, res) => {
     try {
       const accountId = getAccountId(req)
-      res.json({ apps: await require('../utils/removeViewingApps').appsFor(prisma, accountId, String(req.params.id), watchCopyDeps(req)) })
+      const id = String(req.params.id)
+      const [viewing, marks] = await Promise.all([
+        require('../utils/removeViewingApps').appsFor(prisma, accountId, id, watchCopyDeps(req)),
+        require('../utils/removeViewingMarks').marksFor(prisma, accountId, id),
+      ])
+      res.json({ apps: [...viewing, ...marks] })
     } catch {
       res.json({ apps: [] })
+    }
+  })
+  // Another day they watched it, which marking it unwatched in an app takes too.
+  router.get('/:id/activity/remove/other-day', async (req, res) => {
+    try {
+      const q = req.query || {}
+      const day = await require('../utils/removeViewingMarks').otherDay(prisma, getAccountId(req), String(req.params.id), {
+        itemId: String(q.itemId || ''), videoId: q.videoId ? String(q.videoId) : null, day: String(q.day || ''),
+      })
+      res.json({ day })
+    } catch {
+      res.json({ day: null })
     }
   })
   router.post('/:id/activity/remove', async (req, res) => {

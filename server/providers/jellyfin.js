@@ -828,6 +828,13 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
       return ticksToMs(it?.RunTimeTicks)
     },
 
+    /** One item's played mark for the sign-in or a household profile: { played, playedAt (ms, 0 unknown), playCount }. */
+    async playedState(itemId, profile = null) {
+      const viewer = await viewerFor(profile)
+      const ud = (await call(`/Items/${itemId}?userId=${viewer.userId}`, {}, viewer))?.UserData || {}
+      return { played: ud.Played === true, playedAt: dateMs(ud.LastPlayedDate) || 0, playCount: Number(ud.PlayCount) || 0 }
+    },
+
     /** Put a resume point on an item (0 clears it). */
     async setPosition(itemId, positionMs, profile = null, at = null) {
       const viewer = await viewerFor(profile)

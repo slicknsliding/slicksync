@@ -2927,10 +2927,15 @@ function ActivityPageContent() {
         ];
         const ep = a.season != null && a.episode != null ? ` · S${a.season} E${a.episode}` : '';
         const when = a.dateOnly ? a.timestamp.toLocaleDateString() : a.timestamp.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        // That day on this screen's clock - the day the card is filed under.
+        const from = new Date(a.timestamp.getFullYear(), a.timestamp.getMonth(), a.timestamp.getDate());
+        const to = new Date(from.getTime() + 86400000);
+        const day = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
         const target: MenuTarget = {
           x: menuFor.x, y: menuFor.y, title: `${a.contentName}${ep}`,
           detail: [a.durationSeconds ? formatDuration(a.durationSeconds) : '', when].filter(Boolean).join(' · '),
           isShow: a.contentType === 'series', watchers,
+          viewing: { itemId: a.contentId, videoId: a.videoId || null, day },
         };
         return (
           <ActivityCardMenu
@@ -2947,24 +2952,28 @@ function ActivityPageContent() {
               buryShow: () => api.dismissContinueWatching(a.userId, a.contentId)
                 .then(() => toast.success(`${a.contentName} rests in the Graveyard now`), () => toast.error('Could not bury it')),
               remove: async (w, apps) => {
-                // That day on this screen's clock - the day the card is filed under.
-                const d = a.timestamp;
-                const from = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-                const to = new Date(from.getTime() + 86400000);
-                const day = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
                 try {
                   const r = await api.removeActivityViewing(w.userId, { itemId: a.contentId, videoId: a.videoId || null, day, from: from.toISOString(), to: to.toISOString(), ...(apps.length ? { apps } : {}) });
-                  // What the app did, said before the Trash line.
-                  const inApp = (r.apps || []).map((x) => (
-                    x.outcome === 'removed' || x.outcome === 'unwatched' ? `Also taken out of ${x.name}.`
+                  // What each app did, said before the Trash line. AIOMetadata
+                  // takes out the viewing; the others mark it unwatched.
+                  const inApp = (r.apps || []).map((x) => {
+                    const why = x.message ? ` (${x.message})` : '';
+                    if (x.key !== 'aiometadata') {
+                      return x.outcome === 'unwatched' ? `Also marked unwatched in ${x.name}.`
+                        : x.outcome === 'none' ? `${x.name} didn’t have it marked watched.`
+                          : `${x.name} couldn’t mark it unwatched${why}.`;
+                    }
+                    return x.outcome === 'removed' || x.outcome === 'unwatched' ? `Also taken out of ${x.name}.`
                       : x.outcome === 'none' ? `${x.name} had no viewing of it then.`
                         : x.outcome === 'locked' ? `${x.name} keeps that profile behind a PIN, so it’s still there.`
-                          : `${x.name} didn’t take it out${x.message ? ` (${x.message})` : ''}, so it’s still there.`
-                  )).join(' ');
-                  const marked = (r.apps || []).find((x) => x.outcome === 'unwatched');
+                          : `${x.name} didn’t take it out${why}, so it’s still there.`;
+                  }).join(' ');
+                  // The Trash marks watched again what turned unwatched.
+                  const marked = (r.apps || []).filter((x) => x.outcome === 'unwatched').map((x) => x.name);
+                  const names = marked.length > 1 ? `${marked.slice(0, -1).join(', ')} and ${marked[marked.length - 1]}` : marked[0];
                   showDeletedWithUndo(`${r.label} from ${w.userName}’s Activity`, r.trashId, () => fetchData(false), {
                     before: inApp || undefined,
-                    restoredInApp: marked ? `Marked watched in ${marked.name} again.` : undefined,
+                    restoredInApp: names ? `Marked watched in ${names} again.` : undefined,
                   });
                   await fetchData(false);
                 } catch (e) {

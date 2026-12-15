@@ -10,10 +10,12 @@
 // Everything removed goes to the Trash first (kind 'viewing') and comes back
 // from there for 30 days - see restoreExtendedKind in trash.js.
 //
-// With `apps` (keys from removeViewingApps.appsFor - asked for each time,
-// off by default) the viewing is also taken out of the person's history in
-// those apps, after SlickSync's own is gone; what each did is kept with the
-// Trash entry so a restore can undo it there too.
+// With `apps` (switches the question offered - asked for each time, off by
+// default) it also goes in those apps, after SlickSync's own is gone:
+// 'aiometadata' takes that one viewing out of their AIOMetadata history
+// (removeViewingApps.js); 'stremio', 'nuvio', 'jellyfin' and 'aiostreams'
+// mark the title or episode unwatched there (removeViewingMarks.js). What each
+// did is kept with the Trash entry so a restore can undo it there too.
 
 function fail(message, status = 400) {
   return Object.assign(new Error(message), { status })
@@ -72,19 +74,30 @@ async function removeViewing(prisma, accountId, userId, { itemId, videoId = null
 
   const inApps = []
   const wanted = new Set((Array.isArray(apps) ? apps : []).map(String))
-  if (wanted.has(require('./removeViewingApps').KEY)) {
+  const viewingApps = require('./removeViewingApps')
+  const marks = require('./removeViewingMarks')
+  const history = [...movies, ...episodes]
+  const profileLabel = history.find((h) => h.profileLabel)?.profileLabel || activity.find((a) => a.profileLabel)?.profileLabel || null
+  const jobs = []
+  if (wanted.has(viewingApps.KEY)) {
     const msOf = (d) => (d ? new Date(d).getTime() : NaN)
-    const history = [...movies, ...episodes]
     // The finished viewings that day; with none, when its sessions ended.
     const ats = history.length ? history.map((r) => msOf(r.watchedAt)) : sessions.map((s) => msOf(s.endTime || s.startTime))
-    const r = await require('./removeViewingApps').takeBack(prisma, accountId, userId, { itemId, videoId, ats, profileLabel: history.find((h) => h.profileLabel)?.profileLabel || null }, deps)
+    jobs.push(viewingApps.takeBack(prisma, accountId, userId, { itemId, videoId, ats, profileLabel }, deps))
+  }
+  for (const key of marks.KEYS) {
+    if (wanted.has(key)) jobs.push(marks.takeBack(prisma, accountId, userId, key, { itemId, videoId, profileLabel }, deps))
+  }
+  const records = []
+  for (const r of await Promise.all(jobs)) {
     inApps.push({ key: r.key, name: r.name, outcome: r.outcome, ...(r.message ? { message: r.message } : {}) })
-    if (r.record) {
-      await prisma.trashItem.update({
-        where: { id: trash.id },
-        data: { payload: JSON.stringify({ userId, movies, episodes, activity, sessions, apps: [r.record] }) },
-      }).catch(() => {})
-    }
+    if (r.record) records.push(r.record)
+  }
+  if (records.length) {
+    await prisma.trashItem.update({
+      where: { id: trash.id },
+      data: { payload: JSON.stringify({ userId, movies, episodes, activity, sessions, apps: records }) },
+    }).catch(() => {})
   }
   return {
     trashId: trash.id,
@@ -111,7 +124,8 @@ async function restoreViewing(prisma, payload, accountId = 'default', deps) {
   await put('watchSession', payload.sessions)
   let inApps = 0
   for (const record of payload.apps || []) {
-    try { inApps += await require('./removeViewingApps').putBack(prisma, accountId, record, deps) } catch { /* left as it is there */ }
+    const mod = record?.key === require('./removeViewingApps').KEY ? require('./removeViewingApps') : require('./removeViewingMarks')
+    try { inApps += await mod.putBack(prisma, accountId, record, deps) } catch { /* left as it is there */ }
   }
   return { restored, inApps }
 }

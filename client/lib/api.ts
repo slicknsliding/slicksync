@@ -2742,6 +2742,12 @@ class ApiClient {
     return this.fetch<{ apps: { key: string; name: string }[] }>(`/users/${encodeURIComponent(userId)}/activity/remove/apps`);
   }
 
+  // Another day they watched it (YYYY-MM-DD), which marking it unwatched in an app takes too.
+  async getRemoveViewingOtherDay(userId: string, viewing: { itemId: string; videoId: string | null; day: string }) {
+    const q = new URLSearchParams({ itemId: viewing.itemId, day: viewing.day, ...(viewing.videoId ? { videoId: viewing.videoId } : {}) });
+    return this.fetch<{ day: string | null }>(`/users/${encodeURIComponent(userId)}/activity/remove/other-day?${q}`);
+  }
+
   // Who has Keep in step on (the AIOSync card on Tasks).
   async getWatchSyncOverview() {
     return this.fetch<{ keepInStep: string[]; synced: { userId: string; name: string; places: string[] }[] }>('/users/watch-sync/overview');

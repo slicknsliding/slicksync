@@ -6,9 +6,12 @@
 //
 // "Remove from Activity" asks first, in the menu itself, because it takes the
 // viewing out of that person's watch time and history too (into the Trash).
-// Where it can also take it out of their history in an app (AIOMetadata
-// from 4.3 - server/utils/removeViewingApps.js), the question carries a
-// switch for that app, off each time it is asked.
+// The question carries a switch for each of their apps it can reach, off
+// each time it is asked: AIOMetadata (from 4.3) takes out that one viewing
+// (server/utils/removeViewingApps.js); Stremio, Nuvio, Jellyfin and
+// AIOStreams keep one watched mark per film or episode, so there it turns
+// unwatched - and when they watched it on another day too, the note says that
+// watch goes as well (server/utils/removeViewingMarks.js).
 
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -19,7 +22,12 @@ import { UserAvatar } from '@/components/ui/UserAvatar';
 import { api } from '@/lib/api';
 
 interface RemoveApp { key: string; name: string }
-const APP_LOGO: Record<string, string> = { aiometadata: '/logos/aiometadata.png' };
+const APP_LOGO: Record<string, string> = {
+  aiometadata: '/logos/aiometadata.png', stremio: '/logos/stremio.svg', nuvio: '/logos/nuvio.png',
+  jellyfin: '/logos/jellyfin.svg', aiostreams: '/logos/aiostreams.png',
+};
+// The one app that takes out a single viewing; the others mark it unwatched.
+const PER_VIEWING = 'aiometadata';
 // What each person's apps are, kept a few minutes: asked when the menu opens,
 // so the question has it ready.
 const appsCache = new Map<string, { at: number; apps: RemoveApp[] }>();
@@ -28,8 +36,21 @@ function cachedApps(userId: string): RemoveApp[] | null {
   const hit = appsCache.get(userId);
   return hit && Date.now() - hit.at < APPS_TTL ? hit.apps : null;
 }
+// Another day each person watched the card's title, asked when the menu opens.
+const otherDays = new Map<string, { at: number; day: string | null }>();
+const otherDayKey = (userId: string, v: MenuViewing) => `${userId}|${v.itemId}|${v.videoId || ''}|${v.day}`;
+function cachedOtherDay(key: string): { day: string | null } | null {
+  const hit = otherDays.get(key);
+  return hit && Date.now() - hit.at < APPS_TTL ? hit : null;
+}
+function dayLabel(day: string): string {
+  const d = new Date(`${day}T12:00:00`);
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+}
 
 export interface MenuWatcher { userId: string; userName: string; userEmail?: string; userAvatarUrl?: string | null; userUseGravatar?: boolean; userColorIndex?: number }
+/** Which viewing the card is: the title, the episode for a show, and the day (YYYY-MM-DD). */
+export interface MenuViewing { itemId: string; videoId: string | null; day: string }
 export interface MenuTarget {
   x: number;
   y: number;
@@ -37,6 +58,7 @@ export interface MenuTarget {
   detail: string; // "47 min · today 3:18 PM"
   isShow: boolean;
   watchers: MenuWatcher[];
+  viewing?: MenuViewing;
 }
 
 /** Right-click and press-and-hold on one card. `suppressClick()` is true for
@@ -94,25 +116,40 @@ export function ActivityCardMenu({ target, onClose, actions }: {
   // The switches that are on; emptied whenever the question is asked again.
   const [appsOn, setAppsOn] = useState<string[]>([]);
   const watcherIds = target ? target.watchers.map((w) => w.userId).join(',') : '';
+  const viewing = target?.viewing;
+  const viewingKey = viewing ? `${viewing.itemId}|${viewing.videoId || ''}|${viewing.day}` : '';
   useEffect(() => {
     if (!watcherIds) return;
     let live = true;
+    const [itemId, videoId, day] = viewingKey.split('|');
     for (const id of watcherIds.split(',')) {
-      if (cachedApps(id)) continue;
-      api.getRemoveViewingApps(id).then((r) => {
-        appsCache.set(id, { at: Date.now(), apps: Array.isArray(r?.apps) ? r.apps : [] });
-        if (live) setAppsArrived((n) => n + 1);
-      }).catch(() => { /* no switch */ });
+      if (!cachedApps(id)) {
+        api.getRemoveViewingApps(id).then((r) => {
+          appsCache.set(id, { at: Date.now(), apps: Array.isArray(r?.apps) ? r.apps : [] });
+          if (live) setAppsArrived((n) => n + 1);
+        }).catch(() => { /* no switch */ });
+      }
+      const v = { itemId, videoId: videoId || null, day };
+      if (viewingKey && !cachedOtherDay(otherDayKey(id, v))) {
+        api.getRemoveViewingOtherDay(id, v).then((r) => {
+          otherDays.set(otherDayKey(id, v), { at: Date.now(), day: r?.day || null });
+          if (live) setAppsArrived((n) => n + 1);
+        }).catch(() => { /* no line about it */ });
+      }
     }
     return () => { live = false; };
-  }, [watcherIds]);
+  }, [watcherIds, viewingKey]);
   if (!target) return null;
   // Which card: where it was opened and what it is (the page rebuilds the
   // target object on every refresh, so not the object itself).
   const card = `${target.x},${target.y}|${target.title}|${target.watchers.map((w) => w.userId).join(',')}`;
   const confirm = asked && asked.card === card ? asked.watcher : null;
   const setConfirm = (w: MenuWatcher | null) => { setAppsOn([]); setAsked(w ? { card, watcher: w } : null); };
-  const confirmApps = confirm ? appsCache.get(confirm.userId)?.apps || [] : [];
+  // A show's card that doesn't say which episode can't mark one unwatched.
+  const confirmApps = (confirm ? appsCache.get(confirm.userId)?.apps || [] : [])
+    .filter((app) => app.key === PER_VIEWING || !target.isShow || !!target.viewing?.videoId);
+  const confirmOtherDay = confirm && target.viewing ? otherDays.get(otherDayKey(confirm.userId, target.viewing))?.day || null : null;
+  const unit = target.isShow ? 'episode' : 'film';
   const close = () => { setConfirm(null); onClose(); };
   const item = 'w-full flex items-center gap-2.5 px-3 py-2 text-sm text-default hover:bg-surface-hover transition-colors text-left';
   const icon = 'w-4 h-4 text-muted shrink-0';
@@ -163,12 +200,25 @@ export function ActivityCardMenu({ target, onClose, actions }: {
                       ? <img src={APP_LOGO[app.key]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '0.5625rem' }} />
                       : '!'}
                   </span>
-                  <span className="min-w-0 text-left">
-                    <span className="block text-sm font-semibold text-default">Also remove it from {app.name}</span>
-                    <span className="block text-xs text-muted mt-0.5 leading-relaxed">
-                      Only this viewing goes from {confirm.userName}&rsquo;s history there; watched just once, it turns unwatched. Restoring from the Trash marks it watched there again.
+                  {app.key === PER_VIEWING ? (
+                    <span className="min-w-0 text-left">
+                      <span className="block text-sm font-semibold text-default">Also remove it from {app.name}</span>
+                      <span className="block text-xs text-muted mt-0.5 leading-relaxed">
+                        Only this viewing goes from {confirm.userName}&rsquo;s history there; watched just once, it turns unwatched. Restoring from the Trash marks it watched there again.
+                      </span>
                     </span>
-                  </span>
+                  ) : (
+                    <span className="min-w-0 text-left">
+                      <span className="block text-sm font-semibold text-default">Also mark it unwatched in {app.name}</span>
+                      <span className="block text-xs text-muted mt-0.5 leading-relaxed">
+                        {app.name} keeps one watched mark per {unit}, so it turns unwatched there.
+                        {confirmOtherDay && (
+                          <> <span className="wipe-app-strong">{confirm.userName} also watched it on {dayLabel(confirmOtherDay)}, and that watch goes from {app.name} too.</span></>
+                        )}
+                        {' '}Restoring from the Trash marks it watched there again.
+                      </span>
+                    </span>
+                  )}
                   <span className="wipe-app-switch" aria-hidden="true"><i /></span>
                 </button>
               );

@@ -358,4 +358,4 @@ function forgetForTests() {
 }
 
 module.exports = {
-  limitsOf, sides, others, personOf, readSide, preview, run, status, lastRun, undo, candidates, parseSide, maskEmail, forgetForTests, UNDO_DAYS }
+  limitsOf, sides, others, personOf, personWithSignIns, readSide, preview, run, status, lastRun, undo, candidates, parseSide, maskEmail, forgetForTests, UNDO_DAYS }
