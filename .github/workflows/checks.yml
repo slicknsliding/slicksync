@@ -78,7 +78,9 @@ jobs:
   # unnoticed. This starts a fresh private install and opens every admin page
   # in Chromium on a computer and a phone (scripts/ci/browser-smoke.js).
   browser:
-    runs-on: ubuntu-latest
+    # Playwright 1.58 has no Chromium build for Ubuntu 26.04 (ubuntu-latest
+    # since late 2026); move this up together with Playwright.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       DATABASE_URL: file:${{ github.workspace }}/ci-smoke.db
