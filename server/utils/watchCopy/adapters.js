@@ -404,8 +404,9 @@ const jellyfin = {
     }
     // AIOStreams ignores a date on "mark played" but keeps one on a playback
     // stop - a dated stop at the very end is "finished then". AIOMetadata
-    // keeps no date either way (and a stop at the end stays a resume point
-    // there), so it is simply marked played.
+    // keeps the date sent with "mark played" from 4.0 (older ones show today,
+    // and a stop at the end stays a resume point there), so it is simply
+    // marked played, dated.
     const aio = provider.serverKind === 'aiostreams' || provider.serverKind === 'aiometadata'
     const datedStop = provider.serverKind === 'aiostreams'
     const markPlayed = async (itemId, at) => {

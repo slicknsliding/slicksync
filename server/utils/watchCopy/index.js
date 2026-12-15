@@ -196,6 +196,7 @@ async function preview(prisma, deps, accountId, userId, body = {}) {
   ])
   const presence = to.kind === 'jellyfin' ? await ADAPTERS.jellyfin.presence(to.provider).catch(() => null) : null
   const toServerKind = to.kind === 'jellyfin' ? (to.provider.serverKind || 'jellyfin') : to.kind
+  const keepsDates = to.kind === 'jellyfin' && typeof to.provider.keepsPlayedDates === 'function' ? await to.provider.keepsPlayedDates().catch(() => false) : true
   const opts = options(body, from.kind, to.kind)
   const result = plan(from.read.state, to.read.state, opts, { isPresent: presence?.isPresent || null })
   await fillNames(result.items, deps.fetch)
@@ -203,7 +204,7 @@ async function preview(prisma, deps, accountId, userId, body = {}) {
     ...result,
     options: { ...opts, libraryAvailable: from.kind !== 'jellyfin' && to.kind !== 'jellyfin' },
     counts: { from: countTitles(from.read.state), to: countTitles(to.read.state) },
-    limits: limitsOf(toServerKind),
+    limits: limitsOf(toServerKind, { keepsDates }),
     _ctx: { from, to, presence },
   }
 }
@@ -229,11 +230,12 @@ async function fillNames(items, fetchImpl = fetch) {
 
 const countTitles = (state) => [...state.values()].filter((t) => t.id).length
 
-// What the destination cannot keep, said once.
-function limitsOf(kind) {
+// What the destination cannot keep, said once. `keepsDates`: whether it
+// keeps the date a title is marked watched with (AIOMetadata from 4.0).
+function limitsOf(kind, { keepsDates = true } = {}) {
   if (kind === 'stremio') return ['Stremio keeps one resume point per show - the newest episode wins', 'Stremio keeps one date per show, not one per episode']
   if (kind === 'jellyfin') return ['Only titles the server has can be marked']
-  if (kind === 'aiometadata') return ['AIOMetadata shows today as the watch date']
+  if (kind === 'aiometadata' && !keepsDates) return ['This AIOMetadata is older than 4.0, so it shows today as the watch date']
   return []
 }
 
@@ -355,4 +357,5 @@ function forgetForTests() {
   jobs.clear()
 }
 
-module.exports = { sides, others, personOf, readSide, preview, run, status, lastRun, undo, candidates, parseSide, maskEmail, forgetForTests, UNDO_DAYS }
+module.exports = {
+  limitsOf, sides, others, personOf, readSide, preview, run, status, lastRun, undo, candidates, parseSide, maskEmail, forgetForTests, UNDO_DAYS }

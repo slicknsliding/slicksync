@@ -674,6 +674,8 @@ const shutdown = async (signal) => {
   // running is given the time below to finish.
   shutdownState.markShuttingDown();
   console.log(`🛑 ${signal} received - finishing in-flight requests...`);
+  // Sockets that follow Jellyfin sessions lists; reconnecting now would be pointless.
+  try { require('./utils/jellyfinSocket').closeAll(); } catch { /* optional */ }
   try {
     if (httpServer) {
       // Stop taking new connections, and let go of idle keep-alive sockets

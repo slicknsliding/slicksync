@@ -890,6 +890,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     details: [
       'What they watch is read from the server itself every minute: what they have finished, what they are part-way through, and their favorites. It all lands in Activity, Stats, Continue Watching and Wrapped like anyone else\'s viewing.',
       'Now Playing comes straight from the server\'s own list of what is playing, so it shows within a minute of pressing play, with the real position.',
+      'A Jellyfin server, and AIOMetadata from 4.3, also tell SlickSync the moment something starts, pauses or stops, so there Now Playing changes within a few seconds. This needs a household instance; on slicksync.vip and other public instances it stays within a minute.',
       'Watch time only grows as fast as real time passes. Skipping ahead, or marking something played halfway through, does not add the time that was skipped.',
       'On AIOStreams and AIOMetadata every profile shares the configuration password, so signing one person in brings the rest along as their profiles, the way a Nuvio account\'s profiles work. Their viewing counts for that person, labeled with the profile name, until you separate a profile into its own person from the profiles card on the Users page. A separated profile can be merged back, and any profile can be left untracked.',
       'Sign in as the main profile so its profiles land on the person they belong to: on AIOStreams that is the configuration UUID (or its alias) and the configuration password. On the plain address anyone else signs in as UUID/name.',
@@ -1455,7 +1456,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     ],
     tips: [
       'Stremio keeps one resume point and one date per show, so only the newest episode\'s resume point and date carry over there.',
-      'AIOStreams and AIOMetadata skip resume points in the first few minutes of a title, and AIOMetadata shows today as the watch date.',
+      'AIOStreams and AIOMetadata skip resume points in the first few minutes of a title, and an AIOMetadata older than 4.0 shows today as the watch date.',
       'Jellyfin can only mark titles its library has. Remux also finds titles it hasn\'t saved yet, by their IMDb id. AIOMetadata needs TMDB as its show source when it has no TVDB key, or it can\'t find a show\'s episodes.',
       'Watch history only - addons, settings and catalogs never move.',
     ],
