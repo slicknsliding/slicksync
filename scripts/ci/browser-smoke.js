@@ -33,7 +33,7 @@ async function waitForServer(url, ms = 120000) {
   throw new Error(`${url} did not come up`)
 }
 
-;(async () => {
+async function main() {
   await waitForServer(`${BASE}/api/health`)
   await waitForServer(`${BASE}/users`)
   const browser = await chromium.launch()
@@ -54,7 +54,7 @@ async function waitForServer(url, ms = 120000) {
           status = res ? res.status() : 0
           await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
           await page.waitForTimeout(1000)
-          const text = await page.evaluate(() => document.body?.innerText || '')
+          const text = await page.locator('body').innerText().catch(() => '')
           if (/Application error: a (client|server)-side exception has occurred/i.test(text)) problems.push('Next showed "Application error"')
           if (text.trim().length < 20) problems.push('the page is empty')
         } catch (e) {
@@ -77,4 +77,6 @@ async function waitForServer(url, ms = 120000) {
     process.exit(1)
   }
   console.log(`\nAll ${PAGES.length * SIZES.length} page opens passed.`)
-})().catch((e) => { console.error(e); process.exit(1) })
+}
+
+main().catch((e) => { console.error(e); process.exit(1) })
