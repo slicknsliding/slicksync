@@ -113,7 +113,7 @@ test('creating an invitation stores a long code; codes made before are looked up
 
 test('the status answer says where a request stands and gives nothing to sign in with', async (t) => {
   const future = new Date(Date.now() + 5 * 60 * 1000)
-  const invitation = { id: 'inv1', inviteCode: 'Q3ZV8W', accountId: 'acc1', isActive: true, groupName: 'Family' }
+  const invitation = { id: 'inv1', inviteCode: 'Q3ZV8W', accountId: 'acc1', isActive: true, groupName: 'Family', welcomeLine: 'Movie night is Fridays.' }
   const prisma = {
     invitation: table([invitation]),
     inviteRequest: table([
@@ -121,15 +121,20 @@ test('the status answer says where a request stands and gives nothing to sign in
         oauthCode: 'LINKCODE', oauthLink: 'https://link.example.com/?code=LINKCODE', oauthExpiresAt: future, invitation },
       { id: 'r2', invitationId: 'inv1', email: 'wait@example.com', username: 'Waiting', status: 'pending', groupName: 'Friends', createdAt: new Date('2026-03-02'),
         oauthCode: null, oauthLink: null, oauthExpiresAt: null, invitation },
+      { id: 'r3', invitationId: 'inv1', email: 'in@example.com', username: 'InNow', status: 'completed', groupName: 'Family', createdAt: new Date('2026-03-03'),
+        providerType: 'jellyfin', jellyfinServerKind: 'jellyfin', oauthCode: null, oauthLink: null, oauthExpiresAt: null, invitation },
     ]),
   }
   const call = await serve(t, prisma)
 
   const accepted = await call('GET', '/invite/Q3ZV8W/status?email=new%40example.com&username=Newcomer')
   assert.equal(accepted.status, 200)
-  // addonsIn names the app joining put addons in (here: none yet), never a sign-in.
-  assert.deepEqual(Object.keys(accepted.body).sort(), ['addonsIn', 'createdAt', 'groupName', 'status'])
+  // addonsIn names the app joining put addons in (here: none yet), never a
+  // sign-in; joinedWith and the welcome line wait until they are in.
+  assert.deepEqual(Object.keys(accepted.body).sort(), ['addonsIn', 'createdAt', 'groupName', 'joinedWith', 'status', 'welcomeLine'])
   assert.equal(accepted.body.addonsIn, null)
+  assert.equal(accepted.body.joinedWith, null)
+  assert.equal(accepted.body.welcomeLine, null)
   assert.equal(accepted.body.status, 'accepted')
   assert.equal(accepted.body.groupName, 'Family')
   assert.ok(!JSON.stringify(accepted.body).includes('LINKCODE'))
@@ -137,6 +142,12 @@ test('the status answer says where a request stands and gives nothing to sign in
   const pending = await call('GET', '/invite/Q3ZV8W/status?email=wait%40example.com&username=Waiting')
   assert.equal(pending.body.status, 'pending')
   assert.equal(pending.body.groupName, 'Friends')
+
+  // Once in: the app they joined with and the invitation's welcome line.
+  const done = await call('GET', '/invite/Q3ZV8W/status?email=in%40example.com&username=InNow')
+  assert.equal(done.body.status, 'completed')
+  assert.equal(done.body.joinedWith, 'jellyfin')
+  assert.equal(done.body.welcomeLine, 'Movie night is Fridays.')
 
   assert.equal((await call('GET', '/invite/Q3ZV8W/status?email=nobody%40example.com&username=Nobody')).status, 404)
 })

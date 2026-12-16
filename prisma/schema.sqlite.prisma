@@ -489,6 +489,9 @@ model AutomationRule {
   actions       String   @default("[]")
   lastRunAt     DateTime?
   runCount      Int      @default(0)
+  // JSON: whether the rule is broken or just recovered, and why - see
+  // utils/automation/health.js. Null while it works.
+  health        String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -532,6 +535,7 @@ model Invitation {
   isActive               Boolean   @default(true)
   syncOnJoin             Boolean   @default(false) // Automatically sync user addons when they join
   autoApprove            Boolean   @default(false) // Approve a sign-in at once; only allowed with a use limit or an end date
+  welcomeLine            String? // Plain text, 200 characters at most, quoted on the joining page's "You're in" card
   createdAt              DateTime  @default(now())
 
   // Relationships
@@ -826,6 +830,9 @@ model CustomList {
   // separate weekly timer.
   autoRefreshFrequency String @default("daily")
   lastAutoRefreshAt DateTime?
+  // JSON: why the last unattended refresh didn't apply (held back, or can't
+  // update) - see utils/catalogRefreshProblems.js. Null while it works.
+  refreshProblem String?
   // Owner-set opt-in: when true, this catalog is visible (read-only) to
   // every OTHER account on this same instance, not just its own owner -
   // per-catalog, never instance-wide or admin-forced. Every mutating route
@@ -1136,6 +1143,9 @@ model NotInterestedItem {
   accountId String   @default("default")
   itemId    String
   itemType  String   // "movie" | "series"
+  // Kept so "Hidden from suggestions" on For you can show what it is.
+  itemName  String?
+  poster    String?
   createdAt DateTime @default(now())
 
   @@unique([accountId, itemId])
@@ -1822,4 +1832,28 @@ model StremioProfile {
   @@unique([accountId, stremioAccountId, profileId])
   @@index([accountId, stremioAccountId])
   @@map("stremio_profiles")
+}
+
+// A page that broke for someone (Metrics > Health, "Screen crashes"). One row
+// per kind of error, page and version; only those, the browser family and how
+// many people it hit are kept, never the error text or who it was
+// (server/utils/screenCrashes.js).
+model ScreenCrash {
+  id         String   @id @default(cuid())
+  accountId  String   @default("default")
+  kind       String // The error's class name, e.g. TypeError
+  page       String // The route with every id taken out, e.g. /users/[id]
+  version    String
+  browsers   String   @default("{}") // JSON: browser family -> times
+  reporters  String   @default("[]") // JSON: short hashes salted per row, only to count people
+  salt       String
+  people     Int      @default(1)
+  count      Int      @default(1)
+  noticeSent Boolean  @default(false)
+  firstSeen  DateTime @default(now())
+  lastSeen   DateTime @default(now())
+
+  @@unique([accountId, kind, page, version])
+  @@index([accountId, lastSeen])
+  @@map("screen_crashes")
 }

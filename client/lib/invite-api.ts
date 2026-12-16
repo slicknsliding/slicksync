@@ -25,6 +25,10 @@ export interface InviteRequestStatus {
   groupName?: string;
   /** The app joining put addons in, or null when it sent none. */
   addonsIn?: 'stremio' | 'nuvio' | null;
+  /** Once in: the app they joined with, for the "Next, in <app>" line. */
+  joinedWith?: 'stremio' | 'nuvio' | 'jellyfin' | 'aiostreams' | null;
+  /** Once in: the invitation's welcome line. */
+  welcomeLine?: string | null;
 }
 
 export interface OAuthGenerateResponse {

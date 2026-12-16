@@ -81,6 +81,7 @@ interface InvitationDisplay {
   createdAt: string;
   isActive?: boolean;
   jellyfinServerKey?: string | null;
+  welcomeLine?: string | null;
 }
 
 // Request display type
@@ -253,6 +254,7 @@ export default function InvitationsPage() {
         createdAt: inv.createdAt || new Date().toISOString(),
         isActive: inv.isActive !== false,
         jellyfinServerKey: (inv as { jellyfinServerKey?: string | null }).jellyfinServerKey || null,
+        welcomeLine: inv.welcomeLine || null,
       };
     });
   }, [invitations, groups, groupsLoaded, requests]);
@@ -1560,6 +1562,8 @@ const membershipPresets = [
 
 // Create Invitation Modal - Premium styled
 const INVITE_DRAFT = 'invitation-new';
+// The joining page quotes it; the server keeps 200 characters at most too.
+const WELCOME_LINE_MAX = 200;
 
 function CreateInvitationModal({
   isOpen,
@@ -1580,6 +1584,7 @@ function CreateInvitationModal({
   useTVModal(isTV && isOpen, tvPanelRef, onClose);
   const [formData, setFormData] = useState({
     name: '',
+    welcomeLine: '',
     groupId: '',
     maxUses: '',
     expiresAt: '',
@@ -1608,11 +1613,11 @@ function CreateInvitationModal({
     setRestored(!!d?.formData);
   }
   const inviteDraft = useMemo(() => ({ formData, useCustomExpiration, selectedPreset }), [formData, useCustomExpiration, selectedPreset]);
-  useDraftSaver(INVITE_DRAFT, isOpen && !showSuccess, inviteDraft, (d) => !d.formData.name.trim() && !d.formData.groupId && !d.formData.maxUses && !d.formData.expiresAt && !d.formData.membershipDuration, draftsOn);
+  useDraftSaver(INVITE_DRAFT, isOpen && !showSuccess, inviteDraft, (d) => !d.formData.name.trim() && !(d.formData.welcomeLine || '').trim() && !d.formData.groupId && !d.formData.maxUses && !d.formData.expiresAt && !d.formData.membershipDuration, draftsOn);
   const startOver = () => {
     dropDraft(INVITE_DRAFT);
     setRestored(false);
-    setFormData({ name: '', groupId: '', maxUses: '', expiresAt: '', membershipDuration: '', syncOnJoin: true, autoApprove: false });
+    setFormData({ name: '', welcomeLine: '', groupId: '', maxUses: '', expiresAt: '', membershipDuration: '', syncOnJoin: true, autoApprove: false });
     setUseCustomExpiration(false);
     setSelectedPreset(null);
   };
@@ -1623,6 +1628,7 @@ function CreateInvitationModal({
       setTimeout(() => {
         setFormData({
           name: '',
+          welcomeLine: '',
           groupId: '',
           maxUses: '',
           expiresAt: '',
@@ -1658,6 +1664,7 @@ function CreateInvitationModal({
       const selectedGroup = groups.find(g => g.id === formData.groupId);
       const created = await api.createInvitation({
         name: formData.name || undefined,
+        welcomeLine: formData.welcomeLine.trim() || undefined,
         groupId: formData.groupId || undefined,
         groupName: selectedGroup?.name || undefined,
         maxUses: formData.maxUses ? parseInt(formData.maxUses) : undefined,
@@ -1778,6 +1785,29 @@ function CreateInvitationModal({
                             />
                             <p className="mt-1.5 text-xs" style={{ color: 'var(--color-text-subtle)' }}>
                               Optional. If empty, the invite code will be used.
+                            </p>
+                          </div>
+
+                          <div>
+                            <label htmlFor="invite-welcome-line" className="block text-sm font-medium mb-2" style={{ color: 'var(--color-text-muted)' }}>
+                              Welcome line
+                            </label>
+                            <textarea
+                              id="invite-welcome-line"
+                              rows={2}
+                              maxLength={WELCOME_LINE_MAX}
+                              placeholder="e.g., Welcome! Movie night is Fridays."
+                              value={formData.welcomeLine}
+                              onChange={(e) => setFormData({ ...formData, welcomeLine: e.target.value.replace(/[\r\n]+/g, ' ') })}
+                              className="w-full px-4 py-3 rounded-xl transition-all duration-200 focus:outline-none resize-none"
+                              style={{
+                                background: 'var(--color-subtle)',
+                                border: '1px solid var(--color-surface-border)',
+                                color: 'var(--color-text)'
+                              }}
+                            />
+                            <p className="mt-1.5 text-xs" style={{ color: 'var(--color-text-subtle)' }}>
+                              Optional. Shown on the “You’re in” card after someone joins.
                             </p>
                           </div>
 

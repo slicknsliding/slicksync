@@ -1426,8 +1426,19 @@ export function MediaDetailModal({
                   icon: TITLE_MENU_ICONS.notInterested,
                   onClick: async () => {
                     try {
-                      await api.markNotInterested(effectiveId, effectiveType);
-                      toast.success('Got it', { line: 'This won’t be suggested again.' });
+                      const hideId = effectiveId;
+                      await api.markNotInterested(hideId, effectiveType, details?.title || effectiveFallbackTitle || undefined, details?.poster || effectiveFallbackPoster || null);
+                      toast.success('Got it', {
+                        line: 'This won’t be suggested again.',
+                        duration: 8000,
+                        actions: [{
+                          label: 'Undo',
+                          onClick: () => {
+                            api.unmarkNotInterested(hideId)
+                              .catch((e) => toast.error(e instanceof Error ? e.message : 'Couldn’t bring it back'));
+                          },
+                        }],
+                      });
                     } catch (e) {
                       toast.error(e instanceof Error ? e.message : 'Could not save that');
                     }

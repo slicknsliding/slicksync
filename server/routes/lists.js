@@ -44,6 +44,8 @@ module.exports = ({ prisma, getAccountId, decrypt }) => {
     autoRefresh: !!list.autoRefresh,
     autoRefreshFrequency: list.autoRefreshFrequency === 'weekly' ? 'weekly' : 'daily',
     lastAutoRefreshAt: list.lastAutoRefreshAt || null,
+    // Held back or can't update (owner only) - see utils/catalogRefreshProblems.js.
+    refreshProblem: (viewerAccountId === undefined || list.accountId === viewerAccountId) ? require('../utils/catalogRefreshProblems').readProblem(list.refreshProblem) : null,
     pinned: !!list.pinned,
     shared: !!list.shared,
     // Whether this catalog is published to OTHER instances - a boolean only,
@@ -295,6 +297,8 @@ module.exports = ({ prisma, getAccountId, decrypt }) => {
       let why = null
       const result = await refreshSmartCatalog(prisma, accountId, list, tmdbKey, { onError: (e) => { why = e?.message || null } })
       if (!result) return res.status(502).json({ error: `${why || 'Could not evaluate the rule just now'} - the catalog was left as it was` })
+      // Refreshed by hand: any problem goes, without a notice.
+      await require('../utils/catalogRefreshProblems').clearProblem(prisma, list, { notify: false })
       res.json({ success: true, ...result })
     } catch (e) {
       res.status(500).json({ error: publicMessage(e, 'Refresh failed') })
@@ -311,7 +315,8 @@ module.exports = ({ prisma, getAccountId, decrypt }) => {
       const { items, added, removed, unchanged } = await refreshListFromSourceForAccount(prisma, accountId, existing);
 
       if (req.body?.apply) {
-        const list = await prisma.customList.update({ where: { id: existing.id }, data: { itemsJson: JSON.stringify(items) } });
+        // Applied by hand: a held-back or failed refresh is settled, without a notice.
+        const list = await prisma.customList.update({ where: { id: existing.id }, data: { itemsJson: JSON.stringify(items), refreshProblem: null } });
         return res.json({ ...shape(list), added, removed, unchanged });
       }
       res.json({ ...shape(existing), added, removed, unchanged, applied: false });

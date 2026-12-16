@@ -6,6 +6,7 @@
 
 import { useRouter } from 'next/navigation';
 import { MapPinIcon, PencilIcon, PhotoIcon, RectangleStackIcon, StarIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { ExclamationTriangleIcon } from '@heroicons/react/20/solid';
 import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { PosterThumb } from '@/components/ui';
 import { ArrangeControls } from '@/components/ui/Arrange';
@@ -49,6 +50,19 @@ function sub(list: CustomList) {
   return bits.join(' · ');
 }
 
+// A catalog whose last unattended refresh was held back or failed.
+function NeedsALook({ list }: { list: CustomList }) {
+  if (!list.refreshProblem) return null;
+  return (
+    <div className="mt-2">
+      <span className="inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning-muted px-2 py-0.5 text-[12px] font-semibold text-warning">
+        <ExclamationTriangleIcon className="w-3.5 h-3.5" />Needs a look
+      </span>
+      <div className="text-muted text-[12px] mt-1 break-words">{list.refreshProblem.short}</div>
+    </div>
+  );
+}
+
 export function CatalogsV2({ lists, arrange, view, coverStyle, onTogglePin, onRename, onCover, onDelete }: {
   lists: CustomList[];
   arrange: PageArrange;
@@ -88,7 +102,7 @@ export function CatalogsV2({ lists, arrange, view, coverStyle, onTogglePin, onRe
             <V2Item key={l.id} view="row" href={`/catalogs/${l.id}`} sortId={sortId(l)} items={menu(l)} menuLabel={`${l.name} options`} arranging={arrange.arranging}>
               <Cover list={l} coverStyle={coverStyle} tall={false} />
               <b className="fx-name text-default flex-1 min-w-0 truncate">{l.name}</b>
-              <span className="v2-col w-[260px] text-muted text-[13px] truncate">{sub(l)}</span>
+              <span className="v2-col w-[260px] text-muted text-[13px] truncate">{l.refreshProblem ? <span className="text-warning font-semibold">Needs a look · </span> : null}{sub(l)}</span>
               {action(l)}
             </V2Item>
           ))}
@@ -106,6 +120,7 @@ export function CatalogsV2({ lists, arrange, view, coverStyle, onTogglePin, onRe
               <div className="min-w-0">
                 <div className="text-[17px] font-semibold text-default break-words min-w-0">{l.name}</div>
                 <div className="text-muted text-[13px] truncate">{sub(l)}</div>
+                <NeedsALook list={l} />
               </div>
             </V2Card>
           </V2Item>

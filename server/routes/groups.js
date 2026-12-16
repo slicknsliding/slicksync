@@ -781,6 +781,8 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, assignUser
 
       // Members stop being covered by it: their pauses follow what's left.
       if (gone) require('../utils/groupLimits').reapplyMembers(prisma, getAccountId(req), gone).catch(() => {})
+      // A rule pointing at this group is marked "Needs a fix" straight away.
+      require('../utils/automation/health').checkRuleReferences(prisma, getAccountId(req)).catch(() => {})
 
       // trashId: the page's Undo restores it from the Trash.
       return res.json({ message: 'Group deleted and users/addons detached', trashId: trashed?.id ?? null })

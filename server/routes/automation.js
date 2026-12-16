@@ -2,6 +2,7 @@ const express = require('express');
 const { publicMessage } = require('../utils/publicError');
 const { describeRegistry } = require('../utils/automation/registry');
 const { validateRule, runActions, samplePayloadFor, MAX_RULES_PER_ACCOUNT } = require('../utils/automation/engine');
+const { healthForDisplay, checkRuleReferences } = require('../utils/automation/health');
 
 // Automation rules ("when X happens, do Y") - CRUD + test-fire + run history.
 // See server/utils/automation/registry.js for what triggers/actions actually
@@ -20,6 +21,8 @@ module.exports = ({ prisma, getAccountId }) => {
     actions: safeParse(rule.actions, []),
     lastRunAt: rule.lastRunAt,
     runCount: rule.runCount,
+    // Broken, or working again within the last day; null otherwise.
+    health: healthForDisplay(rule.health),
     createdAt: rule.createdAt,
     updatedAt: rule.updatedAt,
   });
@@ -58,6 +61,9 @@ module.exports = ({ prisma, getAccountId }) => {
   router.get('/', async (req, res) => {
     try {
       const accountId = getAccountId(req) || 'default';
+      // Something a rule points at may have gone some other way than the
+      // delete buttons (a restore, an account reset): mark it before showing.
+      await checkRuleReferences(prisma, accountId);
       const rules = await prisma.automationRule.findMany({
         where: { accountId },
         orderBy: { updatedAt: 'desc' },
@@ -117,7 +123,11 @@ module.exports = ({ prisma, getAccountId }) => {
       });
       if (!result.ok) return res.status(400).json({ error: result.error });
 
-      const rule = await prisma.automationRule.update({ where: { id: existing.id }, data: result.value });
+      // Edited: the next real run decides whether it works. A rule still
+      // pointing at something deleted is marked again, without a second notice.
+      await prisma.automationRule.update({ where: { id: existing.id }, data: { ...result.value, health: null } });
+      await checkRuleReferences(prisma, accountId, { notify: false });
+      const rule = await prisma.automationRule.findFirst({ where: { id: existing.id, accountId } });
       res.json(shape(rule));
     } catch (e) {
       console.error('Error updating automation rule:', e);

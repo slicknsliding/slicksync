@@ -23,6 +23,8 @@ import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { CatalogV2Head, CatalogV2Toolbar } from '@/components/v2/CatalogV2';
+import { V2Button } from '@/components/v2/V2Bits';
+import { CatalogProblemBanner } from '@/components/catalogs/CatalogProblemBanner';
 import { copyToClipboard } from '@/lib/clipboard';
 import { toast } from '@/components/ui/Toast';
 import { api, CustomList, CustomListItem, CatalogSuggestion, RatingsBatchEntry, SmartCatalogRule } from '@/lib/api';
@@ -514,7 +516,7 @@ export default function ListDetailPage() {
     setApplyingRefresh(true);
     try {
       const updated = await api.refreshList(list.id, true);
-      setList(withDefaults(updated));
+      setList(withDefaults({ ...updated, refreshProblem: null }));
       setRefreshDiff(null);
       toast.success(`Refreshed "${list.name}" from source`);
     } catch (e: any) {
@@ -1163,6 +1165,18 @@ export default function ListDetailPage() {
           </div>
         )}
 
+        {/* Held back or can't update (owner only) - gone once a refresh applies. */}
+        {list?.refreshProblem && (!v2Head || list.items.length === 0) && (
+          <div className="mb-4">
+            <CatalogProblemBanner
+              problem={list.refreshProblem}
+              action={v2Head
+                ? <V2Button onClick={handleOpenRefresh} disabled={loadingRefreshDiff}>Review refresh</V2Button>
+                : tv(<Button variant="secondary" size="sm" onClick={handleOpenRefresh} isLoading={loadingRefreshDiff}>Review refresh</Button>, handleOpenRefresh)}
+            />
+          </div>
+        )}
+
         {!v2Head && list && !list.isOwner && (
           <div className="flex items-center gap-2 mb-4 p-3 rounded-lg bg-subtle border border-default">
             <ShareIcon className="w-4 h-4 text-muted shrink-0" />
@@ -1220,6 +1234,12 @@ export default function ListDetailPage() {
                   selectedCount={selectedIds.size}
                   onSelectAll={() => setSelectedIds(new Set(sortedItems.map((i) => i.id)))}
                   onDeselectAll={() => setSelectedIds(new Set())}
+                  banner={list.refreshProblem ? (
+                    <CatalogProblemBanner
+                      problem={list.refreshProblem}
+                      action={<V2Button onClick={handleOpenRefresh} disabled={loadingRefreshDiff}>Review refresh</V2Button>}
+                    />
+                  ) : undefined}
                 />
               )}
               {!v2Head && list.items.length > 1 && (

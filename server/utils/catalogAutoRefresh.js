@@ -27,7 +27,10 @@ function shouldApplyRefresh(currentCount, freshCount) {
 
 async function runCatalogAutoRefresh(prisma) {
   try {
-    const { refreshListFromSourceForAccount } = require('./listImport')
+    const { refreshListFromSourceForAccount, detectProvider } = require('./listImport')
+    // Held back or can't update: kept on the catalog and told once - see
+    // catalogRefreshProblems.js.
+    const problems = require('./catalogRefreshProblems')
     // Two kinds of self-updating catalog ride this same tick: URL-imported
     // ones (re-pull the source) and Smart Catalogs (re-evaluate the stored
     // rule). Both are opt-in via autoRefresh; which one a list is depends on
@@ -50,19 +53,36 @@ async function runCatalogAutoRefresh(prisma) {
           const { refreshSmartCatalog } = require('./smartCatalogs')
           const { resolveTmdbKeyForAccount } = require('./listImport')
           const tmdbKey = await resolveTmdbKeyForAccount(prisma, list.accountId)
-          const result = await refreshSmartCatalog(prisma, list.accountId, list, tmdbKey)
+          let failure = null
+          const result = await refreshSmartCatalog(prisma, list.accountId, list, tmdbKey, { onError: (e) => { failure = e } })
           // null = could not evaluate (no key, TMDb down). The catalog keeps
           // whatever it already had rather than being emptied.
-          if (result) ok++
-          else skipped++
+          if (result) {
+            ok++
+            await problems.clearProblem(prisma, list)
+          } else {
+            skipped++
+            if (failure || !tmdbKey) await problems.recordProblem(prisma, list, problems.failedProblem(problems.describeFailure(failure, list, null, { noKey: !tmdbKey })))
+          }
           continue
         }
-        const { items } = await refreshListFromSourceForAccount(prisma, list.accountId, list)
+        let fetched
+        try {
+          fetched = await refreshListFromSourceForAccount(prisma, list.accountId, list)
+        } catch (err) {
+          console.warn(`[CatalogAutoRefresh] Failed for list ${list.id} (${list.name}):`, err?.message || err)
+          let provider = null
+          try { provider = detectProvider(list.importSourceUrl) } catch {}
+          await problems.recordProblem(prisma, list, problems.failedProblem(problems.describeFailure(err, list, provider)))
+          continue
+        }
+        const { items } = fetched
         let currentCount = 0
         try { const cur = JSON.parse(list.itemsJson || '[]'); currentCount = Array.isArray(cur) ? cur.length : 0 } catch {}
         if (!shouldApplyRefresh(currentCount, items.length)) {
           console.warn(`[CatalogAutoRefresh] Not applying refresh for list ${list.id} (${list.name}): ${items.length} items from the source vs ${currentCount} now`)
           skipped++
+          await problems.recordProblem(prisma, list, problems.heldProblem(currentCount, items.length))
           continue
         }
         await prisma.customList.update({
@@ -70,6 +90,7 @@ async function runCatalogAutoRefresh(prisma) {
           data: { itemsJson: JSON.stringify(items), lastAutoRefreshAt: new Date() },
         })
         ok++
+        await problems.clearProblem(prisma, list)
       } catch (err) {
         console.warn(`[CatalogAutoRefresh] Failed for list ${list.id} (${list.name}):`, err?.message || err)
       }

@@ -49,6 +49,7 @@ import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { lightRemote } from '@/lib/menuHighlight';
 import { ScrollRow } from '@/components/ui/ScrollRow';
+import { HiddenSuggestions } from '@/components/discover/HiddenSuggestions';
 
 type Lens = 'titles' | 'people' | 'foryou' | 'nobody' | 'watchlist';
 type PersonResult = { person: DiscoverPerson; results: PersonSearchResult[]; source?: 'lumiere' };
@@ -639,14 +640,61 @@ export default function DiscoverPage() {
     return [...list].sort((a, b) => (personSort === 'newest' ? y(b) - y(a) : y(a) - y(b)));
   }, [person, unseenOnly, watchedStatus, personSort, creditImdb]);
 
+  // Bumped when a title is hidden or brought back, so "Hidden from
+  // suggestions" under the For you rows shows the household's list as it is.
+  const [hiddenKey, setHiddenKey] = useState(0);
   const handleMarkNotInterested = useCallback(async (item: PosterCardItem) => {
     // Out of the rows at once, rather than refetching and reshuffling them all.
-    setRecRows((prev) => prev.map((row) => ({ ...row, items: row.items.filter((i) => i.id !== item.id) })));
-    setHouseholdPicks((prev) => (prev ? { ...prev, items: prev.items.filter((i) => i.id !== item.id) } : prev));
+    // Where it was is kept, so Undo puts it back in the same place.
+    const recSpots = new Map<number, { at: number; it: DiscoverItem }>();
+    let pickSpot: { at: number; it: DiscoverItem } | null = null;
+    setRecRows((prev) => prev.map((row, ri) => {
+      const at = row.items.findIndex((i) => i.id === item.id);
+      if (at < 0) return row;
+      recSpots.set(ri, { at, it: row.items[at] });
+      return { ...row, items: row.items.filter((i) => i.id !== item.id) };
+    }));
+    setHouseholdPicks((prev) => {
+      if (!prev) return prev;
+      const at = prev.items.findIndex((i) => i.id === item.id);
+      if (at < 0) return prev;
+      pickSpot = { at, it: prev.items[at] };
+      return { ...prev, items: prev.items.filter((i) => i.id !== item.id) };
+    });
+    const putBack = () => {
+      setRecRows((prev) => prev.map((row, ri) => {
+        const spot = recSpots.get(ri);
+        if (!spot || row.items.some((i) => i.id === item.id)) return row;
+        const items = [...row.items];
+        items.splice(Math.min(spot.at, items.length), 0, spot.it);
+        return { ...row, items };
+      }));
+      setHouseholdPicks((prev) => {
+        const spot = pickSpot;
+        if (!prev || !spot || prev.items.some((i) => i.id === item.id)) return prev;
+        const items = [...prev.items];
+        items.splice(Math.min(spot.at, items.length), 0, spot.it);
+        return { ...prev, items };
+      });
+    };
     try {
-      await api.markNotInterested(item.id, item.type);
-      toast.success(`Won't recommend "${item.name}" again`);
+      await api.markNotInterested(item.id, item.type, item.name, item.poster);
+      setHiddenKey((k) => k + 1);
+      toast.success(`Won't recommend "${item.name}" again`, {
+        line: 'Hidden for the whole household.',
+        duration: 8000,
+        actions: [{
+          label: 'Undo',
+          onClick: () => {
+            putBack();
+            api.unmarkNotInterested(item.id)
+              .then(() => setHiddenKey((k) => k + 1))
+              .catch((e) => toast.error(e instanceof Error ? e.message : `Couldn’t bring back "${item.name}"`));
+          },
+        }],
+      });
     } catch (e) {
+      putBack();
       toast.error(e instanceof Error ? e.message : 'Failed to update');
     }
   }, []);
@@ -1404,6 +1452,7 @@ export default function DiscoverPage() {
                   </p>
                 </div>
               )}
+              {recsLoaded && <HiddenSuggestions refreshKey={hiddenKey} tv={isTV} />}
             </section>
           )}
 

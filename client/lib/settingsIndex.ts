@@ -45,6 +45,9 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   S('Update available notifications', 'Notifications', 'release version new'),
   S('Recovery Kit reminders', 'Notifications', 'disaster recovery stale'),
   S('Monthly poster mosaic', 'Notifications', 'recap collage'),
+  S('Year in Review', 'Notifications', 'wrapped yearly recap january share'),
+  S('Catalog update problems', 'Notifications', 'catalog refresh failed held back stale'),
+  S('Screen crash reports', 'Notifications', 'crash error broken page report'),
   S('Digest mode', 'Notifications', 'summary batch daily weekly digest frequency'),
   // SlickTrax
   S('Watchlist', 'SlickTrax', 'bookmark save later'),

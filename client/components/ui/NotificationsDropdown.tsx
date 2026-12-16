@@ -17,6 +17,7 @@ import { useTVModal } from '@/components/tv/useTVModal';
 import { usePageDesign } from '@/lib/arrange';
 import { NotificationsPanelV2 } from '@/components/v2/NotificationsV2';
 import { MembershipBellActions, parseMembership } from '@/components/ui/MembershipBellActions';
+import { BellFixAction } from '@/components/ui/BellFixAction';
 import { fxOn } from '@/lib/effects';
 import { Glide } from '@/components/ui/Glide';
 import { foldBellRows, type FoldEntry } from '@/lib/bellFold';
@@ -30,7 +31,7 @@ import { armSound, playSound } from '@/lib/notifySound';
 
 interface NotificationItem {
   id: string;
-  type: 'activity' | 'invite' | 'task' | 'user' | 'request' | 'episode' | 'addon' | 'sync' | 'vault' | 'mismatch' | 'update' | 'announcement' | 'device' | 'recap';
+  type: 'activity' | 'invite' | 'task' | 'user' | 'request' | 'episode' | 'addon' | 'sync' | 'vault' | 'mismatch' | 'update' | 'announcement' | 'device' | 'recap' | 'automation' | 'catalog';
   title: string;
   message: string;
   timestamp: Date;
@@ -483,7 +484,8 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
           read: n.read || readIds.has(id),
           poster: n.poster || undefined,
           // `membership`: a membership row's buttons (Add 30 days, Bring back).
-          data: { url: n.url, membership: parseMembership(n.data) },
+          // `fix`: the row's one fix (Sync again, Check again, Retry).
+          data: { url: n.url, membership: parseMembership(n.data), fix: n.fix || undefined, storedId: n.id },
         });
       });
 
@@ -723,6 +725,7 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
       case 'invite':
         return <EnvelopeIcon className="w-4 h-4" />;
       case 'task':
+      case 'automation':
         return <CheckCircleIcon className="w-4 h-4" />;
       case 'user':
         return <UsersIcon className="w-4 h-4" />;
@@ -733,6 +736,7 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
       case 'addon':
         return <PuzzlePieceIcon className="w-4 h-4" />;
       case 'sync':
+      case 'catalog':
         return <ArrowPathIcon className="w-4 h-4" />;
       case 'vault':
         return <LockClosedIcon className="w-4 h-4" />;
@@ -913,6 +917,9 @@ export function NotificationsDropdown({ activities = [], inviteHistory = [], tas
                                 <p className="text-xs text-muted mt-0.5 line-clamp-2 break-words">{notification.message}</p>
                                 {notification.data?.membership && (
                                   <MembershipBellActions rowId={notification.id} data={notification.data.membership} v2={false} inline={isTV} />
+                                )}
+                                {notification.data?.fix && (
+                                  <BellFixAction rowId={notification.id} storedId={notification.data.storedId} fix={notification.data.fix} v2={false} />
                                 )}
                                 <p className="text-xs text-subtle mt-1">{formatNotificationTime(notification.timestamp)}</p>
                               </div>

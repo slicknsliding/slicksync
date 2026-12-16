@@ -684,6 +684,7 @@ export default function InvitationDetailPage() {
               autoApprove: invitation.autoApprove === true,
               expiresAt: invitation.expiresAt || undefined,
               jellyfinServerKey: (invitation as { jellyfinServerKey?: string | null }).jellyfinServerKey || null,
+              welcomeLine: invitation.welcomeLine || null,
             }}
             groups={groups}
             onClose={() => setEditOpen(false)}

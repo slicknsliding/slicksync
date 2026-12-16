@@ -2194,10 +2194,45 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
         orderBy: { createdAt: 'desc' },
         take: 100,
       })
-      res.json(notifications)
+      // `fix`: the one button a row can carry (Sync again, Check again,
+      // Retry) - see utils/bellFixes.js.
+      const { fixButton } = require('../utils/bellFixes')
+      const isPublic = INSTANCE_TYPE === 'public'
+      res.json(notifications.map((n) => ({ ...n, fix: fixButton(n, { isPublic }) })))
     } catch (error) {
       console.error('Error fetching notifications:', error)
       res.status(500).json({ error: 'Failed to fetch notifications' })
+    }
+  })
+
+  // POST /users/notifications/:id/fix - runs the row's own fix (worked out
+  // from the stored row, never from the request). { ok, line }: the row is
+  // gone when it worked, and says why when it didn't.
+  const fixRuns = new Map() // accountId -> [timestamps]
+  router.post('/notifications/:id/fix', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
+      const now = Date.now()
+      const recent = (fixRuns.get(accountId) || []).filter((t) => now - t < 60 * 1000)
+      if (recent.length >= 10) {
+        fixRuns.set(accountId, recent)
+        res.set('Retry-After', '30')
+        return res.status(429).json({ error: 'Too many at once - wait a moment and try again' })
+      }
+      recent.push(now)
+      fixRuns.set(accountId, recent)
+      const row = await prisma.notification.findFirst({ where: { id: req.params.id, accountId } })
+      if (!row) return res.status(404).json({ error: 'That notification is gone' })
+      const { runFix } = require('../utils/bellFixes')
+      // No live nudge here: the bell that pressed it shows the result line
+      // for a moment, then refetches itself; other devices catch up on their
+      // own next look.
+      const result = await runFix(prisma, accountId, row, { isPublic: INSTANCE_TYPE === 'public' })
+      res.json(result)
+    } catch (error) {
+      console.error('Error running a bell fix:', error)
+      res.status(500).json({ error: 'That did not work. Try again in a moment.' })
     }
   })
 
@@ -3753,6 +3788,8 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       ])
       await require('../utils/jellyfinProfiles').forgetPersonHousehold(prisma, id)
       await require('../utils/watchTogether').removeUserFromPacts(prisma, getAccountId(req), id)
+      // A rule pointing at this person is marked "Needs a fix" straight away.
+      require('../utils/automation/health').checkRuleReferences(prisma, getAccountId(req)).catch(() => {})
 
       res.json({ message: 'User deleted successfully' });
     } catch (error) {

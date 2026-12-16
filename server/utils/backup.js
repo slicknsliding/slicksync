@@ -64,6 +64,8 @@ async function notifyBackupProblem(prisma, title, message) {
       body: message,
       icon: '/android-chrome-192x192.png',
       url: '/tasks',
+      // The bell row gets a Retry button (utils/bellFixes.js).
+      bellData: { fix: require('./bellFixes').BACKUP_FIX },
     })
     if (handled === 'digest') return // queued for the digest, which posts to Discord too
 

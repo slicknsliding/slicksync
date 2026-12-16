@@ -1515,6 +1515,7 @@ class ApiClient {
     // Backend treats null/undefined as unlimited (0)
     const payload: any = {
       name: data.name || null,
+      welcomeLine: data.welcomeLine || null,
       groupName: data.groupName || null,
       // Explicitly send null for unlimited (backend treats null as 0 = unlimited)
       maxUses: data.maxUses ?? null,
@@ -1537,6 +1538,7 @@ class ApiClient {
     // Use null instead of undefined so JSON.stringify includes the key
     const payload: any = {};
     if (data.name !== undefined) payload.name = data.name || null;
+    if (data.welcomeLine !== undefined) payload.welcomeLine = data.welcomeLine || null;
     if (data.groupName !== undefined) payload.groupName = data.groupName || null;
     // Explicitly send null for unlimited (backend treats null as 0 = unlimited)
     if (data.maxUses !== undefined) payload.maxUses = data.maxUses ?? null;
@@ -1939,6 +1941,12 @@ class ApiClient {
   // read state so the bell is consistent across devices.
   async getNotifications(days = 14) {
     return this.fetch<StoredNotification[]>(`/users/notifications?days=${days}`);
+  }
+
+  // Runs a bell row's own fix (Sync again, Check again, Retry). The server
+  // works out the fix from the stored row; the row is gone when it worked.
+  async runNotificationFix(id: string) {
+    return this.fetch<{ ok: boolean; line: string }>(`/users/notifications/${encodeURIComponent(id)}/fix`, { method: 'POST' });
   }
 
   // Mark notifications read - specific ids, or all when omitted.
@@ -3780,6 +3788,11 @@ class ApiClient {
     return this.fetch<HealthStatus>('/health');
   }
 
+  // Metrics > Health, "Screen crashes": pages that broke, newest first.
+  async getScreenCrashes() {
+    return this.fetch<{ crashes: ScreenCrash[] }>('/health/crashes');
+  }
+
   // Hides a known, accepted failure from the Health page's Attention list
   // and its notifications - for something like an indexer that blocks this
   // server's IP, where the admin doesn't want repeated pinging about it.
@@ -3870,10 +3883,23 @@ class ApiClient {
       return { items: [], hasRealSignal: false };
     }
   }
-  async markNotInterested(itemId: string, itemType: 'movie' | 'series') {
+  async markNotInterested(itemId: string, itemType: 'movie' | 'series', itemName?: string, poster?: string | null) {
     return this.fetch<{ success: boolean }>('/discover/not-interested', {
       method: 'POST',
-      body: JSON.stringify({ itemId, itemType }),
+      body: JSON.stringify({ itemId, itemType, itemName, poster: poster || undefined }),
+    });
+  }
+
+  // What the household hid from suggestions (For you's "Hidden from suggestions").
+  async getNotInterested() {
+    return this.fetch<{ items: HiddenSuggestion[] }>('/discover/not-interested');
+  }
+
+  // Undo / Bring back: the title can be suggested again, for everyone here.
+  async unmarkNotInterested(itemId: string) {
+    return this.fetch<{ success: boolean; removed: boolean }>('/discover/not-interested/remove', {
+      method: 'POST',
+      body: JSON.stringify({ itemId }),
     });
   }
 
@@ -4944,6 +4970,7 @@ export interface Invitation {
   id: string;
   // Backend currently returns inviteCode + various legacy fields; keep this flexible
   name?: string;
+  welcomeLine?: string | null;
   code?: string; // legacy field (old UI)
   inviteCode?: string; // canonical backend field
   groupId?: string;
@@ -4962,8 +4989,28 @@ export interface Invitation {
   requests?: InviteRequest[];
 }
 
+/** A page that broke for someone: only these facts are kept. */
+export interface ScreenCrash {
+  id: string;
+  kind: string;
+  page: string;
+  /** "Users" for /users/[id]. */
+  pageName: string;
+  version: string;
+  /** Browser families, most reports first. */
+  browsers: { name: string; count: number }[];
+  people: number;
+  /** Counting stops at 100. */
+  peopleCapped: boolean;
+  count: number;
+  firstSeen: string;
+  lastSeen: string;
+}
+
 export interface CreateInvitationData {
   name?: string;
+  /** Quoted on the joining page's "You're in" card; plain text, 200 characters at most. */
+  welcomeLine?: string | null;
   groupId?: string;
   groupName?: string;
   maxUses?: number;
@@ -5065,6 +5112,12 @@ export interface SyncSettings {
   notifyOnBackup?: boolean;
   notifyOnProxyHealth?: boolean;
   notifyOnConnectionHealth?: boolean;
+  /** On by default: the Jan 1 notice that last year's Year in Review is ready. */
+  notifyOnYearInReview?: boolean;
+  /** On by default: a catalog that refreshes itself can't update or was held back. */
+  notifyOnCatalogProblems?: boolean;
+  /** On by default: keep screen crash reports, and say when one hits more than one person. */
+  notifyOnCrashReports?: boolean;
   notifyOnMembership?: boolean;
   notifyOnUpdateAvailable?: boolean;
   /** Opt-in nudge when the Disaster Recovery Kit is stale/missing while the
@@ -5309,6 +5362,8 @@ export interface CustomList {
   /** Set when this catalog is a Smart Catalog - the stored criteria it re-evaluates. */
   smartRuleJson?: string | null;
   lastAutoRefreshAt: string | null;
+  /** The last unattended refresh was held back or failed (owner only); null while it works. */
+  refreshProblem?: CatalogRefreshProblem | null;
   pinned: boolean;
   // Owner-set opt-in - visible (read-only) to every other account on this
   // instance when true. isOwner is computed server-side per viewer, not
@@ -5416,8 +5471,24 @@ export interface AutomationRule {
   actions: AutomationActionConfig[];
   lastRunAt: string | null;
   runCount: number;
+  /** Broken (with why), or working again within the last day; null while it works. */
+  health?: AutomationRuleHealth | null;
   createdAt: string;
   updatedAt: string;
+}
+export type AutomationRuleHealth =
+  | { state: 'broken'; since: string; reason: string; failures: number; lastFailAt: string }
+  | { state: 'recovered'; recoveredAt: string; failures: number; lastFailAt: string };
+export interface CatalogRefreshProblem {
+  kind: 'held' | 'failed';
+  /** For the card: "Held back, review it", "Can't update: TMDb key". */
+  short: string;
+  /** A sentence: why, and what to do. */
+  body: string;
+  /** Held back: titles kept, and titles the source offered. */
+  from?: number;
+  to?: number;
+  since: string;
 }
 export interface AutomationActionResult {
   type: string;
@@ -5857,14 +5928,30 @@ export interface LiveTvSource {
   checkedAt: string | null;
 }
 
+export interface HiddenSuggestion {
+  itemId: string;
+  itemType: 'movie' | 'series';
+  itemName: string | null;
+  poster: string | null;
+  createdAt: string;
+}
+
+export interface BellFix {
+  kind: 'sync' | 'key' | 'backup';
+  /** "Sync again", "Check again", "Retry". */
+  label: string;
+}
+
 export interface StoredNotification {
   id: string;
-  type: 'activity' | 'sync' | 'invite' | 'vault' | 'task' | 'mismatch' | 'recap' | 'user';
+  type: 'activity' | 'sync' | 'invite' | 'vault' | 'task' | 'mismatch' | 'recap' | 'user' | 'automation' | 'catalog';
   title: string;
   body: string;
   poster: string | null;
   url: string | null;
   data: string | null;
+  /** The one fix this row offers in the bell, if any. */
+  fix?: BellFix | null;
   read: boolean;
   readAt: string | null;
   createdAt: string;

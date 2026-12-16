@@ -100,9 +100,11 @@ type UsersProps = {
   chart: ReactNode;
   tasteProfiles: TasteProfile[];
   tasteOverlap: TasteOverlapPair[];
+  /** From ?year= (the January notice): the recap opens on that year. */
+  reviewYear?: number | null;
 };
 
-export function MetricsUsersV2({ arrange, isLoading, periodMeta, periodLabel, totalMinutes, trend, watchingNow, avgMinutes, bestStreak, members, chart, tasteProfiles, tasteOverlap }: UsersProps) {
+export function MetricsUsersV2({ arrange, isLoading, periodMeta, periodLabel, totalMinutes, trend, watchingNow, avgMinutes, bestStreak, members, chart, tasteProfiles, tasteOverlap, reviewYear = null }: UsersProps) {
   const top = Math.max(1, ...members.map((m) => m.watchTime));
   const avatar = (u: { id: string; username: string; email?: string; avatarUrl?: string | null; useGravatar?: boolean }, size: 'xs' | 'sm' | 'md' = 'sm') => (
     <UserAvatar userId={u.id} name={u.username} email={u.email} src={u.useGravatar ? undefined : (u.avatarUrl ?? undefined)} useGravatar={u.useGravatar} size={size} className="shrink-0" />
@@ -159,7 +161,7 @@ export function MetricsUsersV2({ arrange, isLoading, periodMeta, periodLabel, to
           case 'recap':
             return (
               <ArrangeSection key={id} arrange={arrange} id={id} title="Recap" meta="the year in one card">
-                <YearInReviewCard />
+                <YearInReviewCard initialYear={reviewYear ?? undefined} focus={reviewYear !== null} />
               </ArrangeSection>
             );
           case 'taste':
@@ -469,12 +471,14 @@ export type MetricsHealthPart = {
   body?: ReactNode;
 };
 
-export function MetricsHealthV2({ health, parts, refreshing, onRefresh, timeAgo, extra }: {
+export function MetricsHealthV2({ health, parts, refreshing, onRefresh, timeAgo, crashes, extra }: {
   health: HealthStatus;
   parts: MetricsHealthPart[];
   refreshing: boolean;
   onRefresh: () => void;
   timeAgo: (iso: string | null) => string;
+  /** Under Incidents: pages that broke for someone. */
+  crashes?: ReactNode;
   /** Under everything else (the database size). */
   extra?: ReactNode;
 }) {
@@ -528,6 +532,8 @@ export function MetricsHealthV2({ health, parts, refreshing, onRefresh, timeAgo,
           </div>
         </section>
       )}
+
+      {crashes}
 
       {health.mismatchCount > 0 && (
         <V2Box>

@@ -44,6 +44,28 @@ async function tellGroupMissing(prisma, accountId, { username, userId, groupName
 // none: no group, Sync on join off, a group with no addons, a Jellyfin sign-in,
 // or a sync that failed. Read back from the sync history, so the join page
 // only says the addons arrived when they did.
+// The app a person joined with, for the joining page's "Next, in <app>" line:
+// 'stremio' | 'nuvio' | 'jellyfin' | 'aiostreams', or null when there is no
+// step to name (an AIOMetadata sign-in).
+function joinedAppOf(request) {
+  const kind = request?.providerType || 'stremio'
+  if (kind === 'nuvio') return 'nuvio'
+  if (kind === 'jellyfin') {
+    const server = request?.jellyfinServerKind || 'jellyfin'
+    return server === 'aiostreams' ? 'aiostreams' : server === 'jellyfin' ? 'jellyfin' : null
+  }
+  return kind === 'stremio' ? 'stremio' : null
+}
+
+// An invitation's welcome line: plain text on one line, 200 characters at most.
+const WELCOME_LINE_MAX = 200
+function cleanWelcomeLine(value) {
+  if (typeof value !== 'string') return null
+  const plain = Array.from(value, (ch) => { const c = ch.codePointAt(0); return c < 32 || c === 127 ? ' ' : ch }).join('')
+  const line = plain.replace(/\s+/g, ' ').trim()
+  return line ? Array.from(line).slice(0, WELCOME_LINE_MAX).join('') : null
+}
+
 async function addonsSentTo(prisma, request) {
   try {
     if (request?.status !== 'completed' || !prisma?.syncLog) return null
@@ -446,7 +468,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
       const accountId = getAccountId(req)
       if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
 
-      const { name, maxUses, expiresAt, groupName, syncOnJoin, autoApprove, membershipDurationDays } = req.body
+      const { name, maxUses, expiresAt, groupName, syncOnJoin, autoApprove, membershipDurationDays, welcomeLine } = req.body
 
       // make sure code is unique
       let inviteCode
@@ -490,7 +512,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
           membershipDurationDays: parsedMembershipDuration,
           isActive: true,
           syncOnJoin: syncOnJoin === true,
-          autoApprove: autoApprove === true
+          autoApprove: autoApprove === true,
+          welcomeLine: cleanWelcomeLine(welcomeLine)
         }
       })
 
@@ -611,6 +634,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
 
       const updateData = {}
       if (name !== undefined) updateData.name = name || null
+      if (req.body.welcomeLine !== undefined) updateData.welcomeLine = cleanWelcomeLine(req.body.welcomeLine)
       if (groupName !== undefined) updateData.groupName = groupName || null
       if (syncOnJoin !== undefined) updateData.syncOnJoin = syncOnJoin === true
       if (autoApprove !== undefined) updateData.autoApprove = autoApprove === true
@@ -955,6 +979,8 @@ async function getStremioUserInfo(authKey, username, email) {
 module.exports.generateInviteCode = generateInviteCode
 module.exports.INVITE_CODE_ALPHABET = INVITE_CODE_ALPHABET
 module.exports.INVITE_CODE_LENGTH = INVITE_CODE_LENGTH
+module.exports.joinedAppOf = joinedAppOf
+module.exports.cleanWelcomeLine = cleanWelcomeLine
 
 // Public invite routes (no auth required)
 // These routes are mounted at /invite/:inviteCode/*
@@ -1510,7 +1536,13 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
 
       // The stored sign-in stays on the server.
       const { jellyfinToken: _token, stremioAuthKey: _key, nuvioRefreshToken: _refresh, ...safeRequest } = shown
-      res.json({ ...safeRequest, addonsIn: await addonsSentTo(prisma, shown) })
+      const inNow = shown.status === 'completed'
+      res.json({
+        ...safeRequest,
+        addonsIn: await addonsSentTo(prisma, shown),
+        joinedWith: inNow ? joinedAppOf(shown) : null,
+        welcomeLine: inNow ? invitation.welcomeLine || null : null,
+      })
     } catch (error) {
       await discardMade()
       console.error('Error submitting invite request:', error)
@@ -1565,6 +1597,10 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
         createdAt: request.createdAt,
         // 'stremio' or 'nuvio' once joining put addons there, else null.
         addonsIn: await addonsSentTo(prisma, request),
+        // Once they are in: the app they joined with, and the invitation's
+        // welcome line, for the "You're in" card.
+        joinedWith: request.status === 'completed' ? joinedAppOf(request) : null,
+        welcomeLine: request.status === 'completed' ? request.invitation.welcomeLine || null : null,
       })
     } catch (error) {
       console.error('Error checking request status:', error)

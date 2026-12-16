@@ -725,16 +725,46 @@ module.exports = ({ prisma, getAccountId, decrypt } = {}) => {
     try {
       if (!prisma || !getAccountId) return res.status(503).json({ error: 'Not available' })
       const accountId = getAccountId(req) || 'default'
-      const { itemId, itemType } = req.body || {}
+      const { itemId, itemType, itemName, poster } = req.body || {}
       if (!itemId || (itemType !== 'movie' && itemType !== 'series')) {
         return res.status(400).json({ error: 'itemId and itemType (movie|series) are required' })
       }
       const { markNotInterested } = require('../utils/notInterested')
-      await markNotInterested(prisma, accountId, itemId, itemType)
+      await markNotInterested(prisma, accountId, itemId, itemType, itemName, poster)
       res.json({ success: true })
     } catch (error) {
       console.error('Error marking not interested:', error)
       res.status(500).json({ error: 'Failed to save feedback' })
+    }
+  })
+
+  // GET /api/discover/not-interested - what the household hid, for the
+  // "Hidden from suggestions" fold on For you.
+  router.get('/not-interested', async (req, res) => {
+    try {
+      if (!prisma || !getAccountId) return res.status(503).json({ error: 'Not available' })
+      const accountId = getAccountId(req) || 'default'
+      const { listNotInterested } = require('../utils/notInterested')
+      res.json({ items: await listNotInterested(prisma, accountId) })
+    } catch (error) {
+      console.error('Error listing hidden titles:', error)
+      res.status(500).json({ error: 'Failed to load hidden titles' })
+    }
+  })
+
+  // POST /api/discover/not-interested/remove { itemId } - Undo and Bring
+  // back: the title can be suggested again, for everyone here.
+  router.post('/not-interested/remove', async (req, res) => {
+    try {
+      if (!prisma || !getAccountId) return res.status(503).json({ error: 'Not available' })
+      const accountId = getAccountId(req) || 'default'
+      const itemId = typeof req.body?.itemId === 'string' ? req.body.itemId : ''
+      if (!itemId) return res.status(400).json({ error: 'itemId is required' })
+      const { unmarkNotInterested } = require('../utils/notInterested')
+      res.json({ success: true, removed: await unmarkNotInterested(prisma, accountId, itemId) })
+    } catch (error) {
+      console.error('Error bringing a title back:', error)
+      res.status(500).json({ error: 'Failed to bring it back' })
     }
   })
 

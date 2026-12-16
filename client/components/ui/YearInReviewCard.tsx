@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Card } from './Card';
 import { Button } from './Button';
 import { MediaDetailModal } from './MediaDetailModal';
@@ -57,10 +57,21 @@ function TitleStrip({ titles, onOpen, badge }: {
   );
 }
 
-export function YearInReviewCard() {
+// initialYear: the year to open on (the January notice links to last year).
+// focus: scroll the card into view once it has loaded.
+export function YearInReviewCard({ initialYear, focus = false }: { initialYear?: number; focus?: boolean } = {}) {
   const now = new Date();
   const thisYear = now.getFullYear();
-  const [year, setYear] = useState(thisYear);
+  const [year, setYear] = useState(initialYear ?? thisYear);
+  // A year that arrives after the first render (read from the address on
+  // mount) still picks it - adjusted during render, not in an effect.
+  const [seenInitial, setSeenInitial] = useState(initialYear);
+  if (initialYear !== seenInitial) {
+    setSeenInitial(initialYear);
+    if (initialYear) setYear(initialYear);
+  }
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
   const [data, setData] = useState<YearInReview | null>(null);
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<YearInReviewTitle | null>(null);
@@ -87,11 +98,17 @@ export function YearInReviewCard() {
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => { load(year); }, [year, load]);
+  useEffect(() => {
+    if (!focus || loading || focused.current) return;
+    focused.current = true;
+    rootRef.current?.scrollIntoView({ block: 'start' });
+  }, [focus, loading]);
 
   const years = [thisYear, thisYear - 1, thisYear - 2];
   const maxMonth = data ? Math.max(1, ...data.byMonth) : 1;
 
   return (
+    <div ref={rootRef} className="scroll-mt-24">
     <Card padding="lg" className="mb-6">
       <div className="flex items-center gap-2 mb-4">
         <SparklesIcon className="w-5 h-5 text-primary" />
@@ -215,5 +232,6 @@ export function YearInReviewCard() {
         />
       )}
     </Card>
+    </div>
   );
 }

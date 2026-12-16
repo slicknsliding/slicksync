@@ -94,6 +94,8 @@ async function persistBellNotification(prisma, accountId, typeKey, payload) {
     body: payload.body,
     poster,
     url: payload.url || null,
+    // A row the bell can fix in place (bellFixes.js) carries a marker.
+    data: payload.bellData ? JSON.stringify(payload.bellData) : null,
   })
 }
 

@@ -172,10 +172,13 @@ app.use(compression({
 // large config imports need - is only ever spent on someone signed in.
 const smallJson = express.json({ limit: '1mb' });
 const largeJson = express.json({ limit: '10mb' });
+// A screen crash report is four short words (routes/crashReports.js).
+const tinyJson = express.json({ limit: '2kb' });
 // A person's own history file comes in through their portal, with no session.
 const LARGE_PORTAL_BODY = /^\/api\/public-library\/history-import(\/|$)/;
 app.use((req, res, next) => {
   if (!pathIsAllowlisted(req.path)) return next();
+  if (req.path === '/api/crash-report') return tinyJson(req, res, next);
   return (LARGE_PORTAL_BODY.test(req.path) ? largeJson : smallJson)(req, res, next);
 });
 
@@ -334,6 +337,17 @@ const publicStatsLimiter = rateLimit({
   message: 'Too many requests, please slow down.',
 });
 app.use('/api/users/public-stats', publicStatsLimiter);
+
+// Screen crash reports come from anyone who can reach the app, signed in or
+// not, so one address gets a few every ten minutes. A page breaking sends one.
+const crashReportLimiter = rateLimit({
+  windowMs: 10 * 60000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many reports from this address.' },
+});
+app.use('/api/crash-report', crashReportLimiter);
 
 // Invitation links (/invite/...) are opened by people with no account yet, so
 // nothing else throttles them: no login to count against, and they sit outside
@@ -529,6 +543,7 @@ app.use('/api/discover', discoverRouter({ prisma, getAccountId, decrypt }));
 app.use('/api/lists', listsRouter({ prisma, getAccountId, decrypt }));
 app.use('/api/federation', require('./routes/federation')({ prisma }));
 app.use('/api/health', healthRouter({ prisma, getAccountId, INSTANCE_TYPE }));
+app.use('/api/crash-report', require('./routes/crashReports')({ prisma, INSTANCE_TYPE, DEFAULT_ACCOUNT_ID, JWT_SECRET, parseCookies, cookieName, extractBearerToken, verifyAccountToken }));
 app.use('/api/superadmin', require('./routes/superadmin')({ prisma, JWT_SECRET, isProdEnv, cookieName, parseCookies }));
 app.use('/api/poster', postersRouter({ prisma, getAccountId }));
 // Resize/cache proxy for plain external poster/backdrop URLs - see the

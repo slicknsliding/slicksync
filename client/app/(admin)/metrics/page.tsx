@@ -23,6 +23,7 @@ import {
   BingeWatchesSection,
 } from '@/components/admin';
 import { DbStorageCard } from '@/components/admin/DbStorageCard';
+import { ScreenCrashesCard, ScreenCrashesV2 } from '@/components/metrics/ScreenCrashes';
 import {
   ChartBarIcon,
   ClockIcon,
@@ -394,6 +395,8 @@ export default function MetricsPage() {
   // The yearly recap opens on request. It is a once-a-year read, and it
   // used to occupy the top of a page opened weekly.
   const [yearInReviewOpen, setYearInReviewOpen] = useState(false);
+  // ?year=2026 (the January notice): open the recap on that year.
+  const [reviewYear, setReviewYear] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<'users' | 'content' | 'admin' | 'health'>('users');
   // Deep-link support (?tab=health) so a notification tap can land directly
   // on this tab instead of always the default - read once on mount via
@@ -403,6 +406,12 @@ export default function MetricsPage() {
     const tab = new URLSearchParams(window.location.search).get('tab');
     if (tab === 'users' || tab === 'content' || tab === 'admin' || tab === 'health') {
       setViewMode(tab);
+    }
+    const year = Number(new URLSearchParams(window.location.search).get('year'));
+    if (Number.isInteger(year) && year >= 2000 && year <= new Date().getFullYear()) {
+      setReviewYear(year);
+      setYearInReviewOpen(true);
+      setViewMode('users');
     }
   }, []);
   const [metricsData, setMetricsData] = useState<MetricsData | null>(null);
@@ -566,7 +575,7 @@ export default function MetricsPage() {
   // Each tab's panels in this account's own arrangement (lib/arrange.tsx).
   // Panels that only show when there's data join the list only then.
   // v2 keeps the taste panels and the recap folded until they are wanted.
-  const metricsUsersArrange = usePageArrangement('metrics-users', ['hero', 'members', 'recap', ...(tasteProfiles.length > 0 ? ['taste'] : []), ...(tasteOverlap.length > 0 ? ['overlap'] : [])], { defaultFolded: v2 ? ['taste', 'overlap', 'recap'] : [], widths: v2 });
+  const metricsUsersArrange = usePageArrangement('metrics-users', ['hero', 'members', 'recap', ...(tasteProfiles.length > 0 ? ['taste'] : []), ...(tasteOverlap.length > 0 ? ['overlap'] : [])], { defaultFolded: v2 ? ['taste', 'overlap', 'recap'] : [], openNow: reviewYear !== null ? ['recap'] : [], widths: v2 });
   const metricsContentArrange = usePageArrangement('metrics-content', ['numbers', 'top', 'engagement'], { widths: v2 });
   const metricsAdminArrange = usePageArrangement('metrics-admin', ['numbers', ...(!!(metricsData?.userJoins?.byDay && metricsData.userJoins.byDay.length > 0) ? ['joins'] : []), 'lifecycle', 'health', 'addons'], { widths: v2 });
   const tabArrange = viewMode === 'users' ? metricsUsersArrange : viewMode === 'content' ? metricsContentArrange : viewMode === 'admin' ? metricsAdminArrange : null;
@@ -793,6 +802,7 @@ export default function MetricsPage() {
             chart={v2WatchChart}
             tasteProfiles={tasteProfiles}
             tasteOverlap={tasteOverlap}
+            reviewYear={reviewYear}
           />
         )}
         {!v2 && viewMode === 'users' && (
@@ -941,7 +951,7 @@ export default function MetricsPage() {
                           >
                             ← Hide year in review
                           </button>
-                          <YearInReviewCard />
+                          <YearInReviewCard initialYear={reviewYear ?? undefined} focus={reviewYear !== null} />
                         </div>
                       ) : (
                         <button
@@ -1529,6 +1539,7 @@ export default function MetricsPage() {
               refreshing={healthRefreshing}
               onRefresh={() => loadHealth(true)}
               timeAgo={healthTimeAgo}
+              crashes={<ScreenCrashesV2 refreshKey={healthData.checkedAt} timeAgo={healthTimeAgo} />}
               extra={<DbStorageCard />}
             />
           ) : (
@@ -1809,6 +1820,11 @@ export default function MetricsPage() {
                     </Card>
                     </div>
                   )}
+
+                  {/* Pages that broke for someone (ScreenCrashes.tsx). */}
+                  <div className="mb-4 break-inside-avoid-column">
+                    <ScreenCrashesCard refreshKey={healthData.checkedAt} timeAgo={healthTimeAgo} />
+                  </div>
                 </div>
 
                 {healthData.mismatchCount > 0 && (

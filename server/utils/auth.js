@@ -26,6 +26,10 @@ function pathIsAllowlisted(path) {
     // or not. The rest of /api/health is the admin Health page; the bare
     // '/api/health' is matched on its own, exactly, below.
     '/api/health/build',
+    // A page that broke reports itself, signed in or not (the sign-in page
+    // can break too). Only this one path; the list sits behind a session at
+    // /api/health/crashes. See routes/crashReports.js.
+    '/api/crash-report',
     '/api/auth/login',
     '/api/auth/register',
     '/api/auth/generate-uuid',
