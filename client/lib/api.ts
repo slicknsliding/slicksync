@@ -285,6 +285,14 @@ class ApiClient {
   }
 
   constructor() {
+    // A browser signed in before the "signed in here" note became a plain
+    // marker still holds the admin key under it; only its presence is read.
+    if (typeof window !== 'undefined') {
+      try {
+        const note = localStorage.getItem('slicksync-admin-token');
+        if (note && note !== '1') localStorage.setItem('slicksync-admin-token', '1');
+      } catch {}
+    }
     // Snapshot the last-known store whenever the tab goes to the
     // background - covers both plain navigation away and the PWA being
     // swiped closed, without paying a localStorage write per request.
@@ -541,7 +549,9 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ uuid: username, password }), // Backend expects 'uuid' for public login
     });
-    this.setToken(data.token);
+    // The session rides in the httpOnly cookies the answer set; a copy kept in
+    // storage would outrank them and be readable by any script on the page.
+    this.clearToken();
     return data;
   }
 
@@ -557,7 +567,8 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ uuid, password }),
     });
-    this.setToken(data.token);
+    // As in login: the cookies carry the session.
+    this.clearToken();
     return data;
   }
 

@@ -238,8 +238,27 @@ async function pruneNotifications(prisma) {
   const { count } = await prisma.notification.deleteMany({
     where: { read: true, createdAt: { lt: cutoff } },
   })
+  const capped = await capNotificationsPerAccount(prisma).catch((e) => { console.warn('[DbMaintenance] Notification cap failed:', e?.message); return 0 })
   if (onSqlite) saveSettings({ lastNotificationsPruneAt: new Date().toISOString() })
-  return { notificationsDeleted: count, days }
+  return { notificationsDeleted: count + capped, days }
+}
+
+// Unread notifications are kept whatever their age, so something that fires
+// all day (an automation rule can, up to 30 times a minute) could grow one
+// account's bell, and the database, without end. Past this many, an
+// account's oldest go first. Far more than anyone scrolls back through.
+const MAX_NOTIFICATIONS_PER_ACCOUNT = 5000
+async function capNotificationsPerAccount(prisma, max = MAX_NOTIFICATIONS_PER_ACCOUNT) {
+  const counts = await prisma.notification.groupBy({ by: ['accountId'], _count: { _all: true } })
+  let deleted = 0
+  for (const row of counts) {
+    if ((row._count?._all || 0) <= max) continue
+    const edge = await prisma.notification.findMany({ where: { accountId: row.accountId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: max, take: 1, select: { createdAt: true } })
+    if (!edge.length) continue
+    const { count } = await prisma.notification.deleteMany({ where: { accountId: row.accountId, createdAt: { lte: edge[0].createdAt } } })
+    deleted += count
+  }
+  return deleted
 }
 
 // Postgres: the one job this file does there. The last run is only kept in
@@ -342,5 +361,5 @@ function clearDbMaintenanceSchedule() {
 module.exports = {
   getSettings, saveSettings, runVacuum, runIntegrityCheck, pruneLogs, pruneNotifications,
   scheduleDbMaintenance, clearDbMaintenanceSchedule, getDbFilePath,
-  publicNotificationKeepDays, checkAndRun,
+  publicNotificationKeepDays, checkAndRun, capNotificationsPerAccount,
 }

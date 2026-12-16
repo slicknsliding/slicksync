@@ -85,6 +85,19 @@ function oneAtATime(key, fn) {
   return run
 }
 
+// /complete: takes the invitation's seat in the same queue approvals use,
+// after checking it is still usable. Returns null, or why it can't be used.
+function takeInviteSeat(prisma, invitationId) {
+  return oneAtATime(invitationId, async () => {
+    const inv = await prisma.invitation.findUnique({ where: { id: invitationId } })
+    if (!inv || !inv.isActive) return 'Invitation is not active'
+    if (inv.expiresAt && new Date(inv.expiresAt) < new Date()) return 'Invitation has expired'
+    if (inv.maxUses != null && inv.maxUses > 0 && inv.currentUses >= inv.maxUses) return 'Invitation has reached maximum uses'
+    await prisma.invitation.update({ where: { id: invitationId }, data: { currentUses: { increment: 1 } } })
+    return null
+  })
+}
+
 async function acceptInviteRequest(prisma, decrypt, args) {
   const found = await prisma.inviteRequest.findUnique({ where: { id: args.requestId }, include: { invitation: true } })
   if (!found) return { status: 404, body: { error: 'Request not found' } }
@@ -336,6 +349,10 @@ async function acceptInviteRequestNow(prisma, decrypt, { requestId, accountId, g
   }
 
   // LEGACY FLOW: No stremioAuthKey — just mark as accepted (user will do OAuth separately)
+  // Such a request takes its seat only at /complete, so it is never let in
+  // automatically: accepted without a seat, any number of them could be
+  // completed past the invitation's use limit. It waits for the admin.
+  if (auto) return { status: 409, body: { error: 'This request waits for the admin' } }
   const updatedRequest = await prisma.inviteRequest.update({
     where: { id: requestId },
     data: {
@@ -1871,7 +1888,11 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
         }
       }
 
-      const newUser = await prisma.user.create({
+      const seatRefused = await takeInviteSeat(prisma, invitation.id)
+      if (seatRefused) return res.status(400).json({ error: seatRefused })
+      let newUser
+      try {
+        newUser = await prisma.user.create({
         data: {
           accountId: invitation.accountId,
           email: email.trim().toLowerCase(),
@@ -1882,6 +1903,11 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
           inviteCode: invitation.inviteCode
         }
       })
+      } catch (createError) {
+        // Give the seat back: nobody joined.
+        await prisma.invitation.update({ where: { id: invitation.id }, data: { currentUses: { decrement: 1 } } }).catch(() => {})
+        throw createError
+      }
 
       try {
         const { emitAutomationEvent } = require('../utils/automation/engine')
@@ -1935,11 +1961,8 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
         }
       }
 
-      // bump the use count
-      const updatedInvitation = await prisma.invitation.update({
-        where: { id: invitation.id },
-        data: { currentUses: invitation.currentUses + 1 }
-      })
+      // The seat was taken before the person was added (takeInviteSeat).
+      const updatedInvitation = await prisma.invitation.findUnique({ where: { id: invitation.id } }) || invitation
 
       // mark request as completed
       await prisma.inviteRequest.update({

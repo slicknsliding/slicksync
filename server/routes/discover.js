@@ -237,7 +237,7 @@ module.exports = ({ prisma, getAccountId, decrypt } = {}) => {
       const scopedNamesById = new Map()
       if (scopedUserIds) {
         try {
-          const rows = await prisma.user.findMany({ where: { id: { in: scopedUserIds } }, select: { id: true, username: true, email: true } })
+          const rows = await prisma.user.findMany({ where: { id: { in: scopedUserIds }, accountId }, select: { id: true, username: true, email: true } })
           for (const u of rows) scopedNamesById.set(u.id, u.username || u.email || 'someone')
         } catch {}
       }

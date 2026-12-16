@@ -39,3 +39,11 @@ test('a slow body stops at the deadline', async () => {
   await assert.rejects(readBounded(response, { maxBytes: 1024 * 1024, timeoutMs: 200 }), { code: 'BODY_TIMEOUT' })
   assert.equal(state.cancelled, true)
 })
+
+test('readJsonBounded: JSON comes back; endless, oversized or non-JSON answers are null', async () => {
+  const { readJsonBounded } = require('../server/utils/boundedBody')
+  assert.deepEqual(await readJsonBounded(new Response(JSON.stringify({ ok: 1 }))), { ok: 1 })
+  const endless = new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(64 * 1024).fill(32)) } }))
+  assert.equal(await readJsonBounded(endless, { maxBytes: 256 * 1024 }), null)
+  assert.equal(await readJsonBounded(new Response('<html>')), null)
+})

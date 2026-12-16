@@ -32,6 +32,7 @@ function inMemory() {
         const row = db.invitations.find((i) => i.id === where.id)
         for (const [k, v] of Object.entries(data)) {
           if (v && typeof v === 'object' && 'increment' in v) row[k] += v.increment
+          else if (v && typeof v === 'object' && 'decrement' in v) row[k] -= v.decrement
           else row[k] = v
         }
         return { ...row }
@@ -226,4 +227,41 @@ test('two people joining at once on the last seat: only one gets in, the other w
   assert.equal(db.users.length, 1, 'one seat, one person')
   assert.equal(db.invitations[0].currentUses, 1)
   assert.ok(statuses.includes('completed'), `one is in: ${statuses}`)
+})
+
+// An old-style request names only an email (no sign-in); it takes its seat
+// when the person finishes joining (/complete). Let in right away, any number
+// of them could be finished past the use limit.
+const askByEmail = (call, code, name) => call('POST', `/invite/${code}/request`, { username: name, email: `${name}@example.com` })
+const finish = (call, code, name) => call('POST', `/invite/${code}/complete`, { username: name, email: `${name}@example.com`, authKey: name })
+
+test('a request with only an email waits for the admin, even with the switch on', async (t) => {
+  const { prisma, db } = inMemory()
+  const call = await serve(t, prisma)
+  const inv = (await call('POST', '/api/invitations', { autoApprove: true, maxUses: 1 })).body
+  for (const name of ['m1', 'm2', 'm3']) {
+    const res = await askByEmail(call, inv.inviteCode, name)
+    assert.equal(res.status, 200)
+    assert.equal(res.body.status, 'pending')
+  }
+  for (const name of ['m1', 'm2', 'm3']) assert.equal((await finish(call, inv.inviteCode, name)).status >= 400, true, `${name} cannot finish unapproved`)
+  assert.equal(db.users.length, 0)
+  assert.equal(db.invitations[0].currentUses, 0)
+})
+
+test('finishing an approved email-only request takes a seat, and a full link refuses the rest', async (t) => {
+  const { prisma, db } = inMemory()
+  const call = await serve(t, prisma)
+  const inv = (await call('POST', '/api/invitations', { maxUses: 1 })).body
+  for (const name of ['n1', 'n2']) {
+    const asked = await askByEmail(call, inv.inviteCode, name)
+    assert.equal((await call('POST', `/api/invitations/requests/${asked.body.id}/accept`, {})).body.status, 'accepted')
+  }
+  assert.equal(db.invitations[0].currentUses, 0, 'approving an email-only request takes no seat yet')
+  assert.ok((await finish(call, inv.inviteCode, 'n1')).status < 300)
+  const second = await finish(call, inv.inviteCode, 'n2')
+  assert.equal(second.status, 400)
+  assert.match(second.body.error, /maximum uses/)
+  assert.equal(db.users.length, 1)
+  assert.equal(db.invitations[0].currentUses, 1)
 })

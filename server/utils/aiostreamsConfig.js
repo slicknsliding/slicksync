@@ -113,7 +113,7 @@ async function readConfig({ serverUrl, account, password }) {
   } catch (e) {
     throw Object.assign(new Error(unreachableMessage(e)), { status: 502 })
   }
-  const body = await res.json().catch(() => null)
+  const body = await require('./boundedBody').readJsonBounded(res)
   if (!res.ok || !body?.success || !body?.data?.userData) {
     throw Object.assign(new Error(body?.error?.message || `AIOStreams answered ${res.status}`), { status: res.status })
   }

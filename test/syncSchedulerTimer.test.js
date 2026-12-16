@@ -57,3 +57,19 @@ test('public: a failed read of the accounts is retried', async (t) => {
   assert.equal(seeded, 1, 'tried again a minute later')
   clearSyncSchedule()
 })
+
+test('public: another account saving its sync settings does not push this one back', async (t) => {
+  const start = Date.parse('2027-03-01T12:00:00')
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: start })
+  const counter = { runs: 0, failSeed: 0 }
+  // Last ran 50 minutes ago, hourly: due 10 minutes from now.
+  const accounts = [{ id: 'keeps-place', sync: { enabled: true, frequency: '1h', lastRunAt: new Date(start - 50 * 60 * 1000).toISOString() } }]
+  const prisma = fakePrisma(counter, accounts)
+  const seed = () => scheduleSyncs(1, prisma, () => null, () => ({}), null, null, {}, 'public')
+  seed(); await flush()
+  // Someone else saves at 4 and 8 minutes; each save re-seeds every account.
+  for (let i = 0; i < 2; i++) { t.mock.timers.tick(4 * 60 * 1000); await flush(); seed(); await flush() }
+  t.mock.timers.tick(3 * 60 * 1000); await flush()
+  assert.equal(counter.runs, 1, 'ran at its own time, an hour after its last run')
+  clearSyncSchedule()
+})

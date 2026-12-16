@@ -5092,7 +5092,9 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
           throw fetchError
         }
         if (!resp.ok) return res.status(502).json({ message: `Addon returned ${resp.status}` })
-        data = await resp.json()
+        // A catalog page, capped: an addon that answers without end can't fill memory.
+        data = await require('../utils/boundedBody').readJsonBounded(resp, { maxBytes: 10 * 1024 * 1024, timeoutMs: 8000 })
+        if (!data) throw new Error('Addon returned an unreadable catalog')
       } finally {
         clearTimeout(timeout)
       }

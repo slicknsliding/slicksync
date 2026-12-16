@@ -69,7 +69,7 @@ async function request(url, { method = 'GET', body, headers } = {}) {
     const refused = /^(blocked host|unsupported protocol|invalid url|too many redirects)$/.test(e?.message || '')
     throw fail(refused ? 'AIOMetadata sent this server to an address it does not connect to' : `Could not reach AIOMetadata: ${e?.cause?.code || e?.message || 'network error'}`, 502)
   }
-  const data = await res.json().catch(() => null)
+  const data = await require('./boundedBody').readJsonBounded(res)
   if (!res.ok) throw Object.assign(fail(data?.error || `AIOMetadata answered ${res.status}`, res.status === 401 ? 409 : res.status >= 500 ? 502 : 400), { upstream: res.status })
   return data
 }
