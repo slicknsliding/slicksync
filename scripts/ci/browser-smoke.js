@@ -6,9 +6,11 @@
 //
 // Expects the backend on :4000 and the frontend on :3000 (see checks.yml).
 // Usage: node scripts/ci/browser-smoke.js [baseUrl]
+// BROWSER=webkit runs it in WebKit; Chromium by default.
 
 const path = require('path')
-const { chromium } = require(require.resolve('playwright', { paths: [path.join(__dirname, '..', '..', 'client')] }))
+const playwright = require(require.resolve('playwright', { paths: [path.join(__dirname, '..', '..', 'client')] }))
+const ENGINE = ['chromium', 'webkit'].includes(process.env.BROWSER) ? process.env.BROWSER : 'chromium'
 
 const BASE = process.argv[2] || 'http://127.0.0.1:3000'
 const PAGES = [
@@ -36,7 +38,7 @@ async function waitForServer(url, ms = 120000) {
 async function main() {
   await waitForServer(`${BASE}/api/health`)
   await waitForServer(`${BASE}/users`)
-  const browser = await chromium.launch()
+  const browser = await playwright[ENGINE].launch()
   const failures = []
   try {
     for (const size of SIZES) {
@@ -76,7 +78,7 @@ async function main() {
     console.error(`\n${failures.length} page(s) failed: ${failures.join(', ')}`)
     process.exit(1)
   }
-  console.log(`\nAll ${PAGES.length * SIZES.length} page opens passed.`)
+  console.log(`\nAll ${PAGES.length * SIZES.length} page opens passed (${ENGINE}).`)
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
