@@ -192,7 +192,7 @@ export function V2MoreMenu({ items, label = 'More', icon, small, menuLabel, focu
  * status in words with a short line of facts, and the buttons - the obvious
  * one first, everything else in ⋯.
  */
-export function V2DetailHead({ lead, title, pill, status, facts, actions, more, below, style }: {
+export function V2DetailHead({ lead, title, pill, status, facts, actions, more, notice, below, style }: {
   lead: ReactNode;
   title: ReactNode;
   pill?: ReactNode;
@@ -200,6 +200,9 @@ export function V2DetailHead({ lead, title, pill, status, facts, actions, more, 
   facts?: ReactNode;
   actions?: ReactNode;
   more?: V2MenuItem[];
+  /** A warning between the name and the buttons, full width; the buttons
+   *  move to the row under it. */
+  notice?: ReactNode;
   /** Anything under the header, full width (a banner, a warning). */
   below?: ReactNode;
   /** A wash of colour behind the header. */
@@ -220,6 +223,7 @@ export function V2DetailHead({ lead, title, pill, status, facts, actions, more, 
           </div>
         )}
       </div>
+      {notice && <div className="basis-full">{notice}</div>}
       {(actions || (more && more.length > 0)) && (
         <div className="v2-detail-actions">
           {actions}

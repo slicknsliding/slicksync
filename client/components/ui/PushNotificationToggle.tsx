@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { BellAlertIcon } from '@heroicons/react/24/outline';
 import { Button } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -8,6 +8,7 @@ import { setPushHint } from '@/lib/pushHint';
 import { toast } from '@/components/ui/Toast';
 import { PushBlockedLine, PushTestButton, PushTestLines, usePushTest } from '@/components/ui/PushTestLines';
 import { guessDeviceName } from '@/lib/pushDevices';
+import { PushAlertSetupPopup, markPushAlertsAsked, pushAlertsAsked, type PushAlertSetupProps } from '@/components/ui/PushAlertSetup';
 
 // Turns the browser's Push API subscription into a one-button toggle. Enabling
 // registers the service worker, asks for notification permission, subscribes
@@ -31,7 +32,14 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
   return out;
 }
 
-export function PushNotificationToggle() {
+/**
+ * `alerts`: the admin's Notifications switches. Given, the first time push is
+ * turned on on this device a popup asks what it should hear about
+ * (PushAlertSetup.tsx).
+ */
+export function PushNotificationToggle({ alerts }: { alerts?: PushAlertSetupProps } = {}) {
+  const buttonRef = useRef<HTMLSpanElement>(null);
+  const [askAlerts, setAskAlerts] = useState(false);
   const [supported, setSupported] = useState(false);
   const [serverEnabled, setServerEnabled] = useState<boolean | null>(null);
   const [subscribed, setSubscribed] = useState(false);
@@ -85,6 +93,10 @@ export function PushNotificationToggle() {
       setPushHint({ kind: 'admin', publicKey });
       setSubscribed(true);
       toast.success('Phone notifications enabled on this device');
+      if (alerts && !pushAlertsAsked()) {
+        markPushAlertsAsked();
+        setAskAlerts(true);
+      }
     } catch (e: any) {
       toast.error(e?.message || 'Failed to enable notifications');
     } finally {
@@ -122,6 +134,7 @@ export function PushNotificationToggle() {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3 flex-wrap">
+        <span ref={buttonRef} className="inline-flex">
         <Button
           variant={subscribed ? 'secondary' : 'primary'}
           size="sm"
@@ -132,6 +145,7 @@ export function PushNotificationToggle() {
         >
           {subscribed ? 'Disable on this device' : 'Enable phone notifications'}
         </Button>
+        </span>
         <PushTestButton testing={test.testing} onClick={test.send} disabled={serverEnabled === false} />
         <p className="text-xs text-muted">
           {serverEnabled === false
@@ -142,6 +156,9 @@ export function PushNotificationToggle() {
         </p>
       </div>
       {blocked && <PushBlockedLine />}
+      {askAlerts && alerts && (
+        <PushAlertSetupPopup anchorRef={buttonRef} settings={alerts.settings} saveMany={alerts.saveMany} onClose={() => setAskAlerts(false)} />
+      )}
       <PushTestLines results={test.results} error={test.error} nameOf={(r) => r.label || guessDeviceName(r.userAgent)} />
     </div>
   );

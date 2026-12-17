@@ -27,13 +27,25 @@
 //   node scripts/safe-db-push.js
 
 const { execSync } = require('child_process')
+const fs = require('fs')
+const path = require('path')
 const { PrismaClient } = require('@prisma/client')
 
 const schemaPath = process.env.PRISMA_SCHEMA_PATH || '/app/prisma/schema.postgres.prisma'
 const databaseUrl = process.env.DATABASE_URL
 
+// Tells the server how this went, for the Superadmin panel (utils/dbUpdateStatus.js).
+// A count and a time only - never the database address. Best-effort.
+function writeStatus(status, left = null) {
+  try {
+    const dir = process.env.SLICKSYNC_DATA_DIR || '/app/data'
+    fs.writeFileSync(path.join(dir, 'db-update.json'), JSON.stringify({ status, left, at: new Date().toISOString() }))
+  } catch { /* the boot goes on */ }
+}
+
 if (!databaseUrl) {
   console.error('❌ DATABASE_URL not set - cannot check schema drift')
+  writeStatus('failed')
   process.exit(1)
 }
 
@@ -45,6 +57,7 @@ try {
   )
 } catch (err) {
   console.error('❌ Failed to compute schema diff:', err.message)
+  writeStatus('failed')
   process.exit(1)
 }
 
@@ -164,6 +177,7 @@ async function main() {
     console.error('These may involve real data - review and apply by hand (or update the Prisma schema')
     console.error('to match the live database instead), then re-run this script to confirm.')
     console.error('Any code path depending on the changes above may be broken until this is resolved.')
+    writeStatus('failed', unsafe.length)
     process.exit(1)
   }
 
@@ -172,5 +186,6 @@ async function main() {
 
 main().catch((err) => {
   console.error('❌ Failed to apply safe schema changes:', err)
+  writeStatus('failed', safe.length + unsafe.length)
   process.exit(1)
 })

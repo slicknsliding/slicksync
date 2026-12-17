@@ -21,6 +21,30 @@ const express = require('express')
 // possibly-stale position data across many polls), which doesn't apply
 // here: a scrobble stop is one discrete, explicit "I just finished this"
 // event, not something to infer.
+/**
+ * Remember the last play that arrived, for the line in the person's own
+ * Settings. The title is the one the history row ended up with.
+ */
+async function recordLastScrobble(prisma, userId, accountId, target) {
+  const row = target.itemType === 'series'
+    ? await prisma.episodeWatchHistory.findFirst({ where: { accountId, userId, showId: target.itemId, season: target.season, episode: target.episode }, select: { showName: true } })
+    : await prisma.movieWatchHistory.findFirst({ where: { accountId, userId, itemId: target.itemId }, select: { itemName: true } })
+  const name = (target.itemType === 'series' ? row?.showName : row?.itemName) || target.title || null
+  if (!name) return
+  const title = target.itemType === 'series' ? `${name} S${target.season} E${target.episode}` : name
+  await prisma.user.update({ where: { id: userId }, data: { lastScrobbleJson: JSON.stringify({ at: new Date().toISOString(), title: title.slice(0, 200) }) } })
+}
+
+/** The last play that arrived, as stored; null when none has. */
+function readLastScrobble(json) {
+  try {
+    const v = JSON.parse(json || 'null')
+    return v && typeof v.at === 'string' && typeof v.title === 'string' ? { at: v.at, title: v.title } : null
+  } catch {
+    return null
+  }
+}
+
 module.exports = ({ prisma }) => {
   const router = express.Router()
 
@@ -120,6 +144,9 @@ module.exports = ({ prisma }) => {
         return res.status(422).json({ error: 'unprocessable', error_description: 'Could not resolve a title for this IMDb id' })
       }
 
+      // What their own Settings shows under "Scrobble from other apps".
+      await recordLastScrobble(prisma, userId, accountId, target).catch(() => {})
+
       res.status(201).json({
         action: 'stop',
         progress,
@@ -133,3 +160,6 @@ module.exports = ({ prisma }) => {
 
   return router
 }
+
+module.exports.recordLastScrobble = recordLastScrobble
+module.exports.readLastScrobble = readLastScrobble

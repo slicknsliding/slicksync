@@ -682,11 +682,18 @@ function VaultPageContent() {
   const handleTestAll = async () => {
     if (testAll || checkable.length === 0) return;
     let failed = 0;
+    let stopped: string | null = null;
     for (let i = 0; i < checkable.length; i++) {
       setTestAll({ at: i + 1, of: checkable.length });
-      try { const r = await api.testVaultEntry(checkable[i].id); if (r.ok === false) failed++; } catch { failed++; }
+      try { const r = await api.testVaultEntry(checkable[i].id); if (r.ok === false) failed++; } catch (err) {
+        // Tests count toward the hourly limit on showing keys: once it is hit, stop and say so.
+        const e = err as { response?: { status?: number }; message?: string };
+        if (e?.response?.status === 429) { stopped = e.message || 'Hourly limit reached'; break; }
+        failed++;
+      }
     }
     setTestAll(null);
+    if (stopped) { toast.warning('Stopped early', { line: stopped }); load(); return; }
     if (failed) toast.warning(`${checkable.length} checked`, { line: `${failed} ${failed === 1 ? 'is' : 'are'} not working. ${failed === 1 ? 'It is' : 'They are'} under Needs a look.` });
     else toast.success(`${checkable.length} checked`, { line: 'All working.' });
     load();

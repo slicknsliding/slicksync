@@ -13,8 +13,8 @@ import { urlBase64ToUint8Array } from '@/components/ui/PushNotificationToggle';
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
 const WARN = 'var(--color-warning, #f59e0b)';
 
-type AlertType = 'signupSurge' | 'fastGrowth' | 'wrongPasswords';
-interface AlertSettings { signupSurge: boolean; fastGrowth: boolean; wrongPasswords: boolean; discord: boolean }
+type AlertType = 'signupSurge' | 'fastGrowth' | 'wrongPasswords' | 'dbUpdate';
+interface AlertSettings { signupSurge: boolean; fastGrowth: boolean; wrongPasswords: boolean; dbUpdate: boolean; discord: boolean }
 interface AlertEntry { id: string; type: AlertType; count: number; shortId: string | null; address: string | null; day: string; at: string | null }
 interface AlertsState {
   settings: AlertSettings;
@@ -80,9 +80,16 @@ const ALERT_TITLE: Record<AlertType, string> = {
   signupSurge: 'Sign-up surge',
   fastGrowth: 'Fast-growing account',
   wrongPasswords: 'Wrong passwords',
+  dbUpdate: 'Database update didn’t finish',
 };
 
 function alertDetail(a: AlertEntry): string {
+  if (a.type === 'dbUpdate') {
+    const v = a.shortId ? (/^v/i.test(a.shortId) ? a.shortId : `v${a.shortId}`) : 'This version';
+    return a.count > 0
+      ? `${v} started with ${a.count} change${a.count === 1 ? '' : 's'} left. Anything new in this version may fail. The server log has the details.`
+      : `${v} started before its database update finished. Anything new in this version may fail. The server log has the details.`;
+  }
   if (a.type === 'signupSurge') return `${a.count} new accounts within an hour`;
   if (a.type === 'fastGrowth') return `${a.shortId} added ${a.count} records`;
   return `${a.count} tries from ${a.address || 'several addresses'}`;
@@ -95,6 +102,54 @@ async function post(path: string, body: unknown) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+}
+
+function minutesAgo(iso: string): string {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return 'just now';
+  if (mins < 90) return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `${hours} hours ago`;
+  return `${Math.round(hours / 24)} days ago`;
+}
+
+/** Top of the panel: shown until a start goes clean after a failed database update. */
+export interface DbUpdateNote { version: string | null; left: number | null; at: string | null }
+
+// Asks again once the operator is signed in: a page opened signed out gets a
+// 401 first, and the box must still show after signing in.
+export function useDbUpdateNote(signedIn: boolean): DbUpdateNote | null {
+  const [note, setNote] = useState<DbUpdateNote | null>(null);
+  useEffect(() => {
+    if (!signedIn) return;
+    let live = true;
+    fetch(`${API_BASE}/superadmin/db-update`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => { if (live && d && d.note) setNote(d.note); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [signedIn]);
+  return signedIn ? note : null;
+}
+
+export function DbUpdateWarning({ note }: { note: DbUpdateNote }) {
+  const v = note.version ? `v${note.version.replace(/^v/i, '')}` : 'This version';
+  const running = note.left
+    ? `${v} is running with ${note.left} change${note.left === 1 ? '' : 's'} left`
+    : `${v} is running without its database update`;
+  return (
+    <div
+      role="alert"
+      className="rounded-xl px-4 py-3 text-[13px] leading-snug"
+      style={{ border: `1px solid ${WARN}`, background: 'var(--color-warning-muted, rgba(251, 191, 36, 0.15))' }}
+    >
+      <p className="text-default">
+        <span className="font-semibold">The database update didn’t finish when the server started{note.at ? ` ${minutesAgo(note.at)}` : ''}.</span>
+        {' '}{running}, so anything new in it may fail. Check the server log, fix the cause and restart.{' '}
+        <span className="text-muted">This goes away after a clean start.</span>
+      </p>
+    </div>
+  );
 }
 
 export function AlertsSection() {
@@ -245,6 +300,9 @@ export function AlertsSection() {
             <SettingRow title="Wrong passwords" text="5 or more wrong passwords for this page within 15 minutes.">
               <ToggleSwitch checked={data.settings.wrongPasswords} onChange={() => flip('wrongPasswords')} disabled={!!saving} />
             </SettingRow>
+            <SettingRow title="Database update" text="The server started but couldn’t finish updating the database. Told once per start, until a start goes clean.">
+              <ToggleSwitch checked={data.settings.dbUpdate} onChange={() => flip('dbUpdate')} disabled={!!saving} />
+            </SettingRow>
             <SettingRow title="Push to this browser" text={pushText}>{pushControl}</SettingRow>
             {data.discordConfigured ? (
               <SettingRow title="Discord" text="Uses the webhook you already have for new sign-ups.">
@@ -261,7 +319,7 @@ export function AlertsSection() {
             {data.recent.length === 0 ? (
               <p className="text-sm text-muted p-6 text-center">No alerts yet.</p>
             ) : data.recent.map((a) => (
-              <EntryRow key={a.id} title={ALERT_TITLE[a.type] || 'Alert'} text={alertDetail(a)} when={a.at ? formatWhen(a.at) : formatDay(a.day)} />
+              <EntryRow key={a.id} title={ALERT_TITLE[a.type] || 'Alert'} text={alertDetail(a)} when={a.at ? formatWhen(a.at) : formatDay(a.day)} warn={a.type === 'dbUpdate'} />
             ))}
           </div>
         </>

@@ -1,5 +1,7 @@
 // AIOStreams configuration history: every version SlickSync has seen, what
-// changed between them, and putting an earlier one back.
+// changed between them, and putting an earlier one back. AIOMetadata
+// configurations are kept in the same table and listed and restored through
+// the same calls (utils/aiometadataConfig.js holds what is its own).
 //
 // The configuration change check (aiostreamsConfig.js) reads each watched
 // configuration every 30 minutes; a version it hasn't seen before is kept
@@ -29,7 +31,14 @@ function fail(message, status = 400) {
   return Object.assign(new Error(message), { status })
 }
 
+const isAiom = (person) => person?.jellyfinServerKind === 'aiometadata'
+// AIOMetadata configurations are kept the same way, under keys of their own
+// (utils/aiometadataConfig.js).
+const aiom = () => require('./aiometadataConfig')
+const kit = (person) => (isAiom(person) ? aiom() : { summarize, isSameVersion, describeChanges })
+
 function configKeyOf(person) {
+  if (isAiom(person)) return aiom().configKeyOf(person)
   return `${instanceBase(person.jellyfinServerUrl)}|${person.aioConfigId}`
 }
 
@@ -39,9 +48,10 @@ async function remember(prisma, person, config, reason) {
     const { encrypt } = require('./encryption')
     const accountId = person.accountId || 'default'
     const configKey = configKeyOf(person)
-    const summary = summarize(config)
+    const k = kit(person)
+    const summary = k.summarize(config)
     const latest = await prisma.aioConfigSnapshot.findFirst({ where: { accountId, configKey }, orderBy: { createdAt: 'desc' }, select: { hash: true } })
-    if (isSameVersion(latest?.hash, config)) return false
+    if (k.isSameVersion(latest?.hash, config)) return false
     await prisma.aioConfigSnapshot.create({
       data: {
         accountId,
@@ -66,15 +76,19 @@ async function remember(prisma, person, config, reason) {
 async function historyFor(prisma, accountId, userId) {
   const person = await prisma.user.findFirst({ where: { id: userId, accountId }, select: { id: true, jellyfinServerUrl: true, aioConfigId: true, aioConfigPassword: true, jellyfinServerKind: true } })
   if (!person) throw fail('User not found', 404)
-  if (person.jellyfinServerKind !== 'aiostreams' || !person.aioConfigId || !person.aioConfigPassword) return { available: false, versions: [] }
+  const watched = (person.jellyfinServerKind === 'aiostreams' || person.jellyfinServerKind === 'aiometadata') && person.aioConfigId && person.aioConfigPassword
+  if (!watched) return { available: false, versions: [] }
+  const kind = person.jellyfinServerKind
   const rows = await prisma.aioConfigSnapshot.findMany({
     where: { accountId, configKey: configKeyOf(person) },
     orderBy: { createdAt: 'desc' },
     select: { id: true, summary: true, reason: true, createdAt: true },
   })
   const parsed = rows.map((r) => ({ ...r, summary: JSON.parse(r.summary || '{}') }))
+  const describe = kit(person).describeChanges
   return {
     available: true,
+    kind,
     versions: parsed.map((r, i) => {
       const before = parsed[i + 1]
       return {
@@ -82,10 +96,10 @@ async function historyFor(prisma, accountId, userId) {
         at: r.createdAt,
         reason: r.reason,
         current: i === 0,
-        changes: before ? describeChanges(before.summary, r.summary) : [],
-        addons: r.summary.addons?.length || 0,
-        services: r.summary.services?.length || 0,
-        users: r.summary.users?.length || 0,
+        changes: before ? describe(before.summary, r.summary) : [],
+        ...(kind === 'aiometadata'
+          ? { catalogs: r.summary.catalogs?.length || 0, users: r.summary.users?.length || 0 }
+          : { addons: r.summary.addons?.length || 0, services: r.summary.services?.length || 0, users: r.summary.users?.length || 0 }),
       }
     }),
   }
@@ -156,9 +170,36 @@ function keepOwnVariants(next, current) {
   for (const p of othersOf(next)) fix(p, `p:${p.id}`)
 }
 
+/** Put an earlier AIOMetadata version back: no limits to check, the same write sequence. */
+async function restoreAiom(prisma, decrypt, accountId, person, snapshotId, options) {
+  const { readConfig: readAiom, writeConfig: writeAiom } = require('./aiometadataHousehold')
+  const mod = aiom()
+  const access = person.aioConfigId && person.aioConfigPassword ? mod.accessOf(person, decrypt) : null
+  if (!access) throw fail(`SlickSync needs ${person.username}'s AIOMetadata configuration password for this - reconnect them with it.`, 409)
+  const snapshot = await prisma.aioConfigSnapshot.findFirst({ where: { id: snapshotId, accountId, configKey: configKeyOf(person) } })
+  if (!snapshot) throw fail('That version is no longer kept', 404)
+  const current = await readAiom(access)
+  const old = JSON.parse(decrypt(snapshot.config, { appAccountId: accountId }))
+  const next = mod.merge(old, current, options)
+  // Anything changed since the last look is reported, and kept, first.
+  try {
+    await mod.noteOutsideChanges(prisma, person, current)
+  } catch (e) {
+    console.warn('[AioConfigHistory] could not compare with the last look:', e?.message)
+  }
+  try {
+    await writeAiom(access, next)
+  } catch (e) {
+    throw fail(e?.message || 'AIOMetadata refused it', 409)
+  }
+  await mod.rebaseline(prisma, person, await readAiom(access), 'restore')
+  return { restored: true }
+}
+
 async function restore(prisma, decrypt, accountId, userId, snapshotId, options = {}) {
   const person = await prisma.user.findFirst({ where: { id: userId, accountId } })
   if (!person) throw fail('User not found', 404)
+  if (isAiom(person)) return restoreAiom(prisma, decrypt, accountId, person, snapshotId, { keepUsers: options.keepPersonas, keepSignins: options.keepSignins, keepApiKeys: options.keepApiKeys })
   if (person.jellyfinServerKind !== 'aiostreams' || !person.aioConfigId || !person.aioConfigPassword) {
     throw fail(`SlickSync needs ${person.username}'s AIOStreams configuration password for this - reconnect them with it.`, 409)
   }

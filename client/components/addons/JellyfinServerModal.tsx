@@ -11,8 +11,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowPathIcon, CheckCircleIcon, EyeIcon, EyeSlashIcon, TrashIcon } from '@heroicons/react/24/outline';
-import { Modal, Button, ConfirmModal } from '@/components/ui';
+import { ArrowPathIcon, CheckCircleIcon, ChevronDownIcon, EyeIcon, EyeSlashIcon, TrashIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { Modal, Button, ConfirmModal, ToggleSwitch } from '@/components/ui';
+import { AnchoredPopup } from '@/components/user/AnchoredPopup';
+import { libraryPill } from './JellyfinServerCard';
 import { toast } from '@/components/ui/Toast';
 import { JellyfinLogo } from '@/components/jellyfin/JellyfinLogo';
 import { api, type HouseholdServer, type HouseholdServerChange, type KnownHouseholdServer } from '@/lib/api';
@@ -33,15 +35,27 @@ export function describeChanges(changes: HouseholdServerChange[]) {
   const linked = names('linked');
   const on = names('on');
   const off = names('off');
+  const libraries = names('libraries');
   if (made.length) parts.push(`made an account for ${list(made)}`);
   if (linked.length) parts.push(`linked ${list(linked)}'s own account${linked.length > 1 ? 's' : ''}`);
   if (on.length) parts.push(`switched ${list(on)} back on`);
   if (off.length) parts.push(`switched ${list(off)} off`);
+  if (libraries.length) parts.push(`changed the libraries ${list(libraries)} sees`);
   const text = parts.join(' · ');
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
 }
 
-function GroupPicker({ groups, selected, onChange }: { groups: Group[]; selected: Set<string>; onChange: (next: Set<string>) => void }) {
+const libId = (id: string) => id.replace(/-/g, '').toLowerCase();
+
+function GroupPicker({ groups, selected, onChange, picks, total, onPill }: {
+  groups: Group[];
+  selected: Set<string>;
+  onChange: (next: Set<string>) => void;
+  /** Libraries ticked per group, when changing a server that is already added. */
+  picks?: Record<string, string[]>;
+  total?: number | null;
+  onPill?: (groupId: string, anchor: HTMLElement) => void;
+}) {
   if (!groups.length) {
     return <p className="text-sm text-muted">No groups yet - make one on the Groups page, then give the server to it here.</p>;
   }
@@ -49,26 +63,98 @@ function GroupPicker({ groups, selected, onChange }: { groups: Group[]; selected
     <div className="space-y-2 max-h-48 overflow-y-auto p-1">
       {groups.map((group) => {
         const on = selected.has(group.id);
+        const toggle = () => {
+          const next = new Set(selected);
+          if (on) next.delete(group.id); else next.add(group.id);
+          onChange(next);
+        };
         return (
-          <button
+          <div
             key={group.id}
-            type="button"
-            onClick={() => {
-              const next = new Set(selected);
-              if (on) next.delete(group.id); else next.add(group.id);
-              onChange(next);
-            }}
-            className={`w-full flex items-center gap-3 p-3 rounded-xl text-left border transition-colors ${on ? 'sync-chip-on' : 'sync-chip-off'}`}
+            role="button"
+            tabIndex={0}
+            aria-pressed={on}
+            onClick={toggle}
+            onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } }}
+            className={`w-full flex items-center gap-3 p-3 rounded-xl text-left border transition-colors cursor-pointer ${on ? 'sync-chip-on' : 'sync-chip-off'}`}
           >
             <span className="w-3 h-3 rounded-full shrink-0" style={{ background: group.color || 'var(--color-primary)' }} />
             <span className="flex-1 min-w-0 font-medium truncate text-default">{group.name}</span>
+            {on && onPill && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onPill(group.id, e.currentTarget); }}
+                aria-haspopup="dialog"
+                aria-label={`Libraries for ${group.name}`}
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border border-default text-default bg-surface-hover whitespace-nowrap"
+              >
+                {libraryPill(picks?.[group.id]?.length, total)} <ChevronDownIcon className="w-3 h-3 text-muted" />
+              </button>
+            )}
             <span className={`shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center ${on ? 'bg-primary-solid border-primary-solid' : 'border-default'}`}>
               {on && <span className="w-2 h-2 rounded-full bg-white" />}
             </span>
-          </button>
+          </div>
         );
       })}
     </div>
+  );
+}
+
+/** "Libraries for <group>": the server's libraries with ticks; at least one stays on. */
+function LibraryPopup({ anchor, group, libraries, state, picked, onChange, onClose }: {
+  anchor: HTMLElement;
+  group: Group;
+  libraries: { id: string; name: string }[] | null;
+  state: 'loading' | 'ready' | 'failed';
+  /** Ticked ids; none means all of them. */
+  picked: string[] | undefined;
+  onChange: (next: string[] | null) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLElement | null>(anchor);
+  const ticked = (id: string) => !picked?.length || picked.includes(libId(id));
+  const press = (id: string) => {
+    if (!libraries) return;
+    const now = libraries.map((l) => libId(l.id)).filter((l) => (picked?.length ? picked.includes(l) : true));
+    const key = libId(id);
+    const next = now.includes(key) ? now.filter((l) => l !== key) : [...now, key];
+    if (!next.length) return; // at least one stays on
+    onChange(next.length === libraries.length ? null : next);
+  };
+  return (
+    <AnchoredPopup anchorRef={ref} onClose={onClose} label={`Libraries for ${group.name}`} width={300} align="start" caret closeButton={false} remote>
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-[15px] font-bold text-default">Libraries for {group.name}</div>
+        <button type="button" onClick={onClose} aria-label="Close" className="p-1 -m-1 text-muted"><XMarkIcon className="w-4 h-4" /></button>
+      </div>
+      <p className="text-xs text-muted mt-1">What people in this group see in their Jellyfin apps. Collections show only titles from the ticked libraries.</p>
+      {state === 'loading' && <div className="py-4 flex justify-center"><span className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin text-primary" /></div>}
+      {state === 'failed' && <p className="text-sm text-error mt-3">Could not read the libraries from the server.</p>}
+      {state === 'ready' && libraries && (
+        <div className="mt-3 space-y-2 max-h-[18rem] overflow-y-auto p-0.5" role="group" aria-label="Libraries">
+          {libraries.map((l) => {
+            const on = ticked(l.id);
+            return (
+              <button
+                key={l.id}
+                type="button"
+                role="checkbox"
+                aria-checked={on}
+                onClick={() => press(l.id)}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left border transition-colors ${on ? 'sync-chip-on' : 'sync-chip-off'}`}
+              >
+                <span className="flex-1 min-w-0 font-medium truncate text-default">{l.name}</span>
+                <span className={`shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center ${on ? 'bg-primary-solid border-primary-solid' : 'border-default'}`}>
+                  {on && <span className="w-2 h-2 rounded-full bg-white" />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {state === 'ready' && <p className="text-xs text-muted mt-3">Read from the server just now. At least one stays on.</p>}
+    </AnchoredPopup>
   );
 }
 
@@ -92,6 +178,12 @@ export function JellyfinServerModal({ isOpen, onClose, groups, server, onSaved }
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKey, setApiKey] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Which libraries each group sees (a group not here sees all), and whether accounts already on the server follow.
+  const [picks, setPicks] = useState<Record<string, string[]>>({});
+  const [alsoExisting, setAlsoExisting] = useState(false);
+  const [libs, setLibs] = useState<{ id: string; name: string }[] | null>(null);
+  const [libState, setLibState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [libPopup, setLibPopup] = useState<{ groupId: string; anchor: HTMLElement } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -109,11 +201,23 @@ export function JellyfinServerModal({ isOpen, onClose, groups, server, onSaved }
     if (!isOpen) { stopPoll(); return; }
     setAddress(''); setChecked(null); setName(server?.name || ''); setMethod('username'); setUsername(''); setPassword('');
     setShowPassword(false); setApiKey(''); setSelected(new Set(server?.groupIds || [])); setError(null);
+    setPicks({ ...(server?.libraries || {}) }); setAlsoExisting(!!server?.alsoExisting); setLibs(null); setLibPopup(null);
     setQuick(null); setQuickState('idle'); setSaving(false); setSyncing(false); setPicked(null); setKnown(null); setOtherKind(null);
     if (!server) api.householdServersKnown().then((r) => setKnown(r.servers || [])).catch(() => setKnown([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, server?.id]);
   useEffect(() => () => stopPoll(), []);
+
+  const openLibraries = (groupId: string, anchor: HTMLElement) => {
+    if (libPopup?.groupId === groupId) { setLibPopup(null); return; }
+    setLibPopup({ groupId, anchor });
+    if (!server) return;
+    // Read from the server each time it opens, so a library added since shows.
+    setLibState('loading');
+    api.householdServerLibraries(server.id)
+      .then((r) => { setLibs(r.libraries); setLibState('ready'); })
+      .catch(() => setLibState('failed'));
+  };
 
   const check = async (typed?: string) => {
     const value = (typed ?? address).trim();
@@ -207,8 +311,11 @@ export function JellyfinServerModal({ isOpen, onClose, groups, server, onSaved }
       setSaving(true);
       setError(null);
       try {
-        await api.updateHouseholdServer(server.id, { name: name.trim(), groupIds: [...selected] });
-        toast.success('Saved', { line: 'Sync a group to give its people their accounts.' });
+        const libraries: Record<string, string[] | null> = {};
+        for (const g of selected) libraries[g] = picks[g]?.length ? picks[g] : null;
+        const saved = await api.updateHouseholdServer(server.id, { name: name.trim(), groupIds: [...selected], libraries, alsoExisting });
+        const said = describeChanges(saved.changes || []);
+        toast.success('Saved', { line: said || 'Sync a group to give its people their accounts.' });
         onSaved();
         onClose();
       } catch (e) {
@@ -462,8 +569,30 @@ export function JellyfinServerModal({ isOpen, onClose, groups, server, onSaved }
           {revealed && (
           <div>
             <span className={label}>Give it to groups</span>
-            <GroupPicker groups={groups} selected={selected} onChange={setSelected} />
+            <GroupPicker
+              groups={groups}
+              selected={selected}
+              onChange={setSelected}
+              {...(editing ? { picks, total: libs?.length ?? server?.libraryCount ?? null, onPill: openLibraries } : {})}
+            />
           </div>
+          )}
+
+          {revealed && editing && (
+            <div
+              role="button"
+              tabIndex={0}
+              aria-pressed={alsoExisting}
+              onClick={() => setAlsoExisting((v) => !v)}
+              onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setAlsoExisting((v) => !v); } }}
+              className="flex items-start gap-3 p-3.5 rounded-2xl border border-default bg-surface-hover cursor-pointer"
+            >
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm font-semibold text-default">Also change accounts already on the server</span>
+                <span className="block text-xs text-muted mt-1">Off: only the accounts SlickSync makes follow the libraries above. Changed on the Jellyfin dashboard? SlickSync puts it back on the next sync.</span>
+              </span>
+              <ToggleSwitch checked={alsoExisting} onChange={() => setAlsoExisting((v) => !v)} title="Also change accounts already on the server" className="mt-1" />
+            </div>
           )}
 
           {error && <p className="text-sm text-error">{error}</p>}
@@ -493,6 +622,24 @@ export function JellyfinServerModal({ isOpen, onClose, groups, server, onSaved }
           </div>
         </div>
       </Modal>
+      {libPopup && (() => {
+        const group = groups.find((g) => g.id === libPopup.groupId);
+        return group ? (
+          <LibraryPopup
+            anchor={libPopup.anchor}
+            group={group}
+            libraries={libs}
+            state={libState}
+            picked={picks[group.id]}
+            onChange={(next) => setPicks((p) => {
+              const out = { ...p };
+              if (next) out[group.id] = next; else delete out[group.id];
+              return out;
+            })}
+            onClose={() => setLibPopup(null)}
+          />
+        ) : null;
+      })()}
       <ConfirmModal
         isOpen={confirmRemove}
         onClose={() => setConfirmRemove(false)}

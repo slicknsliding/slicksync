@@ -1603,7 +1603,7 @@ export default function SettingsPage() {
                 <p className="text-xs text-muted mb-3">
                   Install SlickSync to your home screen, then enable native new-episode notifications on this device.
                 </p>
-                <PushNotificationToggle />
+                <PushNotificationToggle alerts={{ settings: syncSettings as Record<string, unknown>, saveMany: handleSaveSettings }} />
               </div>
 
               <div className="pt-4 border-t border-default">

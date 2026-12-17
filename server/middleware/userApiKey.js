@@ -23,8 +23,10 @@ function createUserApiKeyMiddleware(prisma) {
   })
   return async (req, res, next) => {
     try {
-      // Only check if no account session exists (user API key, not account API key)
-      if (req.appAccountId) {
+      // Only check if no account session exists (user API key, not account API key).
+      // A private install with no login of its own gives every request the
+      // default account (index.js); that is not a session, so the key counts.
+      if (req.appAccountId && !req.appAccountIsDefault) {
         // Account session exists, skip user API key check
         return next()
       }

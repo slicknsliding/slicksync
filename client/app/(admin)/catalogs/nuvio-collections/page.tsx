@@ -26,6 +26,7 @@ import { toast } from '@/components/ui/Toast';
 import { encodeNuvioCollectionsShareCode, decodeShareCode } from '@/lib/shareCodes';
 import { ShareCodeDialog, PasteCodeDialog } from '@/components/ui/ShareCodeDialog';
 import { HomeRowsEditor } from '@/components/nuvio/HomeRowsEditor';
+import { AutoPutBackCard } from '@/components/nuvio/AutoPutBackCard';
 import {
   api, User, StremioAddon, NuvioProfile, NuvioCollection, NuvioCollectionFolder, NuvioCatalogSource,
 } from '@/lib/api';
@@ -1386,6 +1387,7 @@ export default function NuvioCollectionsPage() {
               onOpenFolder={(collectionId, folderId) => { setFolderDetail({ collectionId, folderId }); setFolderDetailTab('sources'); }}
               onDeleteFolder={(collectionId, folderId) => setDeleting({ kind: 'folder', collectionId, folderId })}
               onFolderDragEnd={handleFolderDragEnd}
+              autoPutBack={<AutoPutBackCard v2 />}
               editor={homeRowsEditorOpen && selectedUserId && selectedProfileIndex !== null ? (
                 <HomeRowsEditor
                   userId={selectedUserId}
@@ -1497,6 +1499,8 @@ export default function NuvioCollectionsPage() {
               </div>
             </Card>
           )}
+
+          <AutoPutBackCard />
 
           {/* Home-row editing is a VIEW on this page, not a dialog - the
               same account -> profile -> content progression the collections

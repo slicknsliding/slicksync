@@ -447,6 +447,9 @@ if (INSTANCE_TYPE !== 'public' && !PRIVATE_AUTH_ENABLED) {
   app.use((req, res, next) => {
     if (!req.appAccountId) {
       req.appAccountId = DEFAULT_ACCOUNT_ID
+      // Not a sign-in: a person's own API key can still say who is asking
+      // (middleware/userApiKey.js), so scrobbling apps work here too.
+      req.appAccountIsDefault = true
     }
     next()
   })
@@ -1056,6 +1059,18 @@ async function bootstrap() {
       setInterval(() => purgeExpiredTrash(prisma), 24 * 60 * 60 * 1000)
     } catch (err) {
       console.error('⚠️ Failed to schedule trash purge:', err)
+    }
+
+    // Superadmin (public installs): tell the host when this start's database
+    // update did not finish (status left by scripts/start.sh).
+    if (INSTANCE_TYPE === 'public') {
+      try {
+        const version = (() => { try { return require('../package.json')?.version || null } catch { return null } })()
+        require('./utils/dbUpdateStatus').reportDbUpdate(prisma, { dataDir: process.env.SLICKSYNC_DATA_DIR || undefined, version })
+          .catch((e) => console.warn('Database update report failed:', e?.message))
+      } catch (err) {
+        console.error('⚠️ Failed to report the database update:', err)
+      }
     }
 
     // Superadmin: fill in last-used days, and (when the panel is on) check for

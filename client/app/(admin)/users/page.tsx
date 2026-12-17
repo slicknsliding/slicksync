@@ -1861,8 +1861,8 @@ function UserCard({
             />
             {/* One History in the same spot on every card: their AIOStreams
                 configuration's versions, or what each sync changed. */}
-            {user.providerType === 'jellyfin' && user.jellyfinServerKind === 'aiostreams' ? (
-              <AioHistoryPill userId={user.id} name={user.name} />
+            {user.providerType === 'jellyfin' && (user.jellyfinServerKind === 'aiostreams' || user.jellyfinServerKind === 'aiometadata') ? (
+              <AioHistoryPill userId={user.id} name={user.name} kind={user.jellyfinServerKind} />
             ) : (
               syncAccount && <SyncHistoryButton userId={user.id} name={user.name} account={syncAccount} size="sm" pointer label="History" />
             )}

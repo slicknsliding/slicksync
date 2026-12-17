@@ -175,6 +175,17 @@ module.exports = ({ prisma, JWT_SECRET, isProdEnv, cookieName, parseCookies, ale
     }
   });
 
+  // The warning box at the top of the panel: set when a start's database
+  // update did not finish, cleared by the next clean start.
+  router.get('/db-update', requireSuperAdmin, async (req, res) => {
+    try {
+      res.json({ note: await require('../utils/dbUpdateStatus').getDbUpdateNote(prisma) });
+    } catch (e) {
+      console.error('[Superadmin] Failed to read the database update note:', e?.message);
+      res.json({ note: null });
+    }
+  });
+
   router.put('/alerts', requireSuperAdmin, async (req, res) => {
     try {
       const settings = await signals.saveAlertSettings(prisma, req.body || {});

@@ -97,7 +97,23 @@ if [ "$INSTANCE" = "public" ]; then
   # touches). Confirmed live 2026-08-20: this exact mistake took
   # slicksync.vip down a second time, immediately after "fixing" the first
   # outage - see scripts/safe-db-push.js for the full writeup.
-  node scripts/safe-db-push.js || true
+  # >>> db-update-status
+  # Leaves a small status in the data folder for the server's next boot
+  # (utils/dbUpdateStatus.js): {"status":"ok"|"failed","left":N|null,"at":...}.
+  # Counts and a time only - never the database address. Every step is
+  # guarded: this must never end the script (set -e) or hold the boot up.
+  DB_STATUS_DIR=${SLICKSYNC_DATA_DIR:-/app/data}
+  DB_STATUS_FILE="$DB_STATUS_DIR/db-update.json"
+  rm -f "$DB_STATUS_FILE" 2>/dev/null || true
+  DB_PUSH_RC=0
+  ${DB_PUSH_CMD:-node scripts/safe-db-push.js} || DB_PUSH_RC=$?
+  if [ "$DB_PUSH_RC" = "0" ]; then
+    printf '{"status":"ok","at":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$DB_STATUS_FILE" 2>/dev/null || true
+  elif [ ! -s "$DB_STATUS_FILE" ]; then
+    # The helper died before it could say how many changes were left.
+    printf '{"status":"failed","left":null,"at":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$DB_STATUS_FILE" 2>/dev/null || true
+  fi
+  # <<< db-update-status
 else
   # --skip-generate: the client is generated when the image is built. A
   # container run as a different user than the image's (common, to match a

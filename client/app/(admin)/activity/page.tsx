@@ -68,6 +68,7 @@ import {
   FolderIcon,
   EyeIcon,
   EyeSlashIcon,
+  EllipsisHorizontalIcon,
 } from '@heroicons/react/24/outline';
 
 
@@ -449,6 +450,14 @@ const ActivityCardGrid = memo(function ActivityCardGrid({
   const [imageError, setImageError] = useState(false);
   const { rpdbEnabled } = usePersonalFeatures();
   const press = useCardMenuPress((x, y) => onMenu?.(activity, x, y));
+  // TV: Right on the card lights its ... (at the poster's bottom-right), OK
+  // then opens the menu under it; Left or Right again goes back to the card.
+  const [lit, setLit] = useState(false);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const openMenuFromRemote = () => {
+    const r = moreRef.current?.getBoundingClientRect();
+    if (r) onMenu?.(activity, r.right, r.bottom + 6);
+  };
   // Multi-watcher popover (who else watched this same title today) - kept off
   // the poster art itself (just a count badge there); tapping reveals the
   // full list, so it's discoverable on mobile too, not a desktop-only tooltip.
@@ -645,11 +654,27 @@ const ActivityCardGrid = memo(function ActivityCardGrid({
             service is still visible in the list view's text row below the
             poster, which has no such collision risk. */}
         {!activity.isSynthetic && activity.requestCount !== undefined && activity.requestCount > 0 && (
-          <div className="absolute bottom-2 right-2">
+          <div className={focusable && onMenu ? 'absolute bottom-[17px] right-12' : 'absolute bottom-2 right-2'}>
             <div className="art-badge px-2 py-0.5 rounded-md text-[10px] font-medium">
               {activity.requestCount} {activity.requestCount === 1 ? 'req' : 'reqs'}
             </div>
           </div>
+        )}
+        {/* TV only: a remote has no right-click or long press, so the menu has
+            a button, lit by Right on the card and opened with OK. */}
+        {focusable && onMenu && (
+          <button
+            ref={moreRef}
+            type="button"
+            tabIndex={-1}
+            aria-label={`More for ${activity.contentName}`}
+            aria-haspopup="dialog"
+            onClick={(e) => { e.stopPropagation(); openMenuFromRemote(); }}
+            className="absolute bottom-2 right-2 z-[2] w-9 h-9 rounded-full flex items-center justify-center"
+            style={{ background: 'rgba(0,0,0,0.5)', color: '#fff', boxShadow: lit ? '0 0 0 3px var(--color-primary)' : undefined }}
+          >
+            <EllipsisHorizontalIcon className="w-5 h-5" />
+          </button>
         )}
       </div>
 
@@ -701,7 +726,20 @@ const ActivityCardGrid = memo(function ActivityCardGrid({
   );
 
   if (!focusable) return cardElement;
-  return <TVFocusable onEnterPress={() => onOpenDetails?.(activity)}>{cardElement}</TVFocusable>;
+  return (
+    <TVFocusable
+      ringInside
+      onEnterPress={() => (lit && onMenu ? openMenuFromRemote() : onOpenDetails?.(activity))}
+      onArrowPress={(dir) => {
+        if (!onMenu) return true;
+        if (dir === 'right' && !lit) { setLit(true); return false; }
+        if (lit) { setLit(false); if (dir === 'left') return false; }
+        return true;
+      }}
+    >
+      {cardElement}
+    </TVFocusable>
+  );
 });
 
 // Page design v2: one viewing as a row - the poster (opens the title), who
@@ -2674,7 +2712,7 @@ function ActivityPageContent() {
                           activity={activity}
                           onFilterByContent={handleFilterByContent}
                           onOpenDetails={setDetailModalItem}
-                          onMenu={isTV ? undefined : handleMenu}
+                          onMenu={handleMenu}
                           focusable={isTV}
                         />
                       ))}

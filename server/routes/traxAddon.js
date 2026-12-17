@@ -588,10 +588,12 @@ module.exports = ({ prisma }) => {
           orderBy: { addedAt: 'desc' },
           take: 200,
         })
-        const items = [
+        const ranked = [
           ...all.filter((i) => Number.isInteger(i.sortOrder)).sort((a, b) => a.sortOrder - b.sortOrder),
           ...all.filter((i) => !Number.isInteger(i.sortOrder)),
-        ].slice(0, 100)
+        ]
+        // "Leave out what I've watched", when they turned it on (utils/traxHideWatched.js).
+        const items = (await require('../utils/traxHideWatched').filterWatchlist(prisma, user.accountId || 'default', user.id, type, ranked)).slice(0, 100)
         return res.json({ metas: items.filter((i) => /^tt\d+$/.test(i.itemId)).map((i) => metaPreview(i.itemId, type, i.name, proxiedPoster(base, req.params.token, i.poster))) })
       }
 

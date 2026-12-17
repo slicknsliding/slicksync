@@ -41,9 +41,13 @@ export type SettingsV2Props = {
   // Notifications
   pushRow: ReactNode;
   watchNotify: { loaded: boolean; on: boolean; busy: boolean; toggle: () => void };
+  /** "New episodes": their own push (components/user/EpisodePushSetting.tsx). */
+  episodePush?: ReactNode;
   webhook: { url: string; setUrl: (v: string) => void; save: () => void; test: () => void; testing: boolean };
   // Apps that track for you
   apiKey: { value: string | null; masked: string; visible: boolean; toggleVisible: () => void; copy: () => void; generate: () => void; generating: boolean; scrobbleUrl: string };
+  /** The last play that arrived, and the no-TMDb-key line (components/user/ScrobbleStatus.tsx). */
+  scrobbleStatus?: ReactNode;
   // Leave
   onDelete: () => void;
 };
@@ -172,6 +176,7 @@ export function MeSettingsV2(p: SettingsV2Props) {
                     <ToggleSwitch checked={p.watchNotify.on} onChange={p.watchNotify.toggle} disabled={p.watchNotify.busy} title="Watch notifications" />
                   </MeRow>
                 )}
+                {p.episodePush}
                 <MeRow title="Discord" line="Your own channel for share notifications. Set it and your watch notifications go here too; leave it blank to keep the shared channel." stack>
                   <div className="flex gap-2 w-full">
                     <input
@@ -209,7 +214,7 @@ export function MeSettingsV2(p: SettingsV2Props) {
                   <V2Button onClick={p.apiKey.generate} disabled={p.apiKey.generating} icon={<ArrowPathIcon className={`w-4 h-4 ${p.apiKey.generating ? 'animate-spin' : ''}`} />}>{p.apiKey.value ? 'Rotate' : 'Generate'}</V2Button>
                 </div>
               </MeRow>
-              <MeRow title="Scrobble from other apps" line={<>Apps that can scrobble to a Trakt-compatible server (Infuse, Kodi’s Trakt add-on and others) can write into your SlickTrax history. Point the app’s custom Trakt server at <code className="px-1 py-0.5 rounded" style={{ background: 'var(--color-surface-elevated)' }}>{p.apiKey.scrobbleUrl}</code> and use your API key as the token.</>} />
+              <MeRow title="Scrobble from other apps" line={<>Apps that can scrobble to a Trakt-compatible server (Infuse, Kodi’s Trakt add-on and others) can write into your SlickTrax history. Point the app’s custom Trakt server at <code className="px-1 py-0.5 rounded" style={{ background: 'var(--color-surface-elevated)' }}>{p.apiKey.scrobbleUrl}</code> and use your API key as the token.{p.scrobbleStatus}</>} />
             </MeRows>
           </ArrangeSection>
         );

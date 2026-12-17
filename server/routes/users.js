@@ -887,6 +887,32 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     }
   })
 
+  // "Leave out what they've watched" (utils/traxHideWatched.js): the same
+  // switch as in their own Settings. The row's items are read live, so no
+  // sync is needed.
+  router.get('/:id/trax-hide-watched', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      const user = await prisma.user.findFirst({ where: { id: req.params.id, accountId }, select: { id: true } })
+      if (!user) return res.status(404).json({ error: 'User not found' })
+      res.json({ on: await require('../utils/traxHideWatched').isOn(prisma, accountId, user.id) })
+    } catch (error) {
+      console.error('Error reading leave-out-watched:', error)
+      res.status(500).json({ error: 'Could not read that setting' })
+    }
+  })
+  router.put('/:id/trax-hide-watched', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      const user = await prisma.user.findFirst({ where: { id: req.params.id, accountId }, select: { id: true } })
+      if (!user) return res.status(404).json({ error: 'User not found' })
+      res.json({ on: await require('../utils/traxHideWatched').setOn(prisma, accountId, user.id, req.body?.on === true) })
+    } catch (error) {
+      console.error('Error saving leave-out-watched:', error)
+      res.status(500).json({ error: 'Could not save that setting' })
+    }
+  })
+
   router.get('/:id/trax-rows', async (req, res) => {
     try {
       const user = await prisma.user.findFirst({ where: { id: req.params.id, accountId: getAccountId(req) } })
@@ -4930,6 +4956,27 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       })) })
     } catch (e) {
       res.status(500).json({ error: publicMessage(e, 'Failed to read guard state') })
+    }
+  })
+
+  // The one account-wide switch: put a completely emptied profile back by
+  // itself (once). Off unless the account turned it on.
+  router.get('/collections-guard/settings', async (req, res) => {
+    try {
+      const { getAutoRestoreEnabled } = require('../utils/collectionsGuard')
+      res.json({ autoRestore: await getAutoRestoreEnabled(prisma, getAccountId(req)) })
+    } catch (e) {
+      res.status(500).json({ error: publicMessage(e, 'Failed to read the setting') })
+    }
+  })
+
+  router.put('/collections-guard/settings', async (req, res) => {
+    try {
+      if (typeof req.body?.autoRestore !== 'boolean') return res.status(400).json({ error: 'autoRestore must be true or false' })
+      const { setAutoRestoreEnabled } = require('../utils/collectionsGuard')
+      res.json({ autoRestore: await setAutoRestoreEnabled(prisma, getAccountId(req), req.body.autoRestore) })
+    } catch (e) {
+      res.status(500).json({ error: publicMessage(e, 'Failed to save the setting') })
     }
   })
 

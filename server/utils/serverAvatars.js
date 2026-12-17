@@ -327,7 +327,7 @@ async function pushAiometadata(prisma, decrypt, accountId, person, address) {
     if (address) user.avatar = address
     else delete user.avatar
   }
-  await aiom.writeConfig(access, config)
+  await aiom.writeConfig(access, config, { prisma, owner })
 }
 
 /**

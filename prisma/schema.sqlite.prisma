@@ -81,6 +81,8 @@ model User {
   discordUserId      String? // Discord user ID for personalized notifications
   notifyOnWatch      Boolean   @default(true) // Whether THIS user's watch activity (started/watched) triggers a notification at all. When discordWebhookUrl is set, their watch pings route there instead of the account's shared webhook.
   apiKey             String? // User-specific API key for accessing own metrics
+  lastScrobbleJson   String? // JSON { at, title }: the last play a scrobbling app sent that was recorded, for their own Settings
+  episodePushJson    String? // JSON { on, muted: [showId], sent: { showId: day } }: their own "New episodes" push (utils/personEpisodePush.js)
   // SlickTrax Addon: serves this user's Continue Watching / Watchlist /
   // Catalogs as real Stremio-protocol catalogs at /trax/<token>/manifest.json,
   // so SlickTrax rows appear INSIDE Stremio/Nuvio on every device. The token
@@ -1604,6 +1606,10 @@ model NuvioCollectionsSnapshot {
   sourceCount     Int
   dataJson        String
   alarmed         Boolean  @default(false)
+  // True on the row saved when the guard put a wiped profile back by itself
+  // (account switch "Put wiped collections back by themselves"); the next
+  // complete wipe within 24h of it is not auto-restored again.
+  autoRestored    Boolean  @default(false)
   createdAt       DateTime @default(now())
 
   @@index([accountId, userId, profileId, createdAt])
@@ -1802,7 +1808,8 @@ model VaultAccessLog {
   id        String   @id @default(cuid())
   accountId String   @default("default")
   entryId   String
-  action    String // shown | copied | moved | changed | added
+  action    String // shown | copied | moved | changed | added | swapped | tested
+  result    String? // a Test: "ok", "rejected" or "rejected:403"
   device    String? // "Chrome on Windows"
   ip        String?
   at        DateTime @default(now())

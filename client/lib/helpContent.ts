@@ -347,7 +347,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'scrobble-api',
     title: 'Using the Scrobble-in API',
     category: 'Sharing & integrations',
-    keywords: ['scrobble', 'trakt api', 'infuse', 'kodi trakt', 'third party player'],
+    keywords: ['scrobble', 'trakt api', 'infuse', 'kodi trakt', 'third party player', 'last play', 'scrobble not working', 'did my scrobble arrive'],
     answer: 'In a Trakt-compatible player (Infuse, Kodi\'s Trakt plugin, etc.), point its "custom Trakt server" URL at https://your-instance/api/scrobble and use your per-user API key as the token. The player then writes straight into your SlickTrax history once you cross 80% watched.',
     steps: [
       'Log in to your own user portal at /login?mode=user - this is a per-user key, not the admin account key.',
@@ -360,6 +360,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'This deliberately mirrors Trakt\'s own scrobble API shape, so any client that already speaks Trakt works without needing a SlickSync-specific plugin.',
       'It covers sources SlickSync can otherwise never see - a local file in Infuse, a Plex/Jellyfin play via Kodi - which is the whole point of having it alongside the proxy and native tracking.',
       'Players that name a title by its IMDb id work as they are. Players that send only a TMDb or TVDB number work too once a TMDb key is set in Settings; without one, those plays are refused and the player is told a TMDb key is needed.',
+      'Your own Settings shows, under Scrobble from other apps, when the last play arrived and what it was. When no TMDb key is set there is one more line: apps that send only a TMDb or TVDB number can’t be recorded until one is added.',
     ],
     tips: [
       'The admin account\'s API key will NOT work here. It has to be the individual user\'s own key from their user portal.',
@@ -710,11 +711,12 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'notifications-setup',
     title: 'Setting up notifications',
     category: 'Notifications & Automation',
-    keywords: ['notifications', 'push notifications', 'discord webhook', 'digest', 'digest mode', 'bell', 'one notification for several episodes', 'several episodes', 'one row per show', 'fold notifications', 'too many notifications', 'group notifications', 'sync again', 'check again', 'retry backup'],
+    keywords: ['notifications', 'push notifications', 'discord webhook', 'digest', 'digest mode', 'bell', 'one notification for several episodes', 'several episodes', 'one row per show', 'fold notifications', 'too many notifications', 'group notifications', 'sync again', 'check again', 'retry backup', 'what should this phone hear about', 'alert sets', 'when something breaks', 'turn on all alerts'],
     answer: 'Settings → Notifications. Native push and the in-app bell are primary and need no setup beyond allowing the browser prompt; Discord is optional (paste a webhook URL). Digest mode holds the alerts you have turned on and sends them as one summary, daily or weekly at the hour you pick, as one bell entry and one push. In page design v2 the switches are tiles grouped by topic, and Digest is one Off / Daily / Weekly choice, with its hour, under Where they go.',
     steps: [
       'Open Settings → Notifications.',
       'For phone/desktop push: install SlickSync to your home screen first (it is a PWA), then hit Enable phone notifications and accept the browser prompt.',
+      'The first time you turn push on on a device, a popup under the button asks what it should hear about: When something breaks (suggested), That, plus what people watch, or Everything. One tap turns that set of switches on below, never off, and the message says how many; Undo puts them back. Not now changes nothing, and it is asked once per device.',
       'Optionally paste a Discord webhook URL and hit Test to confirm it posts.',
       'Turn on the specific event types you care about - activity, sync, invites, memberships ending, Vault, addon health, connection problems, new device, backups, proxy connectivity, update available.',
       'Optionally turn on Digest mode and pick when the summary arrives, such as Daily at 9 AM.',
@@ -854,7 +856,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'jellyfin-server-for-a-group',
     title: 'Giving a group accounts on your Jellyfin server',
     category: 'Addons',
-    keywords: ['jellyfin server', 'add jellyfin server', 'jellyfin account for everyone', 'make jellyfin accounts', 'jellyfin users', 'group jellyfin', 'odin', 'swiftfin', 'infuse', 'findroid', 'quick connect code', 'jellyfin password', 'api key', 'media server for family'],
+    keywords: ['jellyfin server', 'add jellyfin server', 'jellyfin account for everyone', 'make jellyfin accounts', 'jellyfin users', 'group jellyfin', 'odin', 'swiftfin', 'infuse', 'findroid', 'quick connect code', 'jellyfin password', 'api key', 'media server for family', 'jellyfin libraries', 'hide library', 'library access', 'which libraries', 'kids library'],
     answer: 'Addons -> Add -> Jellyfin server. Type the address, connect as an administrator (Quick Connect, an API key, or a username) and give it to groups. When a group syncs, everyone in it gets their own account on the server, for any Jellyfin app.',
     steps: [
       'On Addons, press Add and choose Jellyfin server.',
@@ -863,6 +865,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Connect as an administrator of the server: Quick Connect (approve the code in a Jellyfin app signed in as an administrator), an API key (the server’s Dashboard -> API Keys, then +), or a username, with the password if it has one.',
       'Pick the groups it’s for and press Add server. Everyone in them gets their account straight away, and anyone who joins later gets theirs the next time the group syncs.',
       'To sign in on an app, the person chooses Quick Connect there; you type the code it shows on their page in SlickSync and press Approve.',
+      'To choose which libraries a group sees, open the server on Addons and press the pill beside the group (All libraries, or 2 of 5 libraries). Tick the libraries its people see; at least one stays on. Press Save.',
     ],
     details: [
       'Each account is named after the person. Someone who already has an account on the server is linked to it instead - their own SlickSync sign-in on that server, or a server account with their name - so nobody ends up with two. An administrator’s account is never linked to someone else.',
@@ -871,6 +874,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Someone taken out of the groups, or switched off, expired or removed in SlickSync, has the account SlickSync made switched off within ten minutes. It isn’t deleted: adding them back switches it on again. An account that was already on the server is only unlinked, never switched off.',
       'Press the server’s card to rename it, change its groups, sync it now or remove it. Removing it leaves the accounts on the server as they are.',
       'Only administrators can make accounts on a Jellyfin server. With Quick Connect or a username, SlickSync turns the sign-in into an API key of its own named SlickSync, so it keeps working if the password changes.',
+      'Libraries: SlickSync sets them on the accounts it makes. Someone in two groups sees both groups’ libraries. If an account’s libraries are changed on the Jellyfin dashboard, the next sync puts SlickSync’s choice back. A library added to the server later is on for groups set to All libraries and off for groups with a pick. Accounts that were on the server before keep their own libraries unless you turn on Also change accounts already on the server. Administrators are never changed.',
     ],
     tips: [
       'AIOStreams and AIOMetadata are Jellyfin servers and addons in one: they’re added on the Addons page as addons, and the card says when someone also signs in to that configuration as a Jellyfin server. Their people are profiles, added on the Users page.',
@@ -956,7 +960,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'aiostreams-config-history',
     title: 'Putting an AIOStreams configuration back the way it was',
     category: 'Users & Groups',
-    keywords: ['aiostreams history', 'undo aiostreams', 'restore aiostreams', 'aiostreams changed', 'revert configuration', 'config backup', 'aiostreams backup', 'someone changed aiostreams'],
+    keywords: ['aiostreams history', 'undo aiostreams', 'restore aiostreams', 'aiostreams changed', 'revert configuration', 'config backup', 'aiostreams backup', 'someone changed aiostreams', 'aiometadata history', 'restore aiometadata', 'undo aiometadata', 'aiometadata changed', 'aiometadata backup'],
     answer: 'Press History on their card on the Users page, or AIOStreams on their own page and then History. Every version of their configuration SlickSync has seen is listed, newest first, with what changed from the one before - press Put back on an earlier one to return to it.',
     steps: [
       'On Users, press History on their card, between Limits and Caught up. Or open the person, press AIOStreams and switch to History - or tap the "changed outside SlickSync" notification, which opens it there. In the v2 design it is the AIOStreams tile in Tools.',
@@ -967,6 +971,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'By default today’s debrid services and keys, profiles and PINs, and API keys stay as they are - an old version would otherwise bring back a dead key or someone you removed. Untick them to put those back too.',
       'The configuration is read every 30 minutes; each new version is kept, along with the result of anything SlickSync changes itself. The last 20 are kept. Versions hold debrid keys, so they are stored encrypted.',
       'Only for someone added with their AIOStreams configuration password. AIOStreams still checks its own limits when it is put back - a version with more addons than it allows now is refused, with the reason.',
+      'AIOMetadata too: someone signed in through AIOMetadata with their configuration password gets the same History, from the History pill on their Users card (Classic) or the AIOMetadata tile on their page. Each version says what changed, such as catalogs added or removed or the language. Put back keeps today’s household users and their PINs, other apps’ sign-ins to it and its API keys unless you untick them; its catalogs, language and settings come back. When it changes outside SlickSync, the bell and a push say what changed.',
     ],
     related: ['add-jellyfin-account', 'aiostreams-health'],
     href: '/users',
@@ -1279,7 +1284,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'superadmin-console',
     title: 'The Superadmin page: last used, alerts and panel sign-ins',
     category: 'Security & account',
-    keywords: ['superadmin', 'last used', 'never used', 'superadmin alerts', 'sign-up surge', 'wrong passwords', 'fast growing account', 'panel sign-ins', 'operator'],
+    keywords: ['superadmin', 'last used', 'never used', 'superadmin alerts', 'sign-up surge', 'wrong passwords', 'fast growing account', 'panel sign-ins', 'operator', 'database update', 'migration failed', 'db push failed', 'schema update'],
     answer: 'Public instances only. Each account shows the day it was last used (by any way in) and what it has set up, so "Never used" and "Empty, never used" stand out. Alerts can warn you about a sign-up surge, an account growing very fast, or repeated wrong passwords on the Superadmin page, by push to your browser or Discord. Panel sign-ins lists who signed in to the page itself.',
     steps: [
       'Set SUPERADMIN_PASSWORD on the server, then open /superadmin and sign in.',
@@ -1292,6 +1297,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Last used is kept as a day only, never a time, and is recorded at most once a day per account.',
       'Alerts carry counts and the first 8 characters of an account ID only - never a name, nickname or email.',
       'Panel sign-ins keep a shortened address (the end is hidden) and the browser family only, and are kept for 90 days.',
+      'Database update didn’t finish: if the database update fails when a new version starts, SlickSync still starts, but parts of that version may not work. A warning stays at the top of the page until a start goes clean, an entry is added under Recent, and the Database update alert (on from the start) tells you by push and Discord, once per start.',
     ],
     tips: [
       'Turning push off here only stops Superadmin alerts in this browser - it leaves the account\'s own notifications alone.',
@@ -1496,7 +1502,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'activity-card-menu',
     title: 'The Activity poster menu - remove a viewing, filter, watchlist',
     category: 'Watching & Discover',
-    keywords: ['remove from activity', 'delete watch', 'remove viewing', 'wrong watch', 'right click activity', 'long press poster', 'hold poster', 'activity menu', 'delete history entry', 'remove from aiometadata', 'aiometadata history', 'mark unwatched in stremio', 'unwatch in nuvio', 'mark unplayed in jellyfin', 'unwatched in aiostreams'],
+    keywords: ['remove from activity', 'delete watch', 'remove viewing', 'wrong watch', 'right click activity', 'long press poster', 'hold poster', 'activity menu', 'delete history entry', 'remove from aiometadata', 'aiometadata history', 'mark unwatched in stremio', 'unwatch in nuvio', 'mark unplayed in jellyfin', 'unwatched in aiostreams', 'tv remote menu', 'remote activity menu'],
     answer: 'Right-click a poster on Activity (press and hold on a phone) for a menu: open its details, show only that title or that person, add it to the Watchlist, mark it not watched, bury a show in the Graveyard, or remove that viewing.',
     details: [
       'Remove from Activity takes that one viewing - that person, that title or episode, that day - off the page and out of their watch time and history, so their totals and stats drop too. It asks first.',
@@ -1507,6 +1513,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'For someone signed in through Stremio, Nuvio, Jellyfin or AIOStreams, the question has "Also mark it unwatched in" that app, off each time - one switch per app when they have more than one. Those apps keep one watched mark per film or episode, not each viewing, so turned on it marks the film (or that episode) unwatched there. Only the watched mark changes: the title stays in their library.',
       'When they also watched it on another day, the switch says so in red: that watch goes from the app too, because the app has only the one mark.',
       'Restoring it from the Trash marks it watched there again: Stremio gets its library entry back exactly as it was, earlier watches included; Nuvio, Jellyfin and AIOStreams have it marked watched on its date.',
+      'With a TV remote: Right on a poster lights the … button in its bottom-right corner, OK opens the same menu, and Left or Back goes back to the poster. OK on the poster itself still opens its details.',
     ],
     tips: [
       'The AIOMetadata switch shows only when SlickSync keeps that AIOMetadata configuration\'s password (they signed in with it), the instance has its personal pages turned on, and their profile there has no PIN.',
@@ -2017,13 +2024,14 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'vault-key-history',
     title: 'Who showed or copied a Vault key',
     category: 'Vault & credentials',
-    keywords: ['vault history', 'key history', 'who copied', 'who saw', 'revealed', 'access log', 'audit', 'shown', 'copied', 'security', 'too many'],
-    answer: 'Press the clock button on a Vault card (in the v2 design: History in the card’s ⋯ menu). It lists each time the key was shown, copied, changed or added, with the device and the address it came from.',
+    keywords: ['vault history', 'key history', 'who copied', 'who saw', 'revealed', 'access log', 'audit', 'shown', 'copied', 'security', 'too many', 'tested', 'test history'],
+    answer: 'Press the clock button on a Vault card (in the v2 design: History in the card’s ⋯ menu). It lists each time the key was shown, copied, tested, changed or added, with the device and the address it came from.',
     details: [
       'Showing the AI Services key from Settings counts as Shown on its Vault entry too.',
       'SlickSync using a key itself (its checks, putting it into addons, the nightly backup) isn’t listed. Swapping a key with its backup after a failed check is.',
       'Lines are kept for a year. A deleted entry keeps its History while it’s in the Trash, and loses it once it leaves for good.',
-      'More than 30 shows or copies in 10 minutes and the next one asks you to wait a few minutes. Normal use never gets near it; it stops a stolen session from emptying the Vault in one go.',
+      'More than 30 shows, copies or tests in 10 minutes and the next one asks you to wait a few minutes. Normal use never gets near it; it stops a stolen session from emptying the Vault in one go.',
+      'A Test you run is listed with its result: it works, or rejected with the code the service answered. SlickSync’s own daily checks are not listed.',
     ],
     tips: ['An address or device you don’t recognize is worth acting on: change that key at the provider, then sign out your other sessions.'],
     related: ['vault-add-credential', 'vault-key-rotation'],
@@ -2447,7 +2455,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'nuvio-collections-vanished',
     title: 'Nuvio Collections vanished or reverted after saving',
     category: 'Troubleshooting',
-    keywords: ['collections vanished', 'collections reverted', 'nuvio folders gone', 'collections disappeared', 'collections not saving'],
+    keywords: ['collections vanished', 'collections reverted', 'nuvio folders gone', 'collections disappeared', 'collections not saving', 'put wiped collections back', 'collections emptied', 'restore collections automatically'],
     answer: 'Same root cause as addons reverting: another Nuvio client wrote to the account after SlickSync did, and last-write-wins means it overwrote your collections. SlickSync\'s own writes have been verified correct against the live account.',
     steps: [
       'Check whether the Nuvio app is open and logged in on another device.',
@@ -2457,6 +2465,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     details: [
       'SlickSync\'s Nuvio Collections integration has been confirmed live to write exactly what you configure. When collections revert, the write succeeded and was then replaced.',
       'A folder built from a TMDb template inside the Nuvio app itself needs a TMDb key in the Nuvio app\'s own settings to render - that is separate from SlickSync\'s TMDb key.',
+      'Put wiped collections back by themselves, on Catalogs → Nuvio Collections under the account list, is one switch for every Nuvio account and starts off. On, when a profile’s collections are emptied completely, SlickSync puts back the last good copy once and tells you in the bell and by push. If they are wiped again within a day it stops and asks you, as before, so two apps can’t fight forever. A partial change only warns, and home rows are never touched.',
     ],
     tips: [
       'SlickSync flags folders with zero sources attached specifically because that case looks like a sync bug and is not one.',
@@ -3381,7 +3390,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: 'following-people-and-shows',
     title: 'Following an actor, director or show for news',
     category: 'Notifications & Automation',
-    keywords: ['follow actor', 'follow director', 'follow show', 'renewed', 'canceled', 'new release alert', 'mute follow', 'unfollow'],
+    keywords: ['follow actor', 'follow director', 'follow show', 'renewed', 'canceled', 'new release alert', 'mute follow', 'unfollow', 'no alerts yet', 'tmdb key', 'add a key', 'cast details'],
     answer: 'Follow a person and get told when they have something new out; follow a show and get told when it is renewed, canceled, or gets a premiere date. Both alert through push and the bell, and both can be muted individually.',
     steps: [
       'A person: press Follow on their page in Discover (search them under People, or tap them in a title\'s cast and press See more about followed by their name), or hold them in a title\'s cast and choose Follow.',
@@ -3393,7 +3402,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'The first check after following is deliberately silent - it records where things stand rather than announcing the state the title was already in.',
       'For a person, only their work that is already out counts: a title listed for a later date is announced when it comes out, and talk-show, awards or news appearances and roles as themselves are not announced at all.',
       'Checks run twice a day. Renewals and new credits are not minute-scale news, and a gentler cadence keeps this from becoming another feed to ignore.',
-      'Uses your own TMDb key from Settings. Without one, following still records your choices but no alerts can be raised.',
+      'Uses your own TMDb key from Settings. Without one, following still records your choices but no alerts can be raised, and following a show says so: “Following, with no alerts yet”, with Add a key, which opens Settings → Integrations at the TMDb field. Someone on their own page is told that whoever runs SlickSync can add one. The cast details in a title’s window need the key too, and say so the same way.',
     ],
     related: ['notifications-setup', 'anime-support'],
   },
@@ -3542,6 +3551,41 @@ export const HELP_ENTRIES: HelpEntry[] = [
     related: ['notifications-setup'],
     href: '/user/settings',
     linkLabel: 'Open Settings',
+  },
+  {
+    id: 'member-new-episodes',
+    title: 'New-episode pushes on your own phone',
+    category: 'Notifications & Automation',
+    keywords: ['new episodes', 'new episode alerts', 'new episode push', 'my shows', 'mute show', 'episode notification', 'tell me when a new episode is out'],
+    answer: 'On your own Settings page, under Notifications, turn on New episodes (New episode alerts in the Classic design). This device then gets a push when a show you watched in the last four months gets a new episode, whichever app you watch it in. Change mutes single shows.',
+    steps: [
+      'Open Settings on your own page and find Notifications.',
+      'Turn on New episodes. If notifications aren’t on for this device yet, it asks for them first.',
+      'To stop one show, press Change under it and tap that show: On becomes Muted. Tap again to turn it back on.',
+    ],
+    details: [
+      'It covers the shows you watched in the last four months, in Stremio, Nuvio, Jellyfin or AIOStreams.',
+      'One push per show per day: several episodes out the same day arrive as one.',
+      'Your mutes are yours alone. Nobody else sees or changes them, and the household’s own new-episode alerts are separate.',
+      'It goes to the devices you turned notifications on for. Turning New episodes off keeps your mutes for next time.',
+    ],
+    related: ['member-notification-devices', 'airing-calendar'],
+    href: '/user/settings',
+    linkLabel: 'Open Settings',
+  },
+  {
+    id: 'slicktrax-leave-out-watched',
+    title: 'Leave what someone watched off their Watchlist row',
+    category: 'Watching & Discover',
+    keywords: ['leave out what i have watched', 'leave out watched', 'hide watched', 'watchlist row', 'slicktrax watchlist', 'finished movies', 'caught up', 'remove watched from watchlist'],
+    answer: 'Turn on Leave out what I’ve watched in your own Settings (right under Update my rows when catalogs change), or Leave out what they have watched on their page under Tracking. The SlickTrax Watchlist row on their Stremio or Nuvio home then leaves out movies they finished and shows they are caught up on.',
+    details: [
+      'A movie counts as finished when SlickSync counts it as watched, or they marked it Already finished. A play stopped early doesn’t count.',
+      'A show leaves the row when they have seen its latest episode that is out, and comes back when a new one lands.',
+      'Nothing leaves the household watchlist. Everyone else still sees every title, and the Watchlist page in SlickSync is unchanged.',
+      'Only for people with the SlickTrax addon, since only Stremio and Nuvio show its rows. Off until it is turned on.',
+    ],
+    related: ['slicktrax-addon', 'watchlist-order'],
   },
   {
     id: 'member-check-my-setup',

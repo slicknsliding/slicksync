@@ -3585,6 +3585,83 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     }
   });
 
+  // "Scrobble from other apps" in their own Settings: the last play that
+  // arrived, and whether a TMDb key is set (without one, apps that send only
+  // a TMDb or TVDB number cannot be recorded - routes/scrobble.js).
+  router.get('/scrobble-status', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.query.userId);
+      const row = await prisma.user.findUnique({ where: { id: user.id }, select: { lastScrobbleJson: true } });
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      const key = await require('../utils/listImport').resolveTmdbKeyForAccount(prisma, accountId).catch(() => null);
+      res.json({ last: require('./scrobble').readLastScrobble(row?.lastScrobbleJson), tmdbKey: !!key });
+    } catch (error) {
+      pushError(res, error, 'Could not read that');
+    }
+  });
+
+  // "New episodes" in their own Settings (utils/personEpisodePush.js): their
+  // choice and their mutes, seen and changed by them alone.
+  router.get('/episode-push', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.query.userId);
+      res.json(await require('../utils/personEpisodePush').stateFor(prisma, user.accountId || DEFAULT_ACCOUNT_ID, user.id));
+    } catch (error) {
+      pushError(res, error, 'Could not read that setting');
+    }
+  });
+  router.get('/episode-push/shows', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.query.userId);
+      res.json({ shows: await require('../utils/personEpisodePush').showsFor(prisma, user.accountId || DEFAULT_ACCOUNT_ID, user.id) });
+    } catch (error) {
+      pushError(res, error, 'Could not read your shows');
+    }
+  });
+  router.put('/episode-push', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const on = await require('../utils/personEpisodePush').setOn(prisma, user.id, req.body?.on === true);
+      res.json({ on });
+    } catch (error) {
+      pushError(res, error, 'Could not save that setting');
+    }
+  });
+  router.put('/episode-push/mute', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const muted = await require('../utils/personEpisodePush').setMuted(prisma, user.id, req.body?.showId, req.body?.muted === true);
+      res.json({ muted });
+    } catch (error) {
+      pushError(res, error, 'Could not save that');
+    }
+  });
+
+  // "Leave out what I've watched" (utils/traxHideWatched.js): their own
+  // choice, off by default, beside the catalog switch and offered the same way.
+  router.get('/trax-hide-watched', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.query.userId);
+      const row = await prisma.user.findUnique({ where: { id: user.id }, select: { traxAddonEnabled: true, providerType: true } });
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      res.json({ available: followAvailable(row || {}), on: await require('../utils/traxHideWatched').isOn(prisma, accountId, user.id) });
+    } catch (error) {
+      pushError(res, error, 'Could not read that setting');
+    }
+  });
+  router.put('/trax-hide-watched', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const row = await prisma.user.findUnique({ where: { id: user.id }, select: { traxAddonEnabled: true, providerType: true } });
+      if (!followAvailable(row || {})) return res.status(400).json({ error: 'SlickTrax is not on for you', message: 'SlickTrax is not on for you' });
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      const on = await require('../utils/traxHideWatched').setOn(prisma, accountId, user.id, req.body?.on === true);
+      res.json({ available: true, on });
+    } catch (error) {
+      pushError(res, error, 'Could not save that setting');
+    }
+  });
+
   // Whether they're paused right now (a daily limit or bedtime), for the note
   // on their own home page.
   router.get('/screen-time', async (req, res) => {

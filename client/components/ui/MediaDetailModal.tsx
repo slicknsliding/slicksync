@@ -394,6 +394,11 @@ export function MediaDetailModal({
     return () => { cancelled = true; };
   }, [isOpen, effectiveId, effectiveType]);
 
+  // A person's own pages (/user) open this window too; they can't set the
+  // household's TMDb key, so the no-key notes point them at whoever runs it.
+  const personSide = /^\/user(\/|$)/.test(usePathname() || '');
+  const openTmdbKeySetting = () => { router.push(`/settings?tab=integrations&highlight=${encodeURIComponent('TMDb API key')}`); onClose(); };
+
   const toggleFollow = async () => {
     if (!effectiveId || followBusy) return;
     setFollowBusy(true);
@@ -401,7 +406,17 @@ export function MediaDetailModal({
       if (!followRow) {
         const row = await api.followSubject('show', effectiveId, details?.title || effectiveFallbackTitle || effectiveId, details?.poster || effectiveFallbackPoster || null);
         setFollowRow({ id: row.id, muted: row.muted });
-        toast.success('Following', { line: 'You’ll hear when it’s renewed, canceled or dated.' });
+        if (row.tmdbKey === false) {
+          // Without a TMDb key nothing about renewals or dates can arrive.
+          toast.success('Following, with no alerts yet', {
+            line: personSide
+              ? 'Renewals, cancellations and dates come from TMDb, and no TMDb key is set. Whoever runs SlickSync can add one.'
+              : 'Renewals, cancellations and dates come from TMDb, and no TMDb key is set.',
+            actions: personSide ? undefined : [{ label: 'Add a key', onClick: openTmdbKeySetting }],
+          });
+        } else {
+          toast.success('Following', { line: 'You’ll hear when it’s renewed, canceled or dated.' });
+        }
       } else if (followRow.muted) {
         await api.muteFollow(followRow.id, false);
         setFollowRow({ ...followRow, muted: false });
@@ -2107,9 +2122,11 @@ export function MediaDetailModal({
                         <p className="text-sm text-muted py-4 text-center">Loading filmography…</p>
                       ) : personView.unavailable ? (
                         <p className="text-xs text-subtle py-3">
-                          {personView.unavailable === 'nokey'
-                            ? 'Cast deep-dive needs a TMDb API key (Settings → add one, or set TMDB_API_KEY).'
-                            : 'Could not load this filmography just now. Tap the name again to retry.'}
+                          {personView.unavailable !== 'nokey'
+                            ? 'Could not load this filmography just now. Tap the name again to retry.'
+                            : personSide
+                              ? 'Cast details need a TMDb key, which whoever runs SlickSync can add.'
+                              : <>Cast details need a TMDb key. <button type="button" onClick={openTmdbKeySetting} className="font-semibold" style={{ color: 'var(--color-primary)' }}>Add one</button></>}
                         </p>
                       ) : personView.credits.length === 0 ? (
                         <p className="text-sm text-muted py-3">No other titles found.</p>

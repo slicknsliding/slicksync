@@ -308,7 +308,7 @@ export function NotificationsV2({ arrange, sync, setSync, save, saveMany, webhoo
             title="This phone"
             also="Phone notifications (PWA)"
             line="Native notifications on this device, even when SlickSync is closed. Install SlickSync to your home screen first."
-            below={<PushNotificationToggle />}
+            below={<PushNotificationToggle alerts={{ settings: sync as Record<string, unknown>, saveMany }} />}
           />
           <div className="py-3">
             <NotificationSound />

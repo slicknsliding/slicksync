@@ -22,17 +22,21 @@ import { useTVModal } from '@/components/tv/useTVModal';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { placePopup, popupStyle, useFitPopup, useFollowAnchor, type PopupPlacement } from '@/lib/anchoredPopup';
 import { AioHealthBody } from './AioHealthButton';
-import { AioHistoryBody, PutBackDialog, useAioHistory, type Version } from './AioHistoryButton';
+import { AioHistoryBody, PutBackDialog, useAioHistory, type Kind, type Version } from './AioHistoryButton';
 
 type View = 'health' | 'history';
 const VIEWS: { id: View; label: string }[] = [{ id: 'health', label: 'Health' }, { id: 'history', label: 'History' }];
 const NONE_SEEN: Record<View, boolean> = { health: false, history: false };
 
-export function AioStreamsButton({ userId, name }: { userId: string; name: string }) {
+// On an AIOMetadata person's page the same pill is "AIOMetadata", and its box
+// is the history alone: there is no health read to show beside it.
+export function AioStreamsButton({ userId, name, kind = 'aiostreams' }: { userId: string; name: string; kind?: Kind }) {
+  const aiom = kind === 'aiometadata';
+  const label = aiom ? 'AIOMetadata' : 'AIOStreams';
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<PopupPlacement | null>(null);
-  const [view, setView] = useState<View>('health');
+  const [view, setView] = useState<View>(aiom ? 'history' : 'health');
   const [restoring, setRestoring] = useState<Version | null>(null);
   const isTV = useIsTV();
 
@@ -61,7 +65,7 @@ export function AioStreamsButton({ userId, name }: { userId: string; name: strin
   };
   const toggle = () => {
     if (open) { close(); return; }
-    show('health');
+    show(aiom ? 'history' : 'health');
   };
   useFitPopup(panel, open, () => { const at = place(); if (at) setAnchor(at); }, close);
   useFollowAnchor(open, () => [button.current?.getBoundingClientRect() ?? null], () => { const at = place(); if (at) setAnchor(at); });
@@ -93,7 +97,7 @@ export function AioStreamsButton({ userId, name }: { userId: string; name: strin
   return (
     <>
       <ActionPill ref={button} icon={HeartIcon} open={open} onClick={toggle}>
-        AIOStreams
+        {label}
       </ActionPill>
       {open && anchor && typeof document !== 'undefined' && createPortal(
         <>
@@ -102,15 +106,15 @@ export function AioStreamsButton({ userId, name }: { userId: string; name: strin
             ref={panel}
             role="dialog"
             data-mh-root=""
-            aria-label={`AIOStreams for ${name}`}
+            aria-label={`${label} for ${name}`}
             className="fixed z-[9999] rounded-2xl border border-default shadow-2xl p-4 space-y-3"
             style={{ ...popupStyle(anchor), background: 'var(--color-surface)' }}
           >
             <div>
-              <p className="text-sm font-semibold text-default">AIOStreams for {name}</p>
-              <p className="text-xs text-muted mt-0.5">What AIOStreams says about their setup, and every version of it.</p>
+              <p className="text-sm font-semibold text-default">{aiom ? `AIOMetadata history for ${name}` : `AIOStreams for ${name}`}</p>
+              <p className="text-xs text-muted mt-0.5">{aiom ? 'Every version of their configuration SlickSync has seen, newest first.' : 'What AIOStreams says about their setup, and every version of it.'}</p>
             </div>
-            <div role="tablist" aria-label="Show" className="inline-flex gap-1 p-[3px] rounded-xl border border-default">
+            {!aiom && <div role="tablist" aria-label="Show" className="inline-flex gap-1 p-[3px] rounded-xl border border-default">
               {VIEWS.map((v) => (
                 <button
                   key={v.id}
@@ -125,21 +129,24 @@ export function AioStreamsButton({ userId, name }: { userId: string; name: strin
                   {v.label}
                 </button>
               ))}
-            </div>
+            </div>}
             {/* Health stays mounted while History shows, so a test search
                 and the chosen range are still there on the way back. */}
-            <div hidden={view !== 'health'}>
-              <AioHealthBody userId={userId} active={seen.health} />
-            </div>
+            {!aiom && (
+              <div hidden={view !== 'health'}>
+                <AioHealthBody userId={userId} active={seen.health} />
+              </div>
+            )}
             {view === 'history' && (
               // The confirmation is a dialog of its own; the popup would sit on top of it.
-              <AioHistoryBody {...history} onPutBack={(v) => { setRestoring(v); close(); }} />
+              <AioHistoryBody {...history} kind={kind} onPutBack={(v) => { setRestoring(v); close(); }} />
             )}
+            {aiom && !!history.state?.available && history.state.versions.length > 0 && <p className="text-xs text-subtle">Read every 30 minutes.</p>}
           </div>
         </>,
         document.body,
       )}
-      <PutBackDialog userId={userId} name={name} version={restoring} onClose={() => setRestoring(null)} onDone={history.setState} />
+      <PutBackDialog userId={userId} name={name} kind={kind} version={restoring} onClose={() => setRestoring(null)} onDone={history.setState} />
     </>
   );
 }

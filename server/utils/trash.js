@@ -244,6 +244,7 @@ async function purgePeopleIn(prisma, items) {
           await require('./personMessages').forgetPersonMessages(prisma, accountId, userId)
           const { cfg } = await readSync(prisma, accountId)
           if (cfg.traxFollowCatalogs?.[userId]) await require('./traxCatalogFollow').setFollowing(prisma, accountId, userId, false)
+          if (cfg.traxHideWatched?.[userId]) await require('./traxHideWatched').setOn(prisma, accountId, userId, false)
           if (cfg.expiryWarned && userId in cfg.expiryWarned) {
             await require('./accountSyncKey').updateAccountSyncKey(prisma, accountId, 'expiryWarned', (cur) => {
               const { [userId]: _gone, ...rest } = cur || {}

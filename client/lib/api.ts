@@ -933,6 +933,17 @@ class ApiClient {
     );
   }
 
+  /** The account-wide "put wiped collections back by themselves" switch. */
+  async getCollectionsAutoRestore() {
+    return this.fetch<{ autoRestore: boolean }>('/users/collections-guard/settings');
+  }
+
+  async setCollectionsAutoRestore(autoRestore: boolean) {
+    return this.fetch<{ autoRestore: boolean }>('/users/collections-guard/settings', {
+      method: 'PUT', body: JSON.stringify({ autoRestore }),
+    });
+  }
+
   async restoreCollectionsSnapshot(userId: string, profileId: number, kind: 'collections' | 'layout' = 'collections') {
     return this.fetch<{ success: boolean; restoredCount?: number; restoredItems?: number; from: string }>('/users/collections-guard/restore', {
       method: 'POST', body: JSON.stringify({ userId, profileId, kind }),
@@ -2663,6 +2674,15 @@ class ApiClient {
     return this.fetch<{ on: boolean }>(`/users/${encodeURIComponent(userId)}/trax-follow-catalogs`, { method: 'PUT', body: JSON.stringify({ on }) });
   }
 
+  /** "Leave out what they've watched" on their SlickTrax Watchlist row. */
+  async getTraxHideWatched(userId: string) {
+    return this.fetch<{ on: boolean }>(`/users/${encodeURIComponent(userId)}/trax-hide-watched`);
+  }
+
+  async setTraxHideWatched(userId: string, on: boolean) {
+    return this.fetch<{ on: boolean }>(`/users/${encodeURIComponent(userId)}/trax-hide-watched`, { method: 'PUT', body: JSON.stringify({ on }) });
+  }
+
   async getAioRotateKeys(userId: string) {
     return this.fetch<{ available: boolean; canWrite?: boolean; enabled?: boolean }>(`/jellyfin/users/${encodeURIComponent(userId)}/aio-rotate-keys`);
   }
@@ -2806,7 +2826,7 @@ class ApiClient {
     return this.fetch<AioHistory>(`/jellyfin/users/${encodeURIComponent(userId)}/aio-history`);
   }
 
-  async restoreAioVersion(userId: string, snapshotId: string, keep: { services: boolean; users: boolean; apiKeys: boolean }) {
+  async restoreAioVersion(userId: string, snapshotId: string, keep: { services: boolean; users: boolean; apiKeys: boolean; signins?: boolean }) {
     return this.fetch<AioHistory>(`/jellyfin/users/${encodeURIComponent(userId)}/aio-history/${encodeURIComponent(snapshotId)}/restore`, { method: 'POST', body: JSON.stringify({ keep }) });
   }
 
@@ -2944,8 +2964,14 @@ class ApiClient {
     });
   }
 
-  async updateHouseholdServer(id: string, data: { name?: string; groupIds?: string[] }) {
-    return this.fetch<{ id: string; name: string; groupIds: string[] }>(`/jellyfin/household-servers/${encodeURIComponent(id)}`, {
+  /** The libraries the server has right now. */
+  async householdServerLibraries(id: string) {
+    return this.fetch<{ libraries: { id: string; name: string }[] }>(`/jellyfin/household-servers/${encodeURIComponent(id)}/libraries`);
+  }
+
+  /** `libraries`: a pick per group; a group left out (or null) sees all of them. */
+  async updateHouseholdServer(id: string, data: { name?: string; groupIds?: string[]; libraries?: Record<string, string[] | null>; alsoExisting?: boolean }) {
+    return this.fetch<{ id: string; name: string; groupIds: string[]; changes?: HouseholdServerChange[] }>(`/jellyfin/household-servers/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
@@ -4240,14 +4266,18 @@ export interface SyncHistoryEntry {
 export interface VaultHistoryEntry {
   id: string;
   at: string;
-  action: 'shown' | 'copied' | 'moved' | 'changed' | 'added' | 'swapped';
+  action: 'shown' | 'copied' | 'moved' | 'changed' | 'added' | 'swapped' | 'tested';
   device: string | null;
   ip: string | null;
+  /** A Test's result: "ok", "rejected", "rejected:403" or "unknown". */
+  result?: string | null;
 }
 
 export interface AioHistory {
   available: boolean;
-  versions: { id: string; at: string; reason: 'seen' | 'slicksync' | 'restore'; current: boolean; changes: string[]; addons: number; services: number; users: number }[];
+  /** AIOMetadata versions count catalogs and household users instead of addons, services and profiles. */
+  kind?: 'aiostreams' | 'aiometadata';
+  versions: { id: string; at: string; reason: 'seen' | 'slicksync' | 'restore'; current: boolean; changes: string[]; addons?: number; services?: number; catalogs?: number; users: number }[];
 }
 
 /** A show's episodes for "Caught up to here" (server/utils/catchUp.js). */
@@ -4528,6 +4558,12 @@ export interface HouseholdServer {
   address: string;
   groupIds: string[];
   groups: { id: string; name: string }[];
+  /** The libraries ticked for a group; a group not here sees all of them. */
+  libraries: Record<string, string[]>;
+  /** How many libraries the server had when last read, if known. */
+  libraryCount: number | null;
+  /** Also change accounts that were on the server before SlickSync. */
+  alsoExisting: boolean;
   /** Everyone in its groups. */
   people: number;
   withAccounts: number;
@@ -4557,7 +4593,7 @@ export interface KnownHouseholdServer {
 }
 
 export interface HouseholdServerChange {
-  action: 'made' | 'linked' | 'on' | 'off' | 'unlinked' | 'failed';
+  action: 'made' | 'linked' | 'on' | 'off' | 'unlinked' | 'libraries' | 'failed';
   personId?: string;
   name: string;
   server?: string;
@@ -5678,6 +5714,8 @@ export interface FollowedSubject {
   muted: boolean;
   createdAt: string;
   lastCheckedAt: string | null;
+  /** On following a show: whether a TMDb key is set (no key, no news for it). */
+  tmdbKey?: boolean;
 }
 
 export interface AnimeEntry {
