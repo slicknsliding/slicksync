@@ -22,6 +22,10 @@ const KEEP_DAYS = 30
 const MAX_ROWS = 50
 const MAX_REPORTERS = 100
 const ACCOUNT_HOURLY_CAP = 100
+// Reports from nobody who is signed in (only possible when the gate is off or
+// open to this route) get their own small budget, so they cannot use up the
+// signed-in people's.
+const ANON_HOURLY_CAP = 30
 
 // The app's own top-level pages (client/app). Any other first segment is not
 // one of ours, so it is not kept either.
@@ -110,7 +114,7 @@ function oneAtATime(key, fn) {
 
 // Reports per account in the current hour.
 const hourly = new Map()
-function overHourlyCap(accountId, now) {
+function overHourlyCap(accountId, now, cap = ACCOUNT_HOURLY_CAP) {
   const hour = Math.floor(now.getTime() / 3600000)
   const hit = hourly.get(accountId)
   if (!hit || hit.hour !== hour) {
@@ -119,7 +123,7 @@ function overHourlyCap(accountId, now) {
     return false
   }
   hit.n += 1
-  return hit.n > ACCOUNT_HOURLY_CAP
+  return hit.n > cap
 }
 
 async function prune(prisma, accountId, now) {
@@ -170,8 +174,11 @@ async function sendCrashNotice(prisma, accountId, row) {
  * already sent its share this hour. A notice goes out the first time the same
  * crash has hit more than one person.
  */
-async function recordCrash(prisma, accountId, report = {}, { ua = '', now = new Date(), notify = sendCrashNotice } = {}) {
-  if (overHourlyCap(accountId, now)) return 'capped'
+async function recordCrash(prisma, accountId, report = {}, { ua = '', now = new Date(), notify = sendCrashNotice, anonymous = false } = {}) {
+  // An anonymous report picks its own client id, so it must never count as another
+  // person, never push the admin, and never push real rows out of the list: it only
+  // adds to a crash row that is already there, or starts one while there is room.
+  if (anonymous ? overHourlyCap(`anon:${accountId}`, now, ANON_HOURLY_CAP) : overHourlyCap(accountId, now)) return 'capped'
   const kind = cleanKind(report.kind)
   const page = cleanPage(report.page)
   const version = cleanVersion(report.version)
@@ -180,7 +187,12 @@ async function recordCrash(prisma, accountId, report = {}, { ua = '', now = new 
     const where = { accountId_kind_page_version: { accountId, kind, page, version } }
     let row = await prisma.screenCrash.findUnique({ where })
     if (!row) {
-      await prune(prisma, accountId, now)
+      if (anonymous) {
+        const kept = await prisma.screenCrash.findMany({ where: { accountId }, select: { id: true }, take: MAX_ROWS })
+        if (kept.length >= MAX_ROWS - 1) return 'capped'
+      } else {
+        await prune(prisma, accountId, now)
+      }
       const salt = crypto.randomBytes(16).toString('hex')
       await prisma.screenCrash.create({
         data: {
@@ -196,9 +208,9 @@ async function recordCrash(prisma, accountId, report = {}, { ua = '', now = new 
     browsers[browser] = (Number(browsers[browser]) || 0) + 1
     const reporters = Array.isArray(parse(row.reporters, [])) ? parse(row.reporters, []) : []
     const h = hashOf(row.salt, report.client)
-    if (!reporters.includes(h) && reporters.length < MAX_REPORTERS) reporters.push(h)
+    if (!anonymous && !reporters.includes(h) && reporters.length < MAX_REPORTERS) reporters.push(h)
     const people = Math.max(row.people, reporters.length)
-    const tell = people > 1 && !row.noticeSent
+    const tell = !anonymous && people > 1 && !row.noticeSent
     row = await prisma.screenCrash.update({
       where: { id: row.id },
       data: {

@@ -22,6 +22,7 @@
 
 const { safeFetch, instancePolicy } = require('./safeUrl')
 const { Jimp } = require('jimp')
+const { readBounded } = require('./boundedBody')
 const { monthBoundsInTimezone } = require('./dateUtils')
 const { postDiscordFile } = require('./notify')
 const { isPushEnabled, sendPushToAccount } = require('./pushNotifications')
@@ -79,11 +80,16 @@ async function watchedTitles(prisma, accountId, yearMonth, timeZone) {
   return Array.from(byId.values()).sort((a, b) => b.watchedAt - a.watchedAt)
 }
 
-async function fetchPosterTile(url) {
+// A poster address comes from the person's provider; one that never finishes
+// or sends far more than a poster must not hold up the pass over every account.
+const TILE_TIMEOUT_MS = 15000
+const TILE_MAX_BYTES = 10 * 1024 * 1024
+
+async function fetchPosterTile(url, { timeoutMs = TILE_TIMEOUT_MS } = {}) {
   try {
-    const res = await safeFetch(url, {}, instancePolicy())
+    const res = await safeFetch(url, { signal: AbortSignal.timeout(timeoutMs) }, instancePolicy())
     if (!res.ok) return null
-    const buf = Buffer.from(await res.arrayBuffer())
+    const buf = await readBounded(res, { maxBytes: TILE_MAX_BYTES, timeoutMs })
     const img = await Jimp.read(buf)
     img.cover({ w: TILE_W, h: TILE_H })
     return img
@@ -228,4 +234,4 @@ function scheduleMosaicMonitor(prisma, accountId) {
   mosaicTimer = setInterval(() => checkAllAccounts(prisma, accountId), CHECK_INTERVAL_MS)
 }
 
-module.exports = { getMonthTitles, buildMosaicBuffer, generateAndPostMosaic, scheduleMosaicMonitor, MAX_TILES }
+module.exports = { fetchPosterTile, getMonthTitles, buildMosaicBuffer, generateAndPostMosaic, scheduleMosaicMonitor, MAX_TILES }

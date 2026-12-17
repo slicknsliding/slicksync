@@ -43,6 +43,13 @@ function fakeDb() {
       },
       findMany: async () => [],
     },
+    // Each person is in a group of their own household, as a portal member is.
+    group: {
+      findMany: async () => [
+        { id: 'g1', accountId: 'acc1', isActive: true, userIds: JSON.stringify(['p1']) },
+        { id: 'g2', accountId: 'acc2', isActive: true, userIds: JSON.stringify(['j1']) },
+      ],
+    },
   }
 }
 

@@ -1,7 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const { Readable, pipeline } = require('stream');
-const { logProxyRequest } = require('../utils/proxyLogger');
+const { logProxyRequest, clientIpOf } = require('../utils/proxyLogger');
 const { assertSafeUrl, safeFetch, instancePolicy } = require('../utils/safeUrl');
 
 // What safeFetch / assertSafeUrl say when the address itself is the problem
@@ -287,15 +287,9 @@ async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = n
 }
 
 /**
- * Get the real client IP address
+ * The address to log: req.ip only (see clientIpOf).
  */
-function getClientIp(req) {
-  const forwarded = req.get('x-forwarded-for');
-  if (forwarded) {
-    return forwarded.split(',')[0].trim();
-  }
-  return req.get('x-real-ip') || req.get('cf-connecting-ip') || req.ip;
-}
+const getClientIp = clientIpOf;
 
 module.exports = ({ getServerKey }) => {
   const router = express.Router();
@@ -316,7 +310,11 @@ module.exports = ({ getServerKey }) => {
     let errorMessage = null;
     
     // Helper to log request on finish
+    // A request that does not decrypt is not logged: anyone can send those, and they
+    // would push real entries out of the shared log.
+    let skipLog = false;
     const logRequest = () => {
+      if (skipLog) return;
       const responseTimeMs = Date.now() - startTime;
       logProxyRequest({
         addon: { name: 'Stream Proxy' }, // Generic name as we don't know the specific addon here
@@ -346,6 +344,7 @@ module.exports = ({ getServerKey }) => {
         console.log(`[StreamProxy] Decrypted URL on: ${safeOrigin(targetUrl)}`);
       } catch (e) {
         errorMessage = 'Invalid or expired stream URL';
+        skipLog = true;
         console.error('[StreamProxy] Error decrypting stream URL:', e.message);
         return res.status(400).json({ error: errorMessage });
       }
@@ -491,5 +490,6 @@ module.exports = ({ getServerKey }) => {
 };
 
 // Shared with the addon proxy, which serves the same kind of foreign bytes.
+module.exports.getClientIp = getClientIp;
 module.exports.isSafeContentType = isSafeContentType;
 module.exports.applyProxiedBodyHeaders = applyProxiedBodyHeaders;

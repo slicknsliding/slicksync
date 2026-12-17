@@ -17,6 +17,17 @@ function normalizeLumiere(raw) {
 module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUrl, getAccountId }) => {
   const router = express.Router();
 
+  // Turning 2FA on or off ends every other session of the account; the
+  // browser that made the change gets a fresh one and stays signed in (the
+  // same as a password change, routes/publicAuth.js). A private install with
+  // no login has no sessions to end.
+  async function endOtherSessions(req, res) {
+    if (INSTANCE_TYPE !== 'public' && !require('../utils/config').PRIVATE_AUTH_ENABLED) return;
+    const { bumpSessionVersion, setSessionCookies } = require('../utils/auth');
+    const version = await bumpSessionVersion(prisma, req.appAccountId);
+    setSessionCookies(res, req.appAccountId, version);
+  }
+
   const ensureDefaultAccount = async () => {
     // Only ever seeded as a placeholder (sign-in doesn't use it), so unless the
     // operator set one it is random rather than a well-known word.
@@ -2044,6 +2055,12 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
     try {
       const { secret, code } = req.body || {}
       if (!secret || !code) return res.status(400).json({ message: 'secret and code are required' })
+      // Setting up replaces the secret and the backup codes, so it is only
+      // for turning 2FA on. With it already on, a session alone could swap
+      // in a new second factor; Settings offers Turn off (which asks for a
+      // code) and New backup codes instead, never this.
+      const current = await prisma.appAccount.findUnique({ where: { id: req.appAccountId }, select: { twoFactorEnabled: true } })
+      if (current?.twoFactorEnabled) return res.status(409).json({ message: '2FA is already on' })
       if (!twoFactor.verifyTotp(secret, code)) return res.status(400).json({ message: 'Incorrect code - check your authenticator app and try again' })
 
       const backupCodes = twoFactor.generateBackupCodes()
@@ -2056,6 +2073,7 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           twoFactorBackupCodes: JSON.stringify(hashed),
         },
       })
+      await endOtherSessions(req, res)
       return res.json({ enabled: true, backupCodes })
     } catch (e) {
       console.error('Error enabling 2FA:', e)
@@ -2086,6 +2104,7 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
         where: { id: req.appAccountId },
         data: { twoFactorEnabled: false, twoFactorSecret: null, twoFactorBackupCodes: null },
       })
+      await endOtherSessions(req, res)
       return res.json({ enabled: false })
     } catch (e) {
       console.error('Error disabling 2FA:', e)

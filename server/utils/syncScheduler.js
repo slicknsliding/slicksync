@@ -87,8 +87,23 @@ async function performSyncOnce(prisma, getAccountId, scopedWhere, decrypt, reloa
   }
 }
 
+// Where each account stood when the schedule was last cleared. A re-seed
+// (any account saving its sync settings) reads this so everyone else keeps
+// their place, instead of an overdue account being pushed a whole interval
+// out again each time someone saves. Cleared and re-seeded back to back, so it
+// only counts for a moment.
+let retainedSlots = new Map()
+let retainedAt = 0
+const RETAINED_MAX_AGE_MS = 10 * 1000
+
 function clearSyncSchedule() {
   if (syncTimer) { clearInterval(syncTimer); syncTimer = null }
+  // The second clear of a clear-then-reseed finds an empty heap: keep what the first saw.
+  if (scheduleHeap.length > 0) {
+    retainedSlots = new Map()
+    for (const node of scheduleHeap) if (node.accountId) retainedSlots.set(String(node.accountId), { nextRunAt: node.nextRunAt, intervalMs: node.intervalMs })
+    retainedAt = Date.now()
+  }
   scheduleHeap = []
   schedulerGeneration++
 }
@@ -131,9 +146,11 @@ function scheduleSyncs(frequency, prisma, getAccountId, scopedWhere, decrypt, re
 
   const generation = schedulerGeneration
   const seedHeap = async () => {
+    const retained = Date.now() - retainedAt <= RETAINED_MAX_AGE_MS ? retainedSlots : new Map()
+    retainedSlots = new Map()
     if (INSTANCE_TYPE === 'public') {
       {
-        const accounts = await prisma.appAccount.findMany({ select: { id: true, sync: true } })
+        const accounts = await prisma.appAccount.findMany({ where: { disabled: false }, select: { id: true, sync: true } })
         for (const acc of accounts) {
           let syncCfg = acc.sync || null
           if (syncCfg && typeof syncCfg === 'string') { try { syncCfg = JSON.parse(syncCfg) } catch { syncCfg = null } }
@@ -170,6 +187,9 @@ function scheduleSyncs(frequency, prisma, getAccountId, scopedWhere, decrypt, re
             // First run at next midnight from now (ignore lastRunAt for first schedule)
             firstRunAt = nextMidnight(now)
           }
+          // An account that already had a slot with the same interval keeps it.
+          const kept = retained.get(String(acc.id))
+          if (kept && kept.intervalMs === intervalMs && Number.isFinite(kept.nextRunAt)) firstRunAt = kept.nextRunAt
           pushHeap({ accountId: acc.id, nextRunAt: firstRunAt, intervalMs })
         }
       }

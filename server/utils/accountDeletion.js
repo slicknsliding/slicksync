@@ -42,6 +42,25 @@ const ACCOUNT_TABLES = [
 // A table only one schema has (dbSizeSample is SQLite-only) is skipped.
 const deletes = (prisma, tables, where) => tables.filter((t) => prisma[t]?.deleteMany).map((t) => prisma[t].deleteMany({ where }))
 
+// Ids of the people in this account's Trash, other than those still live.
+async function trashedPeople(prisma, accountId, livePeople) {
+  const items = await prisma.trashItem.findMany({ where: { accountId, kind: 'user' }, select: { payload: true } }).catch(() => []);
+  const ids = new Set();
+  for (const item of items) {
+    try {
+      const id = JSON.parse(item.payload)?.user?.id;
+      if (typeof id === 'string' && id && !livePeople.includes(id)) ids.add(id);
+    } catch { /* an unreadable entry has nothing to name */ }
+  }
+  if (!ids.size) return [];
+  // Someone restored under the same id is live again (in any account): keep
+  // them. When this cannot be read the whole deletion stops: going on would
+  // take a live person's sign-ins and history with it.
+  const back = await prisma.user.findMany({ where: { id: { in: [...ids] } }, select: { id: true } });
+  for (const u of back) ids.delete(u.id);
+  return [...ids];
+}
+
 async function deleteAccountCascade(prisma, accountId) {
   const existing = await prisma.appAccount.findUnique({ where: { id: accountId }, select: { id: true, uuid: true } });
   if (!existing) {
@@ -52,8 +71,13 @@ async function deleteAccountCascade(prisma, accountId) {
   const where = { accountId };
   // Merged-in sign-ins carry only the person's id.
   const people = (await prisma.user.findMany({ where, select: { id: true } })).map((u) => u.id);
+  // People waiting in Recently deleted have no User row, but their sign-ins
+  // and history rows (keyed by userId alone) are still here: their ids are
+  // in the Trash entries.
+  const trashed = await trashedPeople(prisma, accountId, people);
   await prisma.$transaction([
     ...deletes(prisma, ['userProviderCredential'], { userId: { in: people } }),
+    ...(trashed.length ? deletes(prisma, PERSON_TABLES, { userId: { in: trashed } }) : []),
     ...deletes(prisma, ACCOUNT_TABLES, where),
     prisma.user.deleteMany({ where }),
     prisma.appAccount.delete({ where: { id: accountId } }),

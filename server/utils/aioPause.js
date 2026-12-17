@@ -67,7 +67,7 @@ async function pauseAccess(prisma, accountId, person) {
 async function presetResources(base) {
   try {
     const res = await safeFetch(`${base}/api/v1/status`, { signal: AbortSignal.timeout(15000) }, instancePolicy())
-    const body = await res.json()
+    const body = await require('./boundedBody').readJsonBounded(res)
     const list = body?.data?.settings?.presets || body?.data?.presets || []
     return new Map((Array.isArray(list) ? list : []).map((p) => [p?.ID, Array.isArray(p?.SUPPORTED_RESOURCES) ? p.SUPPORTED_RESOURCES : []]))
   } catch {
@@ -78,7 +78,7 @@ async function presetResources(base) {
 async function manifestResources(url) {
   try {
     const res = await safeFetch(url, { signal: AbortSignal.timeout(8000) }, instancePolicy())
-    const manifest = await res.json()
+    const manifest = await require('./boundedBody').readJsonBounded(res)
     return (Array.isArray(manifest?.resources) ? manifest.resources : []).map((r) => (typeof r === 'string' ? r : r?.name)).filter(Boolean)
   } catch {
     return []

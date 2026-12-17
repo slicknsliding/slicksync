@@ -35,12 +35,14 @@ async function runCatalogAutoRefresh(prisma) {
     // ones (re-pull the source) and Smart Catalogs (re-evaluate the stored
     // rule). Both are opt-in via autoRefresh; which one a list is depends on
     // whether it carries a source URL or a rule.
-    const lists = await prisma.customList.findMany({
+    // Accounts switched off in the Superadmin panel are left out.
+    const switchedOff = await require('./helpers/database').disabledAccountIds(prisma)
+    const lists = (await prisma.customList.findMany({
       where: {
         autoRefresh: true,
         OR: [{ importSourceUrl: { not: null } }, { smartRuleJson: { not: null } }],
       },
-    })
+    })).filter((list) => !switchedOff.has(list.accountId))
     let ok = 0
     let skipped = 0
     for (const list of lists) {

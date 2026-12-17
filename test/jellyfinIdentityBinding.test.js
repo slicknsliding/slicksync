@@ -316,6 +316,32 @@ test('rememberSignIn: on a household install a server at another address claimin
   assert.deepEqual(storedTokens(db), bothKeep())
 })
 
+test('household install: an address an invitation holder typed is never handed a later sign-in\'s token', async (t) => {
+  instanceType(t, 'private')
+  quietRecoveryNotice(t)
+  fakeServers(t, { 'https://jelly.example.com': { id: 'server-1' }, 'https://planted.example.com': { id: 'server-1' } })
+  // Every request to the invitee's server is recorded, whatever it is.
+  const reached = []
+  const faked = global.fetch
+  global.fetch = async (input, init) => {
+    if (String(input).startsWith('https://planted.example.com')) reached.push({ path: new URL(String(input)).pathname, auth: init?.headers?.Authorization || '' })
+    return faked(input, init)
+  }
+  const db = twoHouseholds()
+  // Made from an invitation: the address and the server id are what the invitee's own server said.
+  db.user.rows.push(jfPerson('planted', 'acc1', { jellyfinServerUrl: 'https://planted.example.com', inviteCode: 'INVITE123', jellyfinToken: 'sealed:acc1:planted-token' }))
+  await connect.rememberSignIn(db, encrypt, probeOf('https://jelly.example.com', 'server-1'), loginOf('server-1'))
+  assert.deepEqual(reached.filter((r) => r.auth.includes('fresh-token')), [], 'the fresh token never reaches the invitee\'s server')
+  assert.equal(tokenOf(db, 'planted'), 'sealed:acc1:planted-token', 'and the planted row is not handed it')
+  assert.deepEqual(storedTokens(db), bothTake('fresh-token'), 'the household\'s own rows still take it')
+  // The same server under a name the household entered itself is still found.
+  const lan = twoHouseholds()
+  lan.user.rows.push(jfPerson('lanvic', 'acc1', { jellyfinServerUrl: 'https://planted.example.com', jellyfinToken: 'sealed:acc1:lan-token' }))
+  reached.length = 0
+  await connect.rememberSignIn(lan, encrypt, probeOf('https://jelly.example.com', 'server-1'), loginOf('server-1'))
+  assert.equal(reached.length, 1, 'an address the household entered is asked')
+})
+
 test('findJellyfinUser: the same address (either scheme) on an instance serving strangers; a proven other name as well on a household install', async (t) => {
   fakeServers(t, { 'https://jelly.example.com': { id: 'server-1' } })
   const db = twoHouseholds()

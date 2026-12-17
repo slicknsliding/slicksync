@@ -83,7 +83,7 @@ module.exports = ({ prisma, getAccountId }) => {
     try {
       const { runFollowSweep } = require('../utils/followWatch')
       const { resolveTmdbKeyForAccount } = require('../utils/listImport')
-      await runFollowSweep(prisma, { resolveTmdbKeyForAccount })
+      await runFollowSweep(prisma, { resolveTmdbKeyForAccount, accountId: getAccountId(req) || 'default' })
       res.json({ success: true })
     } catch (e) {
       res.status(500).json({ error: publicMessage(e, 'Check failed') })

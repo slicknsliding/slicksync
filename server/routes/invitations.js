@@ -1199,10 +1199,12 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
       // Validate authKey and get email
       const { validateStremioAuthKey } = require('../utils/stremio')
       let stremioEmail = null
+      let signer = null
       try {
         const validation = await validateStremioAuthKey(authKey)
         if (validation && validation.user && validation.user.email) {
           stremioEmail = validation.user.email.toLowerCase().trim()
+          signer = validation.user
         }
       } catch (e) {
         const msg = (e && (e.message || e.error || '')) || ''
@@ -1222,12 +1224,32 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
       // Every Stremio person with this email - the opt-out is for the Stremio
       // account the key just proved. A Nuvio or Jellyfin person who happens to
       // share the email is someone else's sign-in and stays.
-      const users = await prisma.user.findMany({
+      const sameEmail = await prisma.user.findMany({
         where: {
           email: stremioEmail,
           providerType: 'stremio'
         }
       })
+
+      // An email is only a label: on an instance serving strangers anyone can
+      // add a person under someone else's email. A row is this Stremio
+      // account's only when the key it holds is the same account as the key
+      // presented (the check the portal sign-in makes), never by email alone.
+      const users = []
+      for (const row of sameEmail) {
+        let stored = null
+        try { if (row.stremioAuthKey) stored = decrypt(row.stremioAuthKey, { appAccountId: row.accountId || DEFAULT_ACCOUNT_ID || 'default' }) || null } catch {}
+        if (!stored) continue
+        if (stored === authKey) { users.push(row); continue }
+        try {
+          const kept = (await validateStremioAuthKey(stored))?.user
+          if (!kept) continue
+          const sameAccount = kept._id && signer._id
+            ? String(kept._id) === String(signer._id)
+            : !!kept.email && String(kept.email).toLowerCase() === String(signer.email || '').toLowerCase()
+          if (sameAccount) users.push(row)
+        } catch { /* a key Stremio no longer accepts proves nothing */ }
+      }
 
       // Nothing is touched on their Stremio account unless there is someone
       // here to opt out - a person SlickSync never held keeps their addons.

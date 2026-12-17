@@ -192,11 +192,11 @@ async function writeConfig({ serverUrl, account, password }, config) {
   }
   const cookie = await ownInstanceSession(base)
   let res = await put(cookie)
-  let body = await res.json().catch(() => null)
+  let body = await require('./boundedBody').readJsonBounded(res)
   // A session that ran out: sign in again once.
   if (cookie && (body?.error?.code === 'ADDON_PASSWORD_INVALID' || res.status === 401)) {
     const again = await ownInstanceSession(base, { fresh: true })
-    if (again) { res = await put(again); body = await res.json().catch(() => null) }
+    if (again) { res = await put(again); body = await require('./boundedBody').readJsonBounded(res) }
   }
   if (!res.ok || !body?.success) {
     // A protected AIOStreams (its own sign-in page switched on) only saves
@@ -471,7 +471,14 @@ async function checkConfigs(prisma, decrypt) {
       }
       continue
     }
-    await noteOutsideChanges(prisma, person, config, before)
+    // One configuration that cannot be compared (a hostile or broken body)
+    // must not end the pass for everyone after it.
+    try {
+      await noteOutsideChanges(prisma, person, config, before)
+    } catch (e) {
+      console.warn('[AIOStreamsConfig] could not compare a configuration:', e?.message)
+      continue
+    }
     // Live TV: the playlists and IPTV logins this setup carries are checked
     // by themselves, and the household hears when one stops, comes back or
     // is about to run out (utils/liveTvWatch.js). Never fatal to this pass.

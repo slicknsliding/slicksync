@@ -44,11 +44,19 @@ module.exports.createAuthGate = function createAuthGate({ INSTANCE_TYPE, PRIVATE
   // whenever the database hiccups.
   //
   // The same lookup records the day the account was used (see lastUsed.js).
-  async function refusalFor(accId) {
+  //
+  // A password change, new credentials and turning 2FA on or off raise the
+  // account's session version; a token made under an older one is
+  // refused. Tokens from before the field existed carry none, which counts as
+  // 0, so they stay valid until the first bump.
+  async function refusalFor(accId, tokenVersion) {
     try {
-      const acct = await prisma.appAccount.findUnique({ where: { id: accId }, select: { id: true, disabled: true, createdAt: true, lastActiveDay: true } });
+      const acct = await prisma.appAccount.findUnique({ where: { id: accId }, select: { id: true, disabled: true, createdAt: true, lastActiveDay: true, sessionVersion: true } });
       if (!acct || acct.disabled) {
         return { status: 401, message: acct ? 'This account has been disabled' : 'This account no longer exists' };
+      }
+      if ((Number(tokenVersion) || 0) !== (Number(acct.sessionVersion) || 0)) {
+        return { status: 401, message: 'This session has ended - sign in again' };
       }
       markUsed(prisma, acct);
       return null;
@@ -70,13 +78,13 @@ module.exports.createAuthGate = function createAuthGate({ INSTANCE_TYPE, PRIVATE
     // Without this a disabled account would renew itself for the whole life
     // of its refresh token (365d), not just the access token's 30d.
     if (checkAccount) {
-      const refusal = await refusalFor(rj.accId);
+      const refusal = await refusalFor(rj.accId, rj.sv);
       if (refusal) {
         res.status(refusal.status).json({ message: refusal.message });
         return 'refused';
       }
     }
-    const newAt = issueAccessToken(rj.accId);
+    const newAt = issueAccessToken(rj.accId, rj.sv);
     res.cookie(cookieName('sfm_at'), newAt, {
       httpOnly: true,
       secure: isProdEnv() || res.req?.secure === true,
@@ -142,7 +150,7 @@ module.exports.createAuthGate = function createAuthGate({ INSTANCE_TYPE, PRIVATE
       const decoded = accountToken(token, 'access');
       if (decoded) {
         if (checkAccount) {
-          const refusal = await refusalFor(decoded.accId);
+          const refusal = await refusalFor(decoded.accId, decoded.sv);
           if (refusal) return res.status(refusal.status).json({ message: refusal.message });
         }
         req.appAccountId = decoded.accId;
@@ -177,9 +185,36 @@ module.exports.createAuthGate = function createAuthGate({ INSTANCE_TYPE, PRIVATE
   }
 }
 
+// Did a browser say this request comes from another site? Sec-Fetch-Site is
+// the browser's own word; older ones only send Origin, whose host must then
+// match the one asked for (or the one a reverse proxy forwarded).
+function isCrossSite(req) {
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (site === 'cross-site') return true;
+  if (site === 'same-origin' || site === 'none') return false;
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  let originHost;
+  try { originHost = new URL(String(origin)).host.toLowerCase(); } catch { return true; }
+  const hosts = [req.headers.host, req.headers['x-forwarded-host']]
+    .filter(Boolean)
+    .flatMap((h) => String(h).split(','))
+    .map((h) => h.trim().toLowerCase());
+  return !hosts.includes(originHost);
+}
+
 module.exports.createCsrfGuard = function createCsrfGuard({ INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, pathIsAllowlisted, parseCookies, cookieName }) {
   return function csrfGuard(req, res, next) {
-    if (INSTANCE_TYPE !== 'public' && !PRIVATE_AUTH_ENABLED) return next();
+    if (INSTANCE_TYPE !== 'public' && !PRIVATE_AUTH_ENABLED) {
+      // No login on a private install: a web page the operator visits could
+      // still make their browser post to this address. Refuse what the
+      // browser itself marks as coming from another site; scripts and other
+      // servers send neither header and carry on.
+      if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+      if (!String(req.path || '').startsWith('/api/') || pathIsAllowlisted(req.path)) return next();
+      if (isCrossSite(req)) return res.status(403).json({ message: 'Cross-site request refused' });
+      return next();
+    }
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
     if (pathIsAllowlisted(req.path)) return next();
     const cookies = parseCookies(req);

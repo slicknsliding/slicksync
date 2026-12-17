@@ -200,11 +200,13 @@ test('opting out: a Stremio account SlickSync never held keeps its addons', asyn
 
 test('opting out: their people are removed first, then the Stremio addons, and only Stremio people with that email go', async (t) => {
   const rows = [
-    { id: 'house1', email: 'former@example.com', providerType: 'stremio', accountId: 'acc1' },
-    { id: 'house2', email: 'former@example.com', providerType: 'stremio', accountId: 'acc2' },
+    { id: 'house1', email: 'former@example.com', providerType: 'stremio', accountId: 'acc1', stremioAuthKey: 'key-ok' },
+    { id: 'house2', email: 'former@example.com', providerType: 'stremio', accountId: 'acc2', stremioAuthKey: 'key-ok' },
     { id: 'nuvio', email: 'former@example.com', providerType: 'nuvio', accountId: 'acc1' },
     { id: 'jelly', email: 'former@example.com', providerType: 'jellyfin', accountId: 'acc1' },
     { id: 'bystander', email: 'bystander@example.com', providerType: 'stremio', accountId: 'acc1' },
+    // Someone else's person filed under the same email: the key it holds is not this Stremio account.
+    { id: 'lookalike', email: 'former@example.com', providerType: 'stremio', accountId: 'acc3', stremioAuthKey: 'key-other' },
   ]
   const events = optOutWorld(t, { rows })
   const call = await serve(t, { user: table(rows) })
@@ -216,11 +218,11 @@ test('opting out: their people are removed first, then the Stremio addons, and o
     'deleted:house1', 'deleted:house2',
     'stremio:signed-in:key-ok', 'stremio:addonCollectionSet', 'stremio:addonCollectionGet',
   ])
-  assert.deepEqual(rows.map((r) => r.id).sort(), ['bystander', 'jelly', 'nuvio'])
+  assert.deepEqual(rows.map((r) => r.id).sort(), ['bystander', 'jelly', 'lookalike', 'nuvio'])
 })
 
 test('opting out: if removing them fails, nothing is taken off their Stremio account', async (t) => {
-  const rows = [{ id: 'house1', email: 'former@example.com', providerType: 'stremio', accountId: 'acc1' }]
+  const rows = [{ id: 'house1', email: 'former@example.com', providerType: 'stremio', accountId: 'acc1', stremioAuthKey: 'key-ok' }]
   const events = optOutWorld(t, { rows, deleteFails: true })
   const call = await serve(t, { user: table(rows) })
   const res = await call('POST', '/invite/delete-user', { authKey: 'key-ok' })
@@ -230,7 +232,7 @@ test('opting out: if removing them fails, nothing is taken off their Stremio acc
 })
 
 test('opting out: they are out of SlickSync even when Stremio does not answer afterwards', async (t) => {
-  const rows = [{ id: 'house1', email: 'former@example.com', providerType: 'stremio', accountId: 'acc1' }]
+  const rows = [{ id: 'house1', email: 'former@example.com', providerType: 'stremio', accountId: 'acc1', stremioAuthKey: 'key-ok' }]
   const events = optOutWorld(t, { rows, clearFails: true })
   const call = await serve(t, { user: table(rows) })
   const res = await call('POST', '/invite/delete-user', { authKey: 'key-ok' })
@@ -246,7 +248,7 @@ test('opting out: they are out of SlickSync even when Stremio does not answer af
 })
 
 test('opting out: addons Stremio still lists afterwards are reported as not cleared', async (t) => {
-  const rows = [{ id: 'house1', email: 'former@example.com', providerType: 'stremio', accountId: 'acc1' }]
+  const rows = [{ id: 'house1', email: 'former@example.com', providerType: 'stremio', accountId: 'acc1', stremioAuthKey: 'key-ok' }]
   optOutWorld(t, { rows, addonsLeft: true })
   const call = await serve(t, { user: table(rows) })
   const res = await call('POST', '/invite/delete-user', { authKey: 'key-ok' })

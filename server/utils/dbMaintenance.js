@@ -173,6 +173,13 @@ async function runIntegrityCheck(prisma) {
 // constants' own comment for how that was verified.
 async function pruneLogs(prisma) {
   if (!getDbFilePath()) return null
+  const result = await trimLogTables(prisma)
+  saveSettings({ lastPruneAt: new Date().toISOString() })
+  return result
+}
+
+// The two row trims, with no file steps, so Postgres runs them too.
+async function trimLogTables(prisma) {
   const result = { healthHistoryDeleted: 0, automationRunsDeleted: 0 }
 
   // Per-addon, so a fleet with many addons doesn't lose one addon's whole
@@ -212,8 +219,6 @@ async function pruneLogs(prisma) {
     runsDeleted += count
   }
   if (runsDeleted > 0) result.automationRunsDeleted = runsDeleted
-
-  saveSettings({ lastPruneAt: new Date().toISOString() })
   return result
 }
 
@@ -273,6 +278,8 @@ async function trimPublicNotifications(prisma) {
     if (pruned?.notificationsDeleted) {
       console.log(`[DbMaintenance] Cleared ${pruned.notificationsDeleted} read notifications older than ${pruned.days} days`)
     }
+    // Automation run logs and addon health history grow on Postgres too.
+    await trimLogTables(prisma).catch((e) => console.warn('[DbMaintenance] Log trim failed:', e?.message))
     return pruned
   } catch (e) {
     console.warn('[DbMaintenance] Notification trim failed:', e?.message)

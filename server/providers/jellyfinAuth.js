@@ -29,19 +29,58 @@ function restrictsPrivateAddresses() {
 /**
  * fetch for a request to a stored or typed server address. Where the address
  * has to be a public one it goes through safeFetch, which checks the address
- * and every redirect; a household install keeps plain fetch and its LAN.
+ * and every redirect; a household install keeps its LAN, but still refuses
+ * link-local (where a cloud host keeps its credentials).
  * An address that is refused throws an Error with `.status` 400.
  */
 async function guardedFetch(url, init) {
-  if (!restrictsPrivateAddresses()) return fetch(url, init)
+  const strict = restrictsPrivateAddresses()
   try {
-    return await require('../utils/safeUrl').safeFetch(url, init, { allowPrivate: false })
+    return strict
+      ? await require('../utils/safeUrl').safeFetch(url, init, { allowPrivate: false })
+      : await householdFetch(url, init)
   } catch (e) {
-    if (ADDRESS_REFUSALS.has(e?.message)) {
-      throw Object.assign(new Error(e.message === 'blocked host' ? 'That address is on a private network, which this instance cannot reach' : `Server address not usable: ${e.message}`), { status: 400 })
-    }
+    if (ADDRESS_REFUSALS.has(e?.message)) throw refusalError(e, strict)
     throw e
   }
+}
+
+// fetch for a household install: its LAN stays reachable, but link-local (where
+// a cloud host keeps its credentials) is refused, for the address and for every
+// redirect it answers with. A name that does not resolve is left for the
+// request itself to fail on, as it always did there.
+async function householdFetch(url, init = {}) {
+  const { assertSafeUrl } = require('../utils/safeUrl')
+  let current = String(url)
+  let options = { ...init, redirect: 'manual' }
+  for (let hop = 0; ; hop++) {
+    try { await assertSafeUrl(current, { allowPrivate: true }) } catch (e) { if (e?.message !== 'unresolvable host') throw e }
+    const res = await fetch(current, options)
+    const location = [301, 302, 303, 307, 308].includes(res.status) ? res.headers?.get?.('location') : null
+    if (!location) return res
+    if (hop >= 5) throw new Error('too many redirects')
+    try { await res.body?.cancel() } catch {}
+    const next = new URL(location, current)
+    const method = String(options.method || 'GET').toUpperCase()
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+      const { body: _body, ...rest } = options
+      options = { ...rest, method: 'GET' }
+    }
+    // Credentials meant for the first host do not travel to another one.
+    if (next.origin !== new URL(current).origin && options.headers) {
+      const headers = new Headers(options.headers)
+      for (const name of ['authorization', 'cookie', 'proxy-authorization']) headers.delete(name)
+      options = { ...options, headers }
+    }
+    current = next.toString()
+  }
+}
+
+function refusalError(e, strict) {
+  const message = e.message === 'blocked host'
+    ? (strict ? 'That address is on a private network, which this instance cannot reach' : 'Server address not usable: blocked host')
+    : `Server address not usable: ${e.message}`
+  return Object.assign(new Error(message), { status: 400 })
 }
 
 /**
@@ -160,13 +199,13 @@ async function jfRequest(baseUrl, path, { method = 'GET', token, deviceId, devic
     // Where the address has to be a public one, so does every place the
     // server sends the request on to: a public address can answer with a
     // redirect to the network behind this one.
+    // A household install still reaches its own LAN, but never link-local
+    // (the cloud metadata address): allowPrivate keeps only that refusal.
     res = checkAddress
       ? await require('../utils/safeUrl').safeFetch(`${baseUrl}${path}`, init, { allowPrivate: false })
-      : await fetch(`${baseUrl}${path}`, init)
+      : await householdFetch(`${baseUrl}${path}`, init)
   } catch (e) {
-    if (checkAddress && ADDRESS_REFUSALS.has(e?.message)) {
-      throw Object.assign(new Error(e.message === 'blocked host' ? 'That address is on a private network, which this instance cannot reach' : `Server address not usable: ${e.message}`), { status: 400 })
-    }
+    if (ADDRESS_REFUSALS.has(e?.message)) throw refusalError(e, checkAddress)
     const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError'
     throw Object.assign(new Error(timedOut ? 'The server did not answer in time' : `Could not reach the server: ${e?.cause?.code || e?.message || 'network error'}`), { status: 502, unreachable: true })
   }

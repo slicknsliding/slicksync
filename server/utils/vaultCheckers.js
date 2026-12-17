@@ -443,6 +443,9 @@ function openNntpSocket(address, port, tlsOn, servername, timeoutMs) {
 
 // Lines in, lines out, over a connected socket; a read fails when the
 // connection ends or the shared deadline passes.
+const NNTP_MAX_LINE = 64 * 1024
+const NNTP_MAX_QUEUED = 1000
+
 function nntpLineConnection(socket, deadlineMs) {
   let buffer = ''
   let failure = null
@@ -456,7 +459,17 @@ function nntpLineConnection(socket, deadlineMs) {
   const timer = setTimeout(() => { fail(new Error('Connection timed out')); socket.destroy() }, Math.max(1, deadlineMs))
   socket.setEncoding('utf8')
   socket.on('data', (chunk) => {
+    if (failure) return
     buffer += chunk
+    // A real server's lines are a few hundred bytes; one that never ends a line
+    // or floods blank ones is not speaking NNTP, so give up before it fills memory.
+    if (buffer.length > NNTP_MAX_LINE || lines.length > NNTP_MAX_QUEUED) {
+      buffer = ''
+      lines.length = 0
+      fail(new Error('The server sent too much data'))
+      socket.destroy()
+      return
+    }
     let i
     while ((i = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, i).replace(/\r$/, '')
@@ -901,4 +914,4 @@ async function runCheck(testType, secret, config) {
   }
 }
 
-module.exports = { runCheck, CHECKERS, effectiveTestType, storableExpiry, END_DATE_FROM_SERVICE, nntpConversation, nntpLogin, fetchAiModels, xtreamBase, m3uXtreamLogin, TORBOX_PLANS }
+module.exports = { runCheck, CHECKERS, effectiveTestType, storableExpiry, END_DATE_FROM_SERVICE, nntpConversation, nntpLineConnection, nntpLogin, fetchAiModels, xtreamBase, m3uXtreamLogin, TORBOX_PLANS }

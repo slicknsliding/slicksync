@@ -130,11 +130,17 @@ async function findActor(server, decrypt) {
 // imdb id -> Jellyfin item id, per server, briefly cached so the page stays quick.
 const indexCache = new Map()
 
+// A library walk reads at most this many items, like the Jellyfin provider's own walk.
+const INDEX_MAX_ITEMS = 50000
+
 async function libraryIndex(s, server, { fresh = false } = {}) {
-  const hit = indexCache.get(server.key)
+  // Per account and Jellyfin user as well as server: the server's id is whatever
+  // that server reports, so two accounts can land on the same key.
+  const cacheKey = `${s.person?.accountId || ''}|${s.userId || ''}|${server.key}`
+  const hit = indexCache.get(cacheKey)
   if (!fresh && hit && Date.now() - hit.at < INDEX_TTL_MS) return hit.map
   const map = new Map()
-  for (let start = 0; ; start += PAGE) {
+  for (let start = 0; start < INDEX_MAX_ITEMS; start += PAGE) {
     const page = await call(s, `/Items?userId=${encodeURIComponent(s.userId)}&Recursive=true&IncludeItemTypes=Movie,Series&Fields=ProviderIds&StartIndex=${start}&Limit=${PAGE}`, { timeoutMs: 60000 })
     const items = Array.isArray(page?.Items) ? page.Items : []
     for (const item of items) {
@@ -143,7 +149,7 @@ async function libraryIndex(s, server, { fresh = false } = {}) {
     }
     if (items.length < PAGE) break
   }
-  indexCache.set(server.key, { at: Date.now(), map })
+  indexCache.set(cacheKey, { at: Date.now(), map })
   return map
 }
 
@@ -421,4 +427,4 @@ function scheduleServerCollections(prisma, decrypt) {
   timer = setInterval(run, SYNC_INTERVAL_MS)
 }
 
-module.exports = { serverDisplayName, serversFor, describeServer, setCatalog, syncServer, scheduleServerCollections, serverKeyOf, syncOne, findActor, sessionFor, call, setCollectionPicture }
+module.exports = { libraryIndex, serverDisplayName, serversFor, describeServer, setCatalog, syncServer, scheduleServerCollections, serverKeyOf, syncOne, findActor, sessionFor, call, setCollectionPicture }

@@ -222,6 +222,36 @@ async function fetchOriginWithRetry(src, { followRedirects = true } = {}) {
 const recentSources = new Map() // src -> { at, buf }
 const RECENT_SOURCE_MS = 60 * 1000
 const RECENT_SOURCE_MAX = 64
+// ...and no more than this many bytes held in all, so a run of large sources
+// cannot pin hundreds of megabytes.
+const RECENT_SOURCE_BYTES = 48 * 1024 * 1024
+
+// Remember a source for a minute: aged entries go first, then the oldest
+// until both the count and the byte budget hold.
+function rememberSource(src, buf) {
+  const now = Date.now()
+  recentSources.delete(src)
+  for (const [key, held] of recentSources) {
+    if (now - held.at >= RECENT_SOURCE_MS) recentSources.delete(key)
+  }
+  if (buf.length > RECENT_SOURCE_BYTES) return
+  recentSources.set(src, { at: now, buf })
+  let total = 0
+  for (const held of recentSources.values()) total += held.buf.length
+  for (const [key, held] of recentSources) {
+    if (recentSources.size <= RECENT_SOURCE_MAX && total <= RECENT_SOURCE_BYTES) break
+    recentSources.delete(key)
+    total -= held.buf.length
+  }
+}
+
+// Nothing may keep a buffer past its minute just because no new source came in.
+setInterval(() => {
+  const now = Date.now()
+  for (const [key, held] of recentSources) {
+    if (now - held.at >= RECENT_SOURCE_MS) recentSources.delete(key)
+  }
+}, RECENT_SOURCE_MS).unref()
 
 // The source bytes, wherever they live.
 async function readSource(src, localFile, followRedirects = true) {
@@ -234,8 +264,7 @@ async function readSource(src, localFile, followRedirects = true) {
   // The fetch's own timer stops once headers arrive; the body gets its own cap and deadline.
   const buf = await readBounded(upstream, { maxBytes: MAX_SOURCE_BYTES, timeoutMs: FETCH_TIMEOUT_MS })
     .catch((e) => { throw e?.code === 'BODY_TOO_LARGE' ? new Error('bad size') : e })
-  recentSources.set(src, { at: Date.now(), buf })
-  while (recentSources.size > RECENT_SOURCE_MAX) recentSources.delete(recentSources.keys().next().value)
+  rememberSource(src, buf)
   return buf
 }
 
@@ -348,6 +377,8 @@ async function warm(src, w) {
 }
 
 module.exports = {
+  rememberSource,
+  recentSources,
   ALLOWED_WIDTHS,
   snapWidth,
   resolveLocalAvatar,

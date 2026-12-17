@@ -196,15 +196,54 @@ function cookieName(base) {
 /**
  * Issue access token
  */
-function issueAccessToken(appAccountId) {
-  return jwt.sign({ accId: appAccountId, typ: 'access' }, jwtSecret(), { expiresIn: '30d' });
+// `version` is the account's session version (AppAccount.sessionVersion). It is
+// written into the token only once it is above 0, so an account that never had
+// its sessions ended keeps issuing the same tokens as before.
+function sessionClaim(version) {
+  const sv = Number(version);
+  return Number.isInteger(sv) && sv > 0 ? { sv } : {};
+}
+
+function issueAccessToken(appAccountId, version) {
+  return jwt.sign({ accId: appAccountId, typ: 'access', ...sessionClaim(version) }, jwtSecret(), { expiresIn: '30d' });
 }
 
 /**
  * Issue refresh token
  */
-function issueRefreshToken(appAccountId) {
-  return jwt.sign({ accId: appAccountId, typ: 'refresh' }, jwtSecret(), { expiresIn: '365d' });
+function issueRefreshToken(appAccountId, version) {
+  return jwt.sign({ accId: appAccountId, typ: 'refresh', ...sessionClaim(version) }, jwtSecret(), { expiresIn: '365d' });
+}
+
+/**
+ * Ends every earlier session of an account: a password change, new
+ * credentials, 2FA on or off. Tokens carry the version they
+ * were made under and the gate refuses any that no longer match. Returns the
+ * new version, for putting a fresh session in the browser that made the
+ * change. Plain logout does not call this - it only ends that browser's own
+ * session.
+ */
+async function bumpSessionVersion(prisma, accountId) {
+  const row = await prisma.appAccount.update({
+    where: { id: accountId },
+    data: { sessionVersion: { increment: 1 } },
+    select: { sessionVersion: true },
+  });
+  return row?.sessionVersion ?? 0;
+}
+
+/**
+ * Sets fresh session cookies (access, refresh, CSRF) for an account at the
+ * given session version, for the browser that just made a bump so it is not
+ * signed out of its own change.
+ */
+function setSessionCookies(res, accountId, version) {
+  const secure = String(process.env.NODE_ENV) === 'production' || res.req?.secure === true;
+  const sameSite = String(process.env.NODE_ENV) === 'production' ? 'strict' : 'lax';
+  const day = 24 * 60 * 60 * 1000;
+  res.cookie(cookieName('sfm_at'), issueAccessToken(accountId, version), { httpOnly: true, secure, sameSite, path: '/', maxAge: 30 * day });
+  res.cookie(cookieName('sfm_rt'), issueRefreshToken(accountId, version), { httpOnly: true, secure, sameSite, path: '/', maxAge: 365 * day });
+  res.cookie(cookieName('sfm_csrf'), randomCsrfToken(), { httpOnly: false, secure, sameSite, path: '/', maxAge: 30 * day });
 }
 
 /**
@@ -273,6 +312,8 @@ module.exports = {
   cookieName,
   issueAccessToken,
   issueRefreshToken,
+  bumpSessionVersion,
+  setSessionCookies,
   checkAccountClaims,
   verifyAccountToken,
   randomCsrfToken,
