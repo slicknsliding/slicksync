@@ -2,7 +2,7 @@
 // AIOMetadata that has PINs (newer than 3.4.1) - set or remove their PIN.
 //
 // AIOMetadata keeps its users in the configuration (config.jellyfinUsers:
-// { id, name, pin? }), read and saved through its own configuration API with
+// { id, name, tags, pin? }), read and saved through its own configuration API with
 // the configuration password: POST /api/config/load/<id>, then PUT
 // /api/config/update/<id> with the whole of it back - what its configure page
 // does. A PIN goes in plain and AIOMetadata keeps only its hash; one already
@@ -80,7 +80,26 @@ async function readConfig({ base, uuid, password }) {
   return data.config
 }
 
+/**
+ * AIOMetadata's People page reads every household user's catalog tags as a
+ * list (its JellyfinUser.tags) and fails to open when one has none. Its own
+ * Add makes { id, name, tags: [] }. Gives an empty list to anyone without
+ * one; `mended` counts them.
+ */
+function withTagLists(config) {
+  if (!Array.isArray(config?.jellyfinUsers)) return { config, mended: 0 }
+  let mended = 0
+  const users = config.jellyfinUsers.map((u) => {
+    if (!u || typeof u !== 'object' || Array.isArray(u.tags)) return u
+    mended += 1
+    return { ...u, tags: [] }
+  })
+  return { config: mended ? { ...config, jellyfinUsers: users } : config, mended }
+}
+
 async function writeConfig({ base, uuid, password }, config, after = null) {
+  // Every save leaves each user a tag list, mending any saved without one.
+  config = withTagLists(config).config
   await request(`${base}/api/config/update/${encodeURIComponent(uuid)}`, { method: 'PUT', body: { config, password } })
   // So the 30-minute look takes this change as SlickSync's own (utils/aiometadataConfig.js).
   require('./aiometadataConfig').noteOwnWrite(base, uuid)
@@ -183,7 +202,7 @@ async function addUser(prisma, decrypt, encrypt, owner, { name, pin }) {
   if ([mainName, ...users.map((u) => String(u?.name || '').toLowerCase())].includes(clean.toLowerCase())) throw fail(`There is already a profile called ${clean}`)
   let id = clean.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'user'
   if (!ID.test(id) || users.some((u) => u?.id === id)) id = `${id.slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`.replace(/^-+/, '')
-  config.jellyfinUsers = [...users, { id, name: clean, ...(lock ? { pin: lock } : {}) }]
+  config.jellyfinUsers = [...users, { id, name: clean, tags: [], ...(lock ? { pin: lock } : {}) }]
   await writeConfig(access, config, { prisma, owner })
 
   const tracked = await signInOnce(prisma, encrypt, owner, { jellyfinUserId: userIdFor(access.uuid, id), name: clean }, access.password, lock)
@@ -209,4 +228,4 @@ async function setUserPin(prisma, decrypt, encrypt, owner, profile, pin) {
   return { tracked }
 }
 
-module.exports = { rememberAccess, canManage, hasPins, addUser, setUserPin, userIdFor, configOf, accessFor, readConfig, writeConfig, request }
+module.exports = { rememberAccess, canManage, hasPins, addUser, setUserPin, userIdFor, configOf, accessFor, readConfig, writeConfig, withTagLists, request }
