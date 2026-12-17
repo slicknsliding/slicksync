@@ -285,12 +285,16 @@ class ApiClient {
   }
 
   constructor() {
-    // A browser signed in before the "signed in here" note became a plain
-    // marker still holds the admin key under it; only its presence is read.
+    // A browser signed in before the session moved to cookies only still
+    // holds the 30-day admin key twice: under the "signed in here" note (only
+    // its presence is read) and as slicksync_token. Both go: the sign-in that
+    // stored them also set sfm_at (same 30 days) and sfm_rt (a year), which
+    // carry the session.
     if (typeof window !== 'undefined') {
       try {
         const note = localStorage.getItem('slicksync-admin-token');
         if (note && note !== '1') localStorage.setItem('slicksync-admin-token', '1');
+        localStorage.removeItem('slicksync_token');
       } catch {}
     }
     // Snapshot the last-known store whenever the tab goes to the
@@ -577,9 +581,8 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ authKey }),
     });
-    if (data.token) {
-      this.setToken(data.token);
-    }
+    // As in login: the cookies the answer set carry the session.
+    this.clearToken();
     return data;
   }
 
@@ -604,9 +607,8 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify(params),
     });
-    if (data.token) {
-      this.setToken(data.token);
-    }
+    // As in login: the cookies the answer set carry the session.
+    this.clearToken();
     return data;
   }
 
