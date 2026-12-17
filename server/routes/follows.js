@@ -37,6 +37,13 @@ module.exports = ({ prisma, getAccountId }) => {
         create: { accountId, kind, subjectId: String(subjectId), name: String(name), poster: poster || null },
         update: { muted: false, name: String(name), poster: poster || null },
       })
+      // A show's news (renewed, canceled, dated) comes from TMDb only, and the
+      // check skips every show without a key (utils/followWatch.js), so the
+      // window can say so instead of a plain "Following".
+      if (kind === 'show') {
+        const key = await require('../utils/listImport').resolveTmdbKeyForAccount(prisma, accountId).catch(() => null)
+        return res.json({ ...row, tmdbKey: !!key })
+      }
       res.json(row)
     } catch (e) {
       res.status(500).json({ error: publicMessage(e, 'Failed to follow') })

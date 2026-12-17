@@ -14,24 +14,27 @@ import { api } from '@/lib/api';
 // that could not be archived (see the routes' own fallback) genuinely has no
 // undo, and offering a button that would fail is worse than not offering one.
 
+// `extra`: a sentence put before the Trash line (what else the delete did),
+// and what to say when the restore also put something back in an app.
 export function showDeletedWithUndo(
   label: string,
   trashId: string | null | undefined,
   onRestored?: () => void,
+  extra?: { before?: string; restoredInApp?: string },
 ) {
   if (!trashId) {
-    toast.success(`Deleted ${label}`);
+    toast.success(`Deleted ${label}`, extra?.before ? { line: extra.before } : undefined);
     return;
   }
 
   toast.success(`Deleted ${label}`, {
-    line: 'It’s in the Trash for 30 days.',
+    line: [extra?.before, 'It’s in the Trash for 30 days.'].filter(Boolean).join(' '),
     actions: [{
       label: 'Undo',
       onClick: async () => {
         try {
-          await api.restoreFromTrash(trashId);
-          toast.success(`Restored ${label}`);
+          const r = await api.restoreFromTrash(trashId);
+          toast.success(`Restored ${label}`, (r?.inApps || 0) > 0 && extra?.restoredInApp ? { line: extra.restoredInApp } : undefined);
           onRestored?.();
         } catch (e) {
           toast.error(e instanceof Error ? e.message : `Could not restore ${label}`);

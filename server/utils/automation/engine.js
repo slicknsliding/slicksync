@@ -164,6 +164,8 @@ async function emitAutomationEvent(prisma, accountId, triggerType, payload = {},
             data: { lastRunAt: new Date(), runCount: { increment: 1 } },
           }),
         ])
+        // Broken or working again: one notice each - see health.js.
+        await require('./health').recordRunHealth(prisma, accountId, rule, results)
       } catch (err) {
         console.warn(`[Automation] Rule "${rule?.name}" (${rule?.id}) failed:`, err?.message || err)
       }

@@ -9,6 +9,13 @@ import { JellyfinLogo } from '@/components/jellyfin/JellyfinLogo';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import type { HouseholdServer } from '@/lib/api';
 
+/** "All libraries", or "2 of 5 libraries" for a group with a pick. */
+export function libraryPill(picked: number | undefined, total: number | null | undefined) {
+  if (!picked) return 'All libraries';
+  if (!total || picked > total) return `${picked} ${picked === 1 ? 'library' : 'libraries'}`;
+  return `${picked} of ${total} libraries`;
+}
+
 export function JellyfinServerCard({ server, onOpen, focusable }: { server: HouseholdServer; onOpen: () => void; focusable?: boolean }) {
   const status = !server.groups.length
     ? 'Not given to a group yet'
@@ -28,8 +35,10 @@ export function JellyfinServerCard({ server, onOpen, focusable }: { server: Hous
         <div className="flex flex-wrap items-center gap-1.5 mt-3">
           <Badge variant="aiostreams" size="sm">Jellyfin server</Badge>
           {server.groups.map((g) => (
-            <span key={g.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border border-default text-default">
-              <UsersIcon className="w-3 h-3 text-secondary" /> {g.name}
+            <span key={g.id} className="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full text-xs font-medium border border-default text-default">
+              <UsersIcon className="w-3 h-3 text-secondary shrink-0" />
+              <span className="truncate max-w-[8.5rem] sm:max-w-none">{g.name}</span>
+              <span className="shrink-0 font-normal text-muted">· {libraryPill(server.libraries?.[g.id]?.length, server.libraryCount)}</span>
             </span>
           ))}
         </div>

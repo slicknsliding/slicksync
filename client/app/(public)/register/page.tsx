@@ -85,7 +85,7 @@ export default function RegisterPage() {
     try {
       const data = await api.register(uuid, password);
       if (data.token) {
-        localStorage.setItem('slicksync-admin-token', data.token);
+        localStorage.setItem('slicksync-admin-token', '1');
       }
       router.push('/');
     } catch (err: any) {

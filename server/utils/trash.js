@@ -244,6 +244,7 @@ async function purgePeopleIn(prisma, items) {
           await require('./personMessages').forgetPersonMessages(prisma, accountId, userId)
           const { cfg } = await readSync(prisma, accountId)
           if (cfg.traxFollowCatalogs?.[userId]) await require('./traxCatalogFollow').setFollowing(prisma, accountId, userId, false)
+          if (cfg.traxHideWatched?.[userId]) await require('./traxHideWatched').setOn(prisma, accountId, userId, false)
           if (cfg.expiryWarned && userId in cfg.expiryWarned) {
             await require('./accountSyncKey').updateAccountSyncKey(prisma, accountId, 'expiryWarned', (cur) => {
               const { [userId]: _gone, ...rest } = cur || {}
@@ -656,10 +657,10 @@ async function restoreExtendedKind(prisma, accountIdValue, item, payload, option
 
   // "Remove from Activity" (utils/removeViewing.js).
   if (item.kind === 'viewing') {
-    const restored = await require('./removeViewing').restoreViewing(prisma, payload)
+    const { restored, inApps } = await require('./removeViewing').restoreViewing(prisma, payload, accountIdValue)
     try { require('./metricsCache').clearMetricsForAccount(accountIdValue) } catch { /* optional */ }
     try { require('./continueWatching').invalidateContinueWatching(accountIdValue) } catch { /* optional */ }
-    return { kind: 'viewing', label: item.label, restored }
+    return { kind: 'viewing', label: item.label, restored, inApps }
   }
 
   if (item.kind === 'import') {

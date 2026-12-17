@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { StarIcon, ClockIcon, FilmIcon, PlayIcon, XMarkIcon, BookmarkIcon as BookmarkSolidIcon, ShieldCheckIcon } from '@heroicons/react/24/solid';
 import { BookmarkIcon as BookmarkOutlineIcon, ChevronLeftIcon, ChevronDownIcon, HandThumbUpIcon, HandThumbDownIcon, CheckCircleIcon, CheckIcon as CheckIconMini, BellIcon } from '@heroicons/react/24/outline';
 import { Modal } from './Modal';
@@ -394,6 +394,11 @@ export function MediaDetailModal({
     return () => { cancelled = true; };
   }, [isOpen, effectiveId, effectiveType]);
 
+  // A person's own pages (/user) open this window too; they can't set the
+  // household's TMDb key, so the no-key notes point them at whoever runs it.
+  const personSide = /^\/user(\/|$)/.test(usePathname() || '');
+  const openTmdbKeySetting = () => { router.push(`/settings?tab=integrations&highlight=${encodeURIComponent('TMDb API key')}`); onClose(); };
+
   const toggleFollow = async () => {
     if (!effectiveId || followBusy) return;
     setFollowBusy(true);
@@ -401,7 +406,17 @@ export function MediaDetailModal({
       if (!followRow) {
         const row = await api.followSubject('show', effectiveId, details?.title || effectiveFallbackTitle || effectiveId, details?.poster || effectiveFallbackPoster || null);
         setFollowRow({ id: row.id, muted: row.muted });
-        toast.success('Following', { line: 'You’ll hear when it’s renewed, canceled or dated.' });
+        if (row.tmdbKey === false) {
+          // Without a TMDb key nothing about renewals or dates can arrive.
+          toast.success('Following, with no alerts yet', {
+            line: personSide
+              ? 'Renewals, cancellations and dates come from TMDb, and no TMDb key is set. Whoever runs SlickSync can add one.'
+              : 'Renewals, cancellations and dates come from TMDb, and no TMDb key is set.',
+            actions: personSide ? undefined : [{ label: 'Add a key', onClick: openTmdbKeySetting }],
+          });
+        } else {
+          toast.success('Following', { line: 'You’ll hear when it’s renewed, canceled or dated.' });
+        }
       } else if (followRow.muted) {
         await api.muteFollow(followRow.id, false);
         setFollowRow({ ...followRow, muted: false });
@@ -456,6 +471,32 @@ export function MediaDetailModal({
     // Reset whenever the modal moves to a different title.
     setSeasons(null); setSeasonsOpen(false); setActiveSeason(null); setSeasonRuntime(null); setSeasonResume(null);
   }, [effectiveId]);
+  // Marking episodes watched or not watched for the household (right-click or
+  // hold an episode). The admin's pages only: a person's own portal (/user)
+  // opens this window too, and has no say over the household's marks.
+  const pathname = usePathname();
+  const canMarkEpisodes = !(pathname === '/user' || pathname?.startsWith('/user/'));
+  const markEpisodes = async (season: number, list: number[], watched: boolean) => {
+    if (!effectiveId || !list.length) return;
+    const before = seasons;
+    const shownAs = (s: SeriesSeason) => {
+      if (s.season !== season) return s;
+      const eps = s.episodes.map((e) => (list.includes(e.episode) ? { ...e, watched } : e));
+      return { ...s, episodes: eps, watchedCount: eps.filter((e) => e.watched).length };
+    };
+    setSeasons((cur) => (cur ? cur.map(shownAs) : cur));
+    try {
+      await api.markEpisodesWatched(effectiveId, list.map((episode) => ({ season, episode })), watched);
+      // Continue Watching may have moved (a mark taken back puts a card back).
+      window.dispatchEvent(new CustomEvent('slicksync:watched-marks', { detail: { itemId: effectiveId } }));
+      const r = await api.getMediaEpisodes(effectiveId);
+      setSeasons(r.seasons || []);
+      setSeasonResume(r.resume ?? null);
+    } catch {
+      setSeasons(before);
+      toast.error(list.length > 1 ? 'Couldn’t mark those episodes' : 'Couldn’t mark that episode');
+    }
+  };
   const loadSeasons = async () => {
     setSeasonsOpen((v) => !v);
     if (seasons || seasonsLoading || !effectiveId) return;
@@ -1400,8 +1441,19 @@ export function MediaDetailModal({
                   icon: TITLE_MENU_ICONS.notInterested,
                   onClick: async () => {
                     try {
-                      await api.markNotInterested(effectiveId, effectiveType);
-                      toast.success('Got it', { line: 'This won’t be suggested again.' });
+                      const hideId = effectiveId;
+                      await api.markNotInterested(hideId, effectiveType, details?.title || effectiveFallbackTitle || undefined, details?.poster || effectiveFallbackPoster || null);
+                      toast.success('Got it', {
+                        line: 'This won’t be suggested again.',
+                        duration: 8000,
+                        actions: [{
+                          label: 'Undo',
+                          onClick: () => {
+                            api.unmarkNotInterested(hideId)
+                              .catch((e) => toast.error(e instanceof Error ? e.message : 'Couldn’t bring it back'));
+                          },
+                        }],
+                      });
                     } catch (e) {
                       toast.error(e instanceof Error ? e.message : 'Could not save that');
                     }
@@ -1817,6 +1869,7 @@ export function MediaDetailModal({
                                 apps={v2 ? [one] : ['stremio', 'nuvio']}
                                 isTV={isTV}
                                 aboveFocusKey={`ep-season-${cur.season}`}
+                                onMark={canMarkEpisodes ? (list, watched) => { void markEpisodes(cur.season, list, watched); } : undefined}
                               />
                             );
                           })()}
@@ -2069,9 +2122,11 @@ export function MediaDetailModal({
                         <p className="text-sm text-muted py-4 text-center">Loading filmography…</p>
                       ) : personView.unavailable ? (
                         <p className="text-xs text-subtle py-3">
-                          {personView.unavailable === 'nokey'
-                            ? 'Cast deep-dive needs a TMDb API key (Settings → add one, or set TMDB_API_KEY).'
-                            : 'Could not load this filmography just now. Tap the name again to retry.'}
+                          {personView.unavailable !== 'nokey'
+                            ? 'Could not load this filmography just now. Tap the name again to retry.'
+                            : personSide
+                              ? 'Cast details need a TMDb key, which whoever runs SlickSync can add.'
+                              : <>Cast details need a TMDb key. <button type="button" onClick={openTmdbKeySetting} className="font-semibold" style={{ color: 'var(--color-primary)' }}>Add one</button></>}
                         </p>
                       ) : personView.credits.length === 0 ? (
                         <p className="text-sm text-muted py-3">No other titles found.</p>

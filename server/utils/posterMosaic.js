@@ -211,7 +211,15 @@ async function checkAllAccounts(prisma, accountId) {
     console.warn('[PosterMosaic] Monthly check failed:', e?.message)
     return
   }
-  for (const id of ids) await checkAndPostIfNewMonth(prisma, id)
+  for (const id of ids) {
+    await checkAndPostIfNewMonth(prisma, id)
+    // The yearly notice rides the same six-hour check: see yearInReviewNotice.js.
+    try {
+      await require('./yearInReviewNotice').checkYearInReviewNotice(prisma, id)
+    } catch (e) {
+      console.warn('[YearInReview] Yearly check failed:', e?.message)
+    }
+  }
 }
 
 function scheduleMosaicMonitor(prisma, accountId) {

@@ -5,11 +5,14 @@
 // address bar to reload from. This keeps the shell and offers the two
 // things that actually recover it.
 import { useEffect } from 'react';
+import { reportCrash } from '@/lib/crashReport';
 
 export default function AppError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     // Visible in the browser console for anyone diagnosing a report.
     console.error('[SlickSync] page error:', error);
+    // Metrics > Health, "Screen crashes": the kind, page and version only.
+    reportCrash(error);
   }, [error]);
 
   return (

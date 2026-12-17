@@ -2,8 +2,13 @@
 
 // The last resort: an error thrown in the root layout itself, where even
 // the app's stylesheet and theme are gone. Deliberately self-contained -
-// plain markup and inline colours, no imports beyond React.
+// plain markup and inline colours, no imports beyond React and the crash
+// report, which has none of its own.
+import { useEffect } from 'react';
+import { reportCrash } from '@/lib/crashReport';
+
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  useEffect(() => { reportCrash(error); }, [error]);
   return (
     <html lang="en">
       <body style={{ margin: 0, background: '#050308', color: '#e8e6ef', fontFamily: 'system-ui, -apple-system, sans-serif' }}>

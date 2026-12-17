@@ -19,7 +19,7 @@ import { toast } from '@/components/ui/Toast';
 import { api } from '@/lib/api';
 import { AUTOMATION_RECIPES } from './automationRecipes';
 import type {
-  AutomationRegistry, AutomationRule, AutomationRun, AutomationCondition, AutomationActionConfig,
+  AutomationRegistry, AutomationRule, AutomationRun, AutomationCondition, AutomationActionConfig, AutomationRuleHealth,
 } from '@/lib/api';
 
 // Index matches what the server stores in triggerConfig.days and what JS
@@ -74,6 +74,48 @@ function describeRule(
     cond: condText || null,
     then: actText || 'do nothing yet',
   };
+}
+
+// "3 hours ago" as words in a sentence.
+function agoWords(iso: string): string {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+function dayWords(iso: string): string {
+  const d = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'today';
+  if (d.toDateString() === yesterday.toDateString()) return 'yesterday';
+  return `on ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+}
+
+const timesWords = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+
+// A broken rule says why and that it will tell you once more; a recovered one
+// says so for a day (the server stops sending it after that).
+function RuleHealthNote({ health }: { health?: AutomationRuleHealth | null }) {
+  if (!health) return null;
+  if (health.state === 'broken') {
+    return (
+      <p className="mt-2 rounded-lg border border-warning/40 bg-warning-muted px-3 py-2 text-[13px] leading-snug text-default">
+        <strong>Stopped {agoWords(health.since)}.</strong> {health.reason} It tells you once, and again when it works.
+      </p>
+    );
+  }
+  const at = new Date(health.recoveredAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return (
+    <p className="mt-2 rounded-lg border border-success/40 bg-success-muted px-3 py-2 text-[13px] leading-snug text-default">
+      <strong>It ran fine at {at}.</strong> Failed {timesWords(health.failures || 1)} {dayWords(health.lastFailAt)} before that. This note goes away on its own.
+    </p>
+  );
 }
 
 function RuleSentence({ registry, triggerType, conditions, actions }: {
@@ -485,13 +527,18 @@ export function AutomationPanel() {
                     <BoltIcon className={`w-5 h-5 ${rule.enabled ? 'text-primary' : 'text-subtle'}`} />
                   </div>
                   <div className="min-w-0">
-                    <p className="font-medium text-default truncate">{rule.name}</p>
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                      <p className="font-medium text-default truncate">{rule.name}</p>
+                      {rule.health?.state === 'broken' && <Badge variant="warning" size="sm">Needs a fix</Badge>}
+                      {rule.health?.state === 'recovered' && <Badge variant="success" size="sm">Working again</Badge>}
+                    </div>
                     {registry && (
                       <RuleSentence registry={registry} triggerType={rule.triggerType} conditions={rule.conditions} actions={rule.actions} />
                     )}
+                    <RuleHealthNote health={rule.health} />
                     <p className="text-xs text-subtle mt-1">
                       {rule.lastRunAt
-                        ? <>Last fired {new Date(rule.lastRunAt).toLocaleString()} · {rule.runCount} total</>
+                        ? <>{rule.health?.state === 'broken' ? 'Last tried' : 'Last fired'} {new Date(rule.lastRunAt).toLocaleString()} · {rule.runCount} total</>
                         : 'Never fired yet'}
                     </p>
                   </div>

@@ -28,6 +28,19 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE }) => {
     res.json({ stamp: buildStamp || null });
   });
 
+  // Metrics > Health, "Screen crashes": pages that broke, newest first.
+  router.get('/crashes', async (req, res) => {
+    try {
+      const accountId = getAccountId(req);
+      if (!accountId) return res.status(401).json({ error: 'Unauthorized' });
+      const { listCrashes } = require('../utils/screenCrashes');
+      res.json({ crashes: await listCrashes(prisma, accountId) });
+    } catch (e) {
+      console.error('[Health] Crash list failed:', e?.message);
+      res.status(500).json({ error: 'Could not load screen crashes' });
+    }
+  });
+
   router.get('/', async (req, res) => {
     try {
       // No signed-in account: a health check asking whether it's up. Answer

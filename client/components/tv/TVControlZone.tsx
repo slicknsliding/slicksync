@@ -289,7 +289,7 @@ function Zone({ focusKey, backKey, memoryKey, downOut = false, children }: ZoneP
     };
   }, [focusKey, ref]);
 
-  return <div ref={ref} data-tv-zone="">{children}</div>;
+  return <div ref={ref} data-tv-zone="" data-tv-key={focusKey}>{children}</div>;
 }
 
 /** On a TV, the area is one remote stop moving between its own controls (see

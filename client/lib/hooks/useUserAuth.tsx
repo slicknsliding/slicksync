@@ -1,9 +1,26 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
-import { userAuth, UserInfo, UserApiError } from '@/lib/user-api';
+import { userAuth, userPush, UserInfo, UserApiError } from '@/lib/user-api';
+import { getPushHint, setPushHint } from '@/lib/pushHint';
 
 const STORAGE_KEY = 'slicksync-user-auth';
+
+// Signing out stops this device getting the person's notifications, and drops
+// the copy of their session the service worker kept (lib/pushHint.ts) - on a
+// shared device the next person would otherwise get them. Best effort.
+async function forgetPersonPush(userId: string | null, authKey: string | null) {
+  try {
+    const hint = await getPushHint();
+    if (hint?.kind !== 'person' || !userId || hint.userId !== userId) return;
+    await setPushHint(null);
+    const reg = await navigator.serviceWorker?.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    if (sub && authKey) await userPush.unsubscribe(userId, authKey, sub.endpoint);
+  } catch {
+    // a session that already ran out can't remove it; the hint is gone either way
+  }
+}
 
 type Provider = 'stremio' | 'nuvio' | 'jellyfin';
 
@@ -302,6 +319,7 @@ export function UserAuthProvider({ children }: UserAuthProviderProps) {
 
   // Logout
   const logout = useCallback(() => {
+    void forgetPersonPush(userId, authKey);
     setUserId(null);
     setProvider(null);
     setAuthKey(null);
@@ -309,7 +327,7 @@ export function UserAuthProvider({ children }: UserAuthProviderProps) {
     setError(null);
     setErrorCode(null);
     localStorage.removeItem(STORAGE_KEY);
-  }, []);
+  }, [userId, authKey]);
 
   // Refresh user info
   const refreshUserInfo = useCallback(async () => {

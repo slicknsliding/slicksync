@@ -7,7 +7,7 @@
 // browser family only - the full address and user agent are never stored.
 const { dayKey } = require('./lastUsed')
 
-const DEFAULT_SETTINGS = { signupSurge: true, fastGrowth: true, wrongPasswords: true, discord: true }
+const DEFAULT_SETTINGS = { signupSurge: true, fastGrowth: true, wrongPasswords: true, dbUpdate: true, discord: true }
 const SURGE_COUNT = 10
 const SURGE_WINDOW_MS = 60 * 60 * 1000
 const GROWTH_COUNT = 200
@@ -82,7 +82,17 @@ async function saveAlertSettings(prisma, patch = {}) {
 
 // ---- Raising and sending an alert --------------------------------------------
 
+/** Version and count for the database-update alert (count 0 = not known). */
+function dbUpdateParts(a) {
+  const v = a.shortId ? (/^v/i.test(a.shortId) ? a.shortId : `v${a.shortId}`) : 'This version'
+  const body = a.count > 0
+    ? `${v} started with ${a.count} change${a.count === 1 ? '' : 's'} left. Check the server log.`
+    : `${v} started before its database update finished. Check the server log.`
+  return { title: 'Database update didn’t finish', body }
+}
+
 function alertText(a) {
+  if (a.type === 'dbUpdate') { const p = dbUpdateParts(a); return `${p.title}: ${p.body}` }
   if (a.type === 'signupSurge') return `Sign-up surge: ${a.count} new accounts within an hour`
   if (a.type === 'fastGrowth') return `Fast-growing account: ${a.shortId} added ${a.count} records today`
   if (a.type === 'wrongPasswords') return `Wrong passwords: ${a.count} tries on the Superadmin page from ${a.address || 'several addresses'}`
@@ -91,12 +101,13 @@ function alertText(a) {
 
 async function deliver(prisma, alert, settings, deps) {
   const text = alertText(alert)
+  const push = alert.type === 'dbUpdate' ? dbUpdateParts(alert) : { title: 'SlickSync alert', body: text }
   const sendPush = deps.sendPush || require('./pushNotifications').sendPushToSubscription
   const subs = await prisma.superadminPushSubscription.findMany().catch(() => [])
   for (const s of subs) {
     const result = await sendPush(
       { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-      { title: 'SlickSync alert', body: text, url: '/superadmin', tag: `superadmin-${alert.type}` },
+      { title: push.title, body: push.body, url: '/superadmin', tag: `superadmin-${alert.type}` },
     ).catch(() => 'failed')
     if (result === 'gone') await prisma.superadminPushSubscription.delete({ where: { id: s.id } }).catch(() => {})
   }
@@ -245,7 +256,7 @@ function startSuperadminAlerts(prisma) {
 
 module.exports = {
   shortAddress, browserFamily,
-  getAlertSettings, saveAlertSettings, alertText, raiseAlert,
+  getAlertSettings, saveAlertSettings, alertText, dbUpdateParts, raiseAlert,
   recordPanelSignin, countSetup, setupTotal,
   checkSignupSurge, checkFastGrowth, runAlertChecks, pruneOld, startSuperadminAlerts,
   DEFAULT_SETTINGS,

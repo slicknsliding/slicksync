@@ -743,6 +743,34 @@ export const userSync = {
   },
 
   /** "Update my rows when catalogs change": offered with SlickTrax on, off to start with. */
+  /** "New episodes": their own push for shows they watch, and the names of the ones they muted. */
+  async getEpisodePush(userId: string, authKey: string): Promise<{ on: boolean; mutedNames: string[] }> {
+    return request(`/public-library/episode-push?${new URLSearchParams({ userId })}`, { authKey });
+  },
+  async setEpisodePush(userId: string, authKey: string, on: boolean): Promise<{ on: boolean }> {
+    return request('/public-library/episode-push', { method: 'PUT', body: JSON.stringify({ userId, on }), authKey });
+  },
+  /** The shows they watched in the last four months, newest first. */
+  async getEpisodePushShows(userId: string, authKey: string): Promise<{ shows: Array<{ showId: string; name: string; poster: string | null; lastWatchedAt: string; muted: boolean }> }> {
+    return request(`/public-library/episode-push/shows?${new URLSearchParams({ userId })}`, { authKey });
+  },
+  async setEpisodePushMute(userId: string, authKey: string, showId: string, muted: boolean): Promise<{ muted: boolean }> {
+    return request('/public-library/episode-push/mute', { method: 'PUT', body: JSON.stringify({ userId, showId, muted }), authKey });
+  },
+
+  /** The last play a scrobbling app sent, and whether a TMDb key is set. */
+  async getScrobbleStatus(userId: string, authKey: string): Promise<{ last: { at: string; title: string } | null; tmdbKey: boolean }> {
+    return request(`/public-library/scrobble-status?${new URLSearchParams({ userId })}`, { authKey });
+  },
+
+  /** "Leave out what I've watched" on their SlickTrax Watchlist row. */
+  async getHideWatched(userId: string, authKey: string): Promise<{ available: boolean; on: boolean }> {
+    return request(`/public-library/trax-hide-watched?${new URLSearchParams({ userId })}`, { authKey });
+  },
+  async setHideWatched(userId: string, authKey: string, on: boolean): Promise<{ available: boolean; on: boolean }> {
+    return request('/public-library/trax-hide-watched', { method: 'PUT', body: JSON.stringify({ userId, on }), authKey });
+  },
+
   async getFollowCatalogs(userId: string, authKey: string): Promise<{ available: boolean; on: boolean }> {
     return request(`/public-library/trax-follow-catalogs?${new URLSearchParams({ userId })}`, { authKey });
   },
@@ -1050,6 +1078,14 @@ export const userContinueWatching = {
   },
   async dismiss(userId: string, authKey: string, showId: string): Promise<{ success: boolean }> {
     return request('/public-library/continue-watching/dismiss', { method: 'POST', authKey, body: JSON.stringify({ userId, showId }) });
+  },
+  /** "Already finished": that episode (or the movie, with no episode) counts as watched for them, in SlickSync only. */
+  async finished(userId: string, authKey: string, showId: string, episode: { season: number; episode: number } | null): Promise<{ success: boolean; previousAt: string | null }> {
+    return request('/public-library/continue-watching/finished', { method: 'POST', authKey, body: JSON.stringify({ userId, showId, ...(episode || {}) }) });
+  },
+  /** Undo for finished: puts back an earlier mark on it (previousAt) or takes the mark away. */
+  async undoFinished(userId: string, authKey: string, showId: string, episode: { season: number; episode: number } | null, previousAt: string | null): Promise<{ success: boolean }> {
+    return request('/public-library/continue-watching/finished', { method: 'POST', authKey, body: JSON.stringify({ userId, showId, ...(episode || {}), undo: true, previousAt }) });
   },
 };
 

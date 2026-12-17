@@ -76,9 +76,11 @@ function failureLine(response: Response, data: any, fallback: string): string {
 // left in storage by an earlier session is sent with every request and
 // outranks the cookies the new sign-in just set, so signing in as another
 // account would keep showing the previous one - it is dropped first.
+// Only a "signed in here" note is kept (PanelSwitcher reads it), never the
+// key itself: the session is in httpOnly cookies, out of reach of page scripts.
 function startAdminSession(token?: string) {
   api.clearToken();
-  if (token) localStorage.setItem('slicksync-admin-token', token);
+  if (token) localStorage.setItem('slicksync-admin-token', '1');
 }
 
 // Where signing in leads: the page the person was on when they were signed out
@@ -344,7 +346,7 @@ function LoginContent() {
               const result = await api.stremioLogin(pollResult.authKey);
               if (result.token || result.account) {
                 if (result.token) {
-                  localStorage.setItem('slicksync-admin-token', result.token);
+                  localStorage.setItem('slicksync-admin-token', '1');
                 }
                 router.push(adminHome());
               } else {

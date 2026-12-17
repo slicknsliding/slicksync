@@ -687,6 +687,12 @@ const REWATCH_ARM_RATIO = 0.15
  *     edge-triggered rather than firing every poll while near the end.
  * Series are intentionally out of scope: their timeOffset is per-episode, so a
  * reset is just the next episode starting, not a rewatch.
+ *
+ * While armed it also keeps rewatchReachedMs, the furthest point this rewatch
+ * has reached (set at the dip, only ever raised, cleared at the finish). The
+ * per-day record measures a rewatch from it (rewatchReachedMs below), and
+ * there every move still passes the real-time caps and must be a newer save,
+ * so what it can add is bounded by the time that really passed.
  */
 async function detectMovieRewatch(prisma, accountId, userId, item) {
   try {
@@ -700,28 +706,46 @@ async function detectMovieRewatch(prisma, accountId, userId, item) {
 
     const row = await prisma.movieWatchHistory.findUnique({
       where: { accountId_userId_itemId: { accountId: accountId || 'default', userId, itemId } },
-      select: { completed: true, rewatchArmed: true }
+      select: { completed: true, rewatchArmed: true, rewatchReachedMs: true }
     })
     // Only a previously-finished movie can be rewatched; if there's no row yet
     // (or it was never completed) there's nothing to detect.
     if (!row || row.completed !== true) return
 
+    const where = { accountId_userId_itemId: { accountId: accountId || 'default', userId, itemId } }
     if (!row.rewatchArmed && ratio <= REWATCH_ARM_RATIO) {
-      await prisma.movieWatchHistory.update({
-        where: { accountId_userId_itemId: { accountId: accountId || 'default', userId, itemId } },
-        data: { rewatchArmed: true }
-      })
+      await prisma.movieWatchHistory.update({ where, data: { rewatchArmed: true, rewatchReachedMs: Math.round(off) } })
     } else if (row.rewatchArmed && ratio >= await finishedRatioFor(prisma, accountId)) {
       await prisma.movieWatchHistory.update({
-        where: { accountId_userId_itemId: { accountId: accountId || 'default', userId, itemId } },
-        data: { rewatchArmed: false, rewatchCount: { increment: 1 } }
+        where,
+        data: { rewatchArmed: false, rewatchCount: { increment: 1 }, rewatchReachedMs: null }
       })
+    } else if (row.rewatchArmed && !(off <= (row.rewatchReachedMs ?? -1))) {
+      // The rewatch's furthest point only ever rises; going back leaves it.
+      await prisma.movieWatchHistory.update({ where, data: { rewatchReachedMs: Math.round(off) } })
     }
   } catch (error) {
     // Best-effort only - rewatch tracking must never block metrics processing.
     if (error?.code !== 'P2002') {
       console.warn(`[MetricsProcessor] Rewatch detection failed for ${userId}/${item?._id || item?.id}:`, error.message)
     }
+  }
+}
+
+/**
+ * Where a rewatch in progress has reached (ms), or null when the film is not
+ * being rewatched - see detectMovieRewatch. Never throws.
+ */
+async function rewatchReachedMs(prisma, accountId, userId, itemId) {
+  try {
+    const row = await prisma.movieWatchHistory.findUnique({
+      where: { accountId_userId_itemId: { accountId: accountId || 'default', userId, itemId } },
+      select: { completed: true, rewatchArmed: true, rewatchReachedMs: true }
+    })
+    const reached = Number(row?.rewatchReachedMs)
+    return row && row.completed === true && row.rewatchArmed && row.rewatchReachedMs != null && Number.isFinite(reached) ? reached : null
+  } catch {
+    return null
   }
 }
 
@@ -956,12 +980,24 @@ async function processLibraryItem(prisma, accountId, userId, item, today, users 
       let totalDeltaSeconds = 0
 
       if (seenBefore && !episodeChanged) {
+        // A finished film started over, on a provider whose figure is where
+        // playback stands: the furthest point the first viewing reached says
+        // nothing about this one, and measuring against it counted a rewatch
+        // only once it passed that point (Dec 13 2026: 22 seconds recorded for
+        // a film rewatched to its 68th minute). The rewatch's own furthest
+        // point is the baseline instead (see detectMovieRewatch). Stremio's
+        // lifetime counter keeps growing through a rewatch, so it is not
+        // affected.
+        const rewatchFromMs = item.type === 'movie' && (item.state?.wallClockCapped || item.state?.savedAtStops)
+          ? await rewatchReachedMs(prisma, accountIdValue, recordUserId, itemId)
+          : null
         // Existing item: calculate delta from the highest overallTimeWatched
         // ever recorded for this item, not just the single most recent
         // snapshot - see getMaxSeen's comment for why. Falls
         // back to the plain prior-snapshot comparison only in the
         // practically-unreachable case where the max lookup itself fails.
-        const deltaBaseline = maxSeenBig !== null ? maxSeenBig : (oldSnapshotValue ? BigInt(oldSnapshotValue) : null)
+        const deltaBaseline = rewatchFromMs !== null ? BigInt(rewatchFromMs)
+          : maxSeenBig !== null ? maxSeenBig : (oldSnapshotValue ? BigInt(oldSnapshotValue) : null)
         const overallDeltaMs = (current.overallTimeWatched && deltaBaseline !== null)
           ? BigInt(current.overallTimeWatched) - deltaBaseline
           : 0n
@@ -1012,6 +1048,12 @@ async function processLibraryItem(prisma, accountId, userId, item, today, users 
             totalDeltaSeconds = await limitToStreamStart(prisma, totalDeltaSeconds, {
               ...streamOf(item), accountId: accountIdValue, userIds: [userId, recordUserId], users, afterMs: prevAt,
             })
+          }
+          // A rewatch's baseline sits low, so an old spot bouncing back (a
+          // second device, a profile merge) would read as a long climb: during
+          // a rewatch only a save newer than the last one counts at all.
+          if (rewatchFromMs !== null && !(Number.isFinite(prevAt) && Number.isFinite(currAt) && currAt > prevAt)) {
+            totalDeltaSeconds = 0
           }
         }
       } else {

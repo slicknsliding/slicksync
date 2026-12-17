@@ -37,6 +37,8 @@ const CATEGORY_LABELS = {
   recovery_kit: '🛟 Recovery Kit',
   recap: '🖼️ Monthly Recaps',
   automation: '⚙️ Automations',
+  catalog: '🗂️ Catalogs',
+  crash: '💥 Screen Crashes',
 }
 
 const MAX_LINES_PER_CATEGORY = 10

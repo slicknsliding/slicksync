@@ -540,12 +540,17 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt }) => {
     }
   });
 
-  // POST /api/vault/:id/test - run the active-check now
+  // POST /api/vault/:id/test - run the active-check now. A Test sends the key
+  // out, so it is listed in the key's History with its result and counts toward
+  // the same show/copy limit (utils/vaultAccess.js). SlickSync's own scheduled
+  // checks do neither.
   router.post('/:id/test', async (req, res) => {
     try {
       const accountId = getAccountId(req) || 'default';
       const entry = await prisma.vaultEntry.findFirst({ where: { id: req.params.id, accountId } });
       if (!entry) return res.status(404).json({ error: 'Vault entry not found' });
+      if (entry.category === 'note') return res.json({ ok: null, message: 'Notes are not checked', checkedAt: new Date() });
+      if (!vaultAccess.takeRevealSlot(accountId)) return res.status(429).json({ error: vaultAccess.LIMIT_MESSAGE });
 
       let secret;
       try { secret = decrypt(entry.encryptedSecret, req); } catch { return res.status(500).json({ error: 'Failed to decrypt secret' }); }
@@ -557,8 +562,8 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt }) => {
       // become checkable without anyone having to re-save the key.
       // Notes are never checked. The shared rule (effectiveTestType) also covers
       // Usenet providers, whose connectivity-only check becomes a real sign-in.
-      if (entry.category === 'note') return res.json({ ok: null, message: 'Notes are not checked', checkedAt: new Date() });
       const result = await runCheck(effectiveTestType(entry), secret, config);
+      await vaultAccess.recordVaultAccess(prisma, { accountId, entryId: entry.id, action: 'tested', req, result: vaultAccess.testResultCode(result) });
 
       const updateData = {
         lastCheckedAt: new Date(),

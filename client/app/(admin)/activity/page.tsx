@@ -27,6 +27,7 @@ import { PageSection, StaggerContainer, StaggerItem } from '@/components/layout/
 import { NebulaPageHeading, NebulaStatCard, NEBULA_GLASS_CLASS, nebulaGlassStyle, NebulaGlassStripe } from '@/components/layout/NebulaTopbar';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { api, MetricsData, Invitation, InviteRequest, Group } from '@/lib/api';
+import { transformMetricsToActivity, buildGridWatchers, type ActivityItem, type ActivityType } from '@/lib/activityCards';
 import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
 import { useDefaultViewMode } from '@/lib/viewMode';
@@ -67,11 +68,9 @@ import {
   FolderIcon,
   EyeIcon,
   EyeSlashIcon,
+  EllipsisHorizontalIcon,
 } from '@heroicons/react/24/outline';
 
-// Activity types
-type ActivityType = 'watch' | 'pause' | 'complete' | 'sync';
-type ContentType = 'movie' | 'series';
 
 // Display labels for ActivityItem.debridService values - mirrors
 // server/utils/debridDetection.js's DEBRID_LABELS. Duplicated rather than
@@ -80,46 +79,6 @@ type ContentType = 'movie' | 'series';
 const DEBRID_SERVICE_LABELS: Record<string, string> = {
   torbox: 'TorBox',
 };
-
-interface ActivityItem {
-  // True for a card rebuilt from a per-day watch record, which carries a date
-  // but no time of day. Such a card renders the date alone rather than a
-  // 12:00 AM that would read as a real viewing time.
-  dateOnly?: boolean;
-  id: string;
-  userId: string;
-  userName: string;
-  userEmail?: string;
-  userColorIndex?: number;
-  type: ActivityType;
-  contentType: ContentType;
-  contentId: string;
-  contentName: string;
-  videoId?: string; // the episode, for a show (Remove from Activity takes just that one)
-  season?: number;
-  episode?: number;
-  episodeName?: string;
-  progress?: number;
-  durationSeconds?: number; // Watch duration in seconds
-  requestCount?: number; // Number of individual requests merged into this session (from AIOStreams proxy stats)
-  timestamp: Date; // Start time of the session
-  endTime?: Date; // End time (if session is complete)
-  isActive?: boolean; // True if still watching
-  isSynthetic?: boolean;
-  poster?: string;
-  profileLabel?: string; // Nuvio or Stremio profile name this was watched under, if known
-  userProvider?: string; // the person's own provider, for the "Watched on" filter
-  userAvatarUrl?: string | null;
-  userUseGravatar?: boolean;
-  debridService?: string; // e.g. "torbox" - only set when confidently detected via the AIOStreams proxy (see server/utils/debridDetection.js). Absent doesn't mean "not debrid".
-  completed?: boolean | null; // real completion: true = finished, false = started/dropped, null/undefined = unknown
-  rewatchCount?: number; // movies only: times watched to the end again after first completion (0 = first watch)
-  // Grid view only (see buildGridWatchers below) - other distinct users who
-  // watched this SAME content on the SAME day, oldest first. Set only on the
-  // most-recent activity for that content+day; the earlier ones are omitted
-  // from the grid entirely (still present in list view/stats, unchanged).
-  additionalWatchers?: Array<{ userId: string; userName: string; userEmail?: string; userColorIndex?: number; userAvatarUrl?: string | null; userUseGravatar?: boolean }>;
-}
 
 // Invite history types
 interface InviteHistoryItem {
@@ -130,159 +89,6 @@ interface InviteHistoryItem {
   action: 'created' | 'used' | 'expired' | 'deleted';
   userName?: string;
   timestamp: Date;
-}
-
-// Helper to transform metrics data to activity items
-// History = completed DB sessions (endTime set, durationSeconds > 0), merged
-// with recentActivity (movie/episode watch history from a separate, more
-// reliable pipeline) for anything sessions missed — deduplicated by
-// user+item so a watch caught by both isn't shown twice.
-// Now Playing = handled separately (DB sessions with no endTime)
-// startedPlaying = never shown
-function transformMetricsToActivity(metrics: MetricsData | null): ActivityItem[] {
-  if (!metrics) return [];
-
-  const activities: ActivityItem[] = [];
-  // Keyed by user + item + DAY, not just user + item. This set exists to stop
-  // one viewing appearing twice when both a WatchSession and the
-  // WatchActivity-derived feed describe it - which is per-occasion, so it has
-  // to be scoped to the day. Without the day, a film watched on three separate
-  // days collapsed into one card, and rewatching it appeared to MOVE the card
-  // to the newest day instead of adding one.
-  //
-  // Local date parts rather than toISOString(): these timestamps render in the
-  // viewer's local timezone, so a UTC day key would file a late-evening watch
-  // under the following day and fail to match the card it should dedupe with.
-  const dayKeyOf = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  // The card each key produced, so a later entry for the same viewing can
-  // improve it rather than only being dropped.
-  const seenUserItemKeys = new Map<string, ActivityItem | null>();
-
-  if (metrics.watchSessions && metrics.watchSessions.length > 0) {
-    metrics.watchSessions.forEach((session) => {
-      // Only completed sessions: must have endTime set
-      if (!session.endTime) return;
-      // Must have a real tracked duration. History is owned entirely by the
-      // native pipeline, which records every source (including usenet) with a
-      // real title, poster and duration. The proxy writes no history, so any
-      // 0-duration row here is a leftover presence marker from an older build
-      // and would only show as a blank duplicate of the native card.
-      if ((session.durationSeconds || 0) <= 0) return;
-
-      const sessionCard: ActivityItem = {
-        id: session.id,
-        userId: session.user.id,
-        userName: session.user.username,
-        userEmail: session.user.email,
-        userColorIndex: session.user.colorIndex,
-        type: 'complete' as ActivityType,
-        contentType: (session.item.type === 'movie' ? 'movie' : 'series') as ContentType,
-        contentId: session.item.id,
-        contentName: session.item.name,
-        videoId: session.videoId || undefined,
-        season: session.item.season ?? undefined,
-        episode: session.item.episode ?? undefined,
-        durationSeconds: session.durationSeconds,
-        requestCount: session.requestCount ?? undefined,
-        timestamp: new Date(session.startTime),
-        endTime: new Date(session.endTime),
-        isActive: false,
-        isSynthetic: false,
-        poster: session.item.poster,
-        userAvatarUrl: session.user.useGravatar ? null : (session.user.avatarUrl ?? null),
-        userUseGravatar: !!session.user.useGravatar,
-      };
-      seenUserItemKeys.set(`${session.user.id}:${session.item.id}:${session.videoId || ''}:${dayKeyOf(new Date(session.startTime))}`, sessionCard);
-      activities.push(sessionCard);
-    });
-  }
-
-  // Merge in the reliable WatchActivity-derived feed (movies + episodes),
-  // skipping anything already represented by a session above for the same
-  // user+item so a watch that happened to be caught by both systems isn't
-  // shown twice. This feed has no per-event duration of its own, but the
-  // backend backfills durationSeconds onto an entry when it can match it to
-  // a native WatchSession (mergeCrossPipelineDuplicates) - carry that
-  // through when present; the UI already hides the badge cleanly when it's
-  // undefined (see the render logic below).
-  if (metrics.recentActivity && metrics.recentActivity.length > 0) {
-    metrics.recentActivity.forEach((entry) => {
-      // videoId is part of the key, not just item.id: for a series item.id is
-      // the SHOW, so two episodes watched the same day would otherwise collide
-      // and the second would be silently dropped.
-      // An earlier day of a title carries the date alone: placed on that
-      // date here, wherever the viewer is, never shifted by a timezone.
-      const dayOnly = (entry as { dateOnly?: boolean; day?: string }).dateOnly ? (entry as { day?: string }).day : undefined;
-      const dayParts = dayOnly ? dayOnly.split('-').map(Number) : null;
-      const entryTime = dayParts && dayParts.length === 3 && dayParts.every(Number.isFinite)
-        ? new Date(dayParts[0], dayParts[1] - 1, dayParts[2], 12)
-        : new Date(entry.watchedAt);
-      const key = `${entry.user.id}:${entry.item.id}:${entry.videoId || ''}:${dayKeyOf(entryTime)}`;
-      if (seenUserItemKeys.has(key)) {
-        // Same viewing, already on the page from its session - but a session
-        // only holds its latest sitting, while this entry carries the whole
-        // day's watched time. Keep the card and show the larger figure
-        // (never the sum: both describe the same viewing).
-        const shown = seenUserItemKeys.get(key);
-        if (shown && (entry.durationSeconds || 0) > (shown.durationSeconds || 0)) {
-          shown.durationSeconds = entry.durationSeconds;
-        }
-        return;
-      }
-      // Recorded, not just tested: the feed can now legitimately carry several
-      // entries for the same title on DIFFERENT days, so without adding each
-      // key the same day could still slip through twice.
-      seenUserItemKeys.set(key, null);
-
-      activities.push({
-        id: `activity-${entry.user.id}-${entry.item.id}-${entry.videoId || 'movie'}-${entry.watchedAtTimestamp}`,
-        userId: entry.user.id,
-        userName: entry.user.username,
-        userEmail: entry.user.email,
-        userColorIndex: entry.user.colorIndex,
-        type: 'complete' as ActivityType,
-        contentType: (entry.item.type === 'movie' ? 'movie' : 'series') as ContentType,
-        contentId: entry.item.id,
-        contentName: entry.item.name,
-        videoId: entry.videoId || undefined,
-        season: entry.item.season ?? undefined,
-        episode: entry.item.episode ?? undefined,
-        episodeName: entry.episodeName ?? undefined,
-        completed: entry.completed ?? null,
-        rewatchCount: entry.rewatchCount ?? 0,
-        durationSeconds: entry.durationSeconds && entry.durationSeconds > 0 ? entry.durationSeconds : undefined,
-        timestamp: entryTime,
-        endTime: entryTime,
-        dateOnly: (entry as { dateOnly?: boolean }).dateOnly ?? false,
-        isActive: false,
-        isSynthetic: false,
-        poster: entry.item.poster,
-        profileLabel: entry.profileLabel ?? undefined,
-        // A Jellyfin login is placed by its kind of server (Jellyfin,
-        // AIOStreams, AIOMetadata) for the "Watched on" filter.
-        userProvider: entry.user.providerType === 'jellyfin' ? ((entry.user as { jellyfinServerKind?: string | null }).jellyfinServerKind || 'jellyfin') : entry.user.providerType,
-        userAvatarUrl: entry.user.useGravatar ? null : (entry.user.avatarUrl ?? null),
-        userUseGravatar: !!entry.user.useGravatar,
-        debridService: entry.debridService,
-      });
-    });
-  }
-
-  // Every card gets its person's provider, whichever pipeline it came from,
-  // for the "Watched on" filter. History entries carry it.
-  const providerByUser = new Map<string, string>();
-  for (const entry of metrics.recentActivity || []) {
-    if (entry.user?.providerType) {
-      providerByUser.set(entry.user.id, entry.user.providerType === 'jellyfin' ? ((entry.user as { jellyfinServerKind?: string | null }).jellyfinServerKind || 'jellyfin') : entry.user.providerType);
-    }
-  }
-  for (const a of activities) {
-    if (!a.userProvider) a.userProvider = providerByUser.get(a.userId);
-  }
-
-  // Sort by timestamp, most recent first
-  return activities.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
 }
 
 // Format duration in a human-readable way
@@ -428,52 +234,6 @@ function formatDateHeader(dateKey: string): string {
 
   const date = new Date(dateKey + 'T00:00:00');
   return date.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-}
-
-// Grid view only: when the SAME content (same contentId + season/episode) was
-// watched by MULTIPLE distinct users within one day's group, that's usually
-// either a genuine household overlap, or - just as often for a shared debrid
-// login - the proxy's best guess disagreeing with itself between two watches
-// of the same title (the proxy has no way to tell two profiles apart once
-// they share one AIOStreams login; see proxyNowPlaying.js's disambiguateMatch
-// for the full story). Either way, showing two separate posters for the same
-// title/day is confusing and wastes grid space - collapse them into ONE card
-// on the most recent watch, carrying the others as additionalWatchers so
-// their avatars stack on top of it instead of disappearing. List view is
-// untouched (each row already shows its own user clearly, no crowding issue).
-function buildGridWatchers(activities: ActivityItem[]): ActivityItem[] {
-  const contentKey = (a: ActivityItem) => `${a.contentId}:${a.season ?? ''}:${a.episode ?? ''}`;
-  const groups = new Map<string, ActivityItem[]>();
-  for (const a of activities) {
-    const key = contentKey(a);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(a);
-  }
-
-  const result: ActivityItem[] = [];
-  for (const group of groups.values()) {
-    // Most recent first - that's the one whose poster/duration/etc. the
-    // merged card displays, and whose avatar sits on top of the stack.
-    const sorted = [...group].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
-    const primary = sorted[0];
-    const seenUserIds = new Set([primary.userId]);
-    const others: NonNullable<ActivityItem['additionalWatchers']> = [];
-    for (const a of sorted.slice(1)) {
-      if (seenUserIds.has(a.userId)) continue; // same user watched twice today - not "another watcher"
-      seenUserIds.add(a.userId);
-      others.push({
-        userId: a.userId,
-        userName: a.userName,
-        userEmail: a.userEmail,
-        userColorIndex: a.userColorIndex,
-        userAvatarUrl: a.userAvatarUrl,
-        userUseGravatar: a.userUseGravatar,
-      });
-    }
-    result.push(others.length > 0 ? { ...primary, additionalWatchers: others } : primary);
-  }
-  // Keep most-recent-overall-first ordering, matching the ungrouped list.
-  return result.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
 }
 
 function getActivityIcon(type: ActivityType) {
@@ -690,6 +450,14 @@ const ActivityCardGrid = memo(function ActivityCardGrid({
   const [imageError, setImageError] = useState(false);
   const { rpdbEnabled } = usePersonalFeatures();
   const press = useCardMenuPress((x, y) => onMenu?.(activity, x, y));
+  // TV: Right on the card lights its ... (at the poster's bottom-right), OK
+  // then opens the menu under it; Left or Right again goes back to the card.
+  const [lit, setLit] = useState(false);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const openMenuFromRemote = () => {
+    const r = moreRef.current?.getBoundingClientRect();
+    if (r) onMenu?.(activity, r.right, r.bottom + 6);
+  };
   // Multi-watcher popover (who else watched this same title today) - kept off
   // the poster art itself (just a count badge there); tapping reveals the
   // full list, so it's discoverable on mobile too, not a desktop-only tooltip.
@@ -886,11 +654,27 @@ const ActivityCardGrid = memo(function ActivityCardGrid({
             service is still visible in the list view's text row below the
             poster, which has no such collision risk. */}
         {!activity.isSynthetic && activity.requestCount !== undefined && activity.requestCount > 0 && (
-          <div className="absolute bottom-2 right-2">
+          <div className={focusable && onMenu ? 'absolute bottom-[17px] right-12' : 'absolute bottom-2 right-2'}>
             <div className="art-badge px-2 py-0.5 rounded-md text-[10px] font-medium">
               {activity.requestCount} {activity.requestCount === 1 ? 'req' : 'reqs'}
             </div>
           </div>
+        )}
+        {/* TV only: a remote has no right-click or long press, so the menu has
+            a button, lit by Right on the card and opened with OK. */}
+        {focusable && onMenu && (
+          <button
+            ref={moreRef}
+            type="button"
+            tabIndex={-1}
+            aria-label={`More for ${activity.contentName}`}
+            aria-haspopup="dialog"
+            onClick={(e) => { e.stopPropagation(); openMenuFromRemote(); }}
+            className="absolute bottom-2 right-2 z-[2] w-9 h-9 rounded-full flex items-center justify-center"
+            style={{ background: 'rgba(0,0,0,0.5)', color: '#fff', boxShadow: lit ? '0 0 0 3px var(--color-primary)' : undefined }}
+          >
+            <EllipsisHorizontalIcon className="w-5 h-5" />
+          </button>
         )}
       </div>
 
@@ -942,7 +726,20 @@ const ActivityCardGrid = memo(function ActivityCardGrid({
   );
 
   if (!focusable) return cardElement;
-  return <TVFocusable onEnterPress={() => onOpenDetails?.(activity)}>{cardElement}</TVFocusable>;
+  return (
+    <TVFocusable
+      ringInside
+      onEnterPress={() => (lit && onMenu ? openMenuFromRemote() : onOpenDetails?.(activity))}
+      onArrowPress={(dir) => {
+        if (!onMenu) return true;
+        if (dir === 'right' && !lit) { setLit(true); return false; }
+        if (lit) { setLit(false); if (dir === 'left') return false; }
+        return true;
+      }}
+    >
+      {cardElement}
+    </TVFocusable>
+  );
 });
 
 // Page design v2: one viewing as a row - the poster (opens the title), who
@@ -2915,7 +2712,7 @@ function ActivityPageContent() {
                           activity={activity}
                           onFilterByContent={handleFilterByContent}
                           onOpenDetails={setDetailModalItem}
-                          onMenu={isTV ? undefined : handleMenu}
+                          onMenu={handleMenu}
                           focusable={isTV}
                         />
                       ))}
@@ -3168,10 +2965,15 @@ function ActivityPageContent() {
         ];
         const ep = a.season != null && a.episode != null ? ` · S${a.season} E${a.episode}` : '';
         const when = a.dateOnly ? a.timestamp.toLocaleDateString() : a.timestamp.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        // That day on this screen's clock - the day the card is filed under.
+        const from = new Date(a.timestamp.getFullYear(), a.timestamp.getMonth(), a.timestamp.getDate());
+        const to = new Date(from.getTime() + 86400000);
+        const day = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
         const target: MenuTarget = {
           x: menuFor.x, y: menuFor.y, title: `${a.contentName}${ep}`,
           detail: [a.durationSeconds ? formatDuration(a.durationSeconds) : '', when].filter(Boolean).join(' · '),
           isShow: a.contentType === 'series', watchers,
+          viewing: { itemId: a.contentId, videoId: a.videoId || null, day },
         };
         return (
           <ActivityCardMenu
@@ -3187,15 +2989,30 @@ function ActivityPageContent() {
                 .then(() => toast.success(`${a.contentName} marked as not watched`), () => toast.error('Could not change that')),
               buryShow: () => api.dismissContinueWatching(a.userId, a.contentId)
                 .then(() => toast.success(`${a.contentName} rests in the Graveyard now`), () => toast.error('Could not bury it')),
-              remove: async (w) => {
-                // That day on this screen's clock - the day the card is filed under.
-                const d = a.timestamp;
-                const from = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-                const to = new Date(from.getTime() + 86400000);
-                const day = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
+              remove: async (w, apps) => {
                 try {
-                  const r = await api.removeActivityViewing(w.userId, { itemId: a.contentId, videoId: a.videoId || null, day, from: from.toISOString(), to: to.toISOString() });
-                  showDeletedWithUndo(`${r.label} from ${w.userName}’s Activity`, r.trashId, () => fetchData(false));
+                  const r = await api.removeActivityViewing(w.userId, { itemId: a.contentId, videoId: a.videoId || null, day, from: from.toISOString(), to: to.toISOString(), ...(apps.length ? { apps } : {}) });
+                  // What each app did, said before the Trash line. AIOMetadata
+                  // takes out the viewing; the others mark it unwatched.
+                  const inApp = (r.apps || []).map((x) => {
+                    const why = x.message ? ` (${x.message})` : '';
+                    if (x.key !== 'aiometadata') {
+                      return x.outcome === 'unwatched' ? `Also marked unwatched in ${x.name}.`
+                        : x.outcome === 'none' ? `${x.name} didn’t have it marked watched.`
+                          : `${x.name} couldn’t mark it unwatched${why}.`;
+                    }
+                    return x.outcome === 'removed' || x.outcome === 'unwatched' ? `Also taken out of ${x.name}.`
+                      : x.outcome === 'none' ? `${x.name} had no viewing of it then.`
+                        : x.outcome === 'locked' ? `${x.name} keeps that profile behind a PIN, so it’s still there.`
+                          : `${x.name} didn’t take it out${why}, so it’s still there.`;
+                  }).join(' ');
+                  // The Trash marks watched again what turned unwatched.
+                  const marked = (r.apps || []).filter((x) => x.outcome === 'unwatched').map((x) => x.name);
+                  const names = marked.length > 1 ? `${marked.slice(0, -1).join(', ')} and ${marked[marked.length - 1]}` : marked[0];
+                  showDeletedWithUndo(`${r.label} from ${w.userName}’s Activity`, r.trashId, () => fetchData(false), {
+                    before: inApp || undefined,
+                    restoredInApp: names ? `Marked watched in ${names} again.` : undefined,
+                  });
                   await fetchData(false);
                 } catch (e) {
                   toast.error((e as Error)?.message || 'Could not remove that viewing');

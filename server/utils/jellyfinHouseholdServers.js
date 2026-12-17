@@ -22,6 +22,10 @@
 //
 // Everything lives in AppAccount.sync.jellyfinHouseholdServers[id]:
 //   { id, name, url, serverId, key (encrypted API key), keyMade, groupIds[],
+//     libraries: { [groupId]: libraryId[] } (a group not listed sees all of them),
+//     alsoExisting (apply the libraries to accounts that were on the server first),
+//     libraryManaged (a pick was made once: keep libraries in step, "all" included),
+//     libraryCount (how many libraries the server had when last read),
 //     accounts: { [personId]: { jellyfinUserId, userName, made, own, off,
 //                               tracked, password (encrypted, made only) } } }
 
@@ -241,18 +245,46 @@ async function ownGroups(prisma, accountId, groupIds) {
   return ids.filter((id) => have.has(id))
 }
 
-async function updateServer(prisma, accountId, id, { name, groupIds }) {
+async function updateServer(prisma, accountId, id, { name, groupIds, libraries, alsoExisting }) {
   const groups = groupIds === undefined ? undefined : await ownGroups(prisma, accountId, groupIds)
+  if (libraries !== undefined && (!libraries || typeof libraries !== 'object' || Array.isArray(libraries))) throw httpError(400, 'Libraries must be a list per group')
   const next = await patchServer(prisma, accountId, id, (s) => {
     if (!s) return null
+    const groupIdsNow = groups !== undefined ? groups : (s.groupIds || [])
+    // A pick per group (an empty list is refused); a group left out, or null, sees all.
+    let picks = s.libraries || {}
+    if (libraries !== undefined) {
+      picks = {}
+      for (const [gid, ids] of Object.entries(libraries)) {
+        if (ids === null || ids === undefined || ids === 'all') continue
+        const list = normIds(ids)
+        if (!Array.isArray(ids) || !list.length) throw httpError(400, 'At least one library stays on')
+        picks[gid] = list
+      }
+    }
+    // A group the server is no longer given to keeps no pick.
+    picks = Object.fromEntries(Object.entries(picks).filter(([gid]) => groupIdsNow.includes(gid)))
     return {
       ...s,
       ...(name !== undefined ? { name: String(name || '').trim().slice(0, 80) || s.name } : {}),
       ...(groups !== undefined ? { groupIds: groups } : {}),
+      libraries: picks,
+      // Once a pick has been made, SlickSync keeps libraries in step, "all" included; before that it leaves access alone.
+      ...(Object.keys(picks).length ? { libraryManaged: true } : {}),
+      ...(alsoExisting !== undefined ? { alsoExisting: !!alsoExisting } : {}),
     }
   })
   if (!next) throw httpError(404, 'Server not found')
   return next
+}
+
+/** The libraries the server has right now, for the picker. */
+async function serverLibraries(prisma, accountId, id) {
+  const server = (await readServers(prisma, accountId))[id]
+  if (!server) throw httpError(404, 'Server not found')
+  const libraries = await listLibraries(server, accountId)
+  await patchServer(prisma, accountId, id, (s) => (s ? { ...s, libraryCount: libraries.length } : null))
+  return libraries
 }
 
 /**
@@ -329,6 +361,58 @@ async function setDisabled(server, accountId, jellyfinUserId, disabled) {
   return true
 }
 
+const normIds = (ids) => [...new Set((Array.isArray(ids) ? ids : []).map(normId).filter(Boolean))]
+
+/** The server's libraries, as [{ id, name }]. */
+async function listLibraries(server, accountId) {
+  const data = await adminCall(server, accountId, '/Library/VirtualFolders')
+  return (Array.isArray(data) ? data : []).filter((f) => f?.ItemId).map((f) => ({ id: String(f.ItemId), name: String(f.Name || 'Library') }))
+}
+
+/** What each person should see: 'all', or the set of library ids from the picks of every group they are in (union). */
+async function libraryPlan(prisma, accountId, server) {
+  const plan = new Map()
+  if (!server.groupIds?.length) return plan
+  const groups = await prisma.group.findMany({ where: { accountId, id: { in: server.groupIds }, isActive: true }, select: { id: true, userIds: true } })
+  for (const g of groups) {
+    let list = []
+    try { list = Array.isArray(g.userIds) ? g.userIds : JSON.parse(g.userIds || '[]') } catch {}
+    const picks = server.libraries?.[g.id]
+    for (const id of list.map(String)) {
+      if (!picks?.length) { plan.set(id, 'all'); continue }
+      if (plan.get(id) === 'all') continue
+      const have = plan.get(id) || new Set()
+      for (const l of picks) have.add(normId(l))
+      plan.set(id, have)
+    }
+  }
+  return plan
+}
+
+/**
+ * Put the account's library access as wanted, changing only EnableAllFolders
+ * and EnabledFolders on the policy it has. `existing` is the server's own
+ * list of libraries (to send ids as it spells them). Returns whether it changed.
+ */
+async function setLibraries(server, accountId, jellyfinUserId, wanted, existing, known) {
+  let policy = known
+  if (!policy) policy = (await adminCall(server, accountId, `/Users/${jellyfinUserId}`))?.Policy
+  if (!policy) throw httpError(502, 'The server did not say how this account is set up')
+  // An administrator sees everything whatever this says; leave them as they are.
+  if (policy.IsAdministrator) return false
+  if (wanted === 'all') {
+    if (policy.EnableAllFolders !== false) return false
+    await adminCall(server, accountId, `/Users/${jellyfinUserId}/Policy`, { method: 'POST', body: { ...policy, EnableAllFolders: true, EnabledFolders: [] } })
+    return true
+  }
+  const spelled = new Map(existing.map((l) => [normId(l.id), l.id]))
+  const ids = [...wanted].filter((id) => spelled.has(id)).map((id) => spelled.get(id))
+  const now = new Set(normIds(policy.EnabledFolders))
+  if (policy.EnableAllFolders === false && now.size === ids.length && ids.every((id) => now.has(normId(id)))) return false
+  await adminCall(server, accountId, `/Users/${jellyfinUserId}/Policy`, { method: 'POST', body: { ...policy, EnableAllFolders: false, EnabledFolders: ids } })
+  return true
+}
+
 /**
  * Sign in as the person on the server and keep it as their stored Jellyfin
  * sign-in, so their watching is tracked. Only when their one Jellyfin slot is
@@ -394,6 +478,7 @@ async function syncServerNow(prisma, accountId, id, { add = true } = {}) {
   const members = await membersOf(prisma, accountId, server)
   const memberIds = new Set(members.map((m) => m.id))
   const accounts = { ...(server.accounts || {}) }
+  const madeNow = new Set()
 
   let serverUsers
   try {
@@ -502,6 +587,7 @@ async function syncServerNow(prisma, accountId, id, { add = true } = {}) {
         console.warn(`[JellyfinServers] ${userName} made on ${server.name} but not tracked:`, e?.message)
         return false
       })
+      madeNow.add(person.id)
       changes.push({ action: 'made', personId: person.id, name: userName })
     } catch (e) {
       console.warn(`[JellyfinServers] ${person.username} on ${server.name}:`, e?.message)
@@ -509,7 +595,42 @@ async function syncServerNow(prisma, accountId, id, { add = true } = {}) {
     }
   }
 
-  await patchServer(prisma, accountId, id, (s) => (s ? { ...s, accounts, lastSyncAt: new Date().toISOString() } : null))
+  // Which libraries each person sees: put SlickSync's choice back. Accounts
+  // SlickSync made always; ones that were already there only when asked.
+  let libraryCount = server.libraryCount
+  try {
+    const picked = Object.values(server.libraries || {}).some((l) => l?.length)
+    const managed = picked || !!server.libraryManaged
+    const existing = picked ? await listLibraries(server, accountId) : []
+    if (picked) libraryCount = existing.length
+    const have = new Set(existing.map((l) => normId(l.id)))
+    const plan = await libraryPlan(prisma, accountId, server)
+    for (const person of managed ? members : []) {
+      const rec = accounts[person.id]
+      if (!rec || rec.off || !(byId.has(normId(rec.jellyfinUserId)) || madeNow.has(person.id))) continue
+      if (!rec.made && !server.alsoExisting) continue
+      let wanted = plan.get(person.id)
+      if (!wanted) continue
+      if (wanted !== 'all') {
+        // A library that is gone from the server can't be given; never leave them with none.
+        wanted = new Set([...wanted].filter((l) => have.has(l)))
+        if (!wanted.size) continue
+      }
+      try {
+        if (await setLibraries(server, accountId, rec.jellyfinUserId, wanted, existing, byId.get(normId(rec.jellyfinUserId))?.Policy)) {
+          changes.push({ action: 'libraries', personId: person.id, name: rec.userName })
+        }
+      } catch (e) {
+        console.warn(`[JellyfinServers] libraries for ${person.username} on ${server.name}:`, e?.message)
+        changes.push({ action: 'failed', personId: person.id, name: person.username, detail: e?.message })
+      }
+    }
+  } catch (e) {
+    console.warn(`[JellyfinServers] libraries on ${server.name}:`, e?.message)
+    changes.push({ action: 'failed', name: server.name, detail: e?.message || 'Could not read the libraries' })
+  }
+
+  await patchServer(prisma, accountId, id, (s) => (s ? { ...s, accounts, ...(libraryCount !== undefined ? { libraryCount } : {}), lastSyncAt: new Date().toISOString() } : null))
   return changes
 }
 
@@ -542,6 +663,10 @@ async function listServers(prisma, accountId) {
       address: jfAuth.displayServer(s.url),
       groupIds: s.groupIds || [],
       groups: (s.groupIds || []).filter((g) => groupName.has(g)).map((g) => ({ id: g, name: groupName.get(g) })),
+      // A group not listed sees all of them; a pick is the ids ticked, and `of` how many the server had last time.
+      libraries: Object.fromEntries((s.groupIds || []).filter((g) => s.libraries?.[g]?.length).map((g) => [g, s.libraries[g]])),
+      libraryCount: s.libraryCount ?? null,
+      alsoExisting: !!s.alsoExisting,
       people: members.length,
       withAccounts,
       waiting: members.length - withAccounts,
@@ -638,7 +763,7 @@ function scheduleHouseholdServers(prisma) {
 
 module.exports = {
   connectAdmin, addServer, updateServer, removeServer, syncServer, syncForGroup, knownServers,
-  listServers, personServers, approveCode, revealPassword, scheduleHouseholdServers,
+  listServers, serverLibraries, personServers, approveCode, revealPassword, scheduleHouseholdServers,
   // for tests
   accountName, sameServer, originOf, readServers,
 }

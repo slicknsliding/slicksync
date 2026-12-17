@@ -34,6 +34,9 @@ import { useLongPress } from '@/lib/hooks/useLongPress';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { TVControlZone } from '@/components/tv/TVControlZone';
+import { useTVSelectionBar } from '@/components/tv/useTVSelectionBar';
+import { useBottomBarUp } from '@/lib/pageHeader';
+import { useIsMobile } from '@/lib/hooks/useIsMobile';
 
 /** TV: Sync All's remote stop, where Back from the profiles cards goes. */
 const USERS_SYNC_ALL_TV = 'users-sync-all';
@@ -745,6 +748,13 @@ export default function UsersPage() {
   }, [deleteTarget, v2]);
 
   const hasSelection = selectedIds.size > 0;
+  // TV: Down from the last row moves the remote into the selection bar.
+  const selectionBar = useRef<HTMLDivElement>(null);
+  useTVSelectionBar(hasSelection, selectionBar);
+  // Phones and tablets: while anything is picked, the round + and the account
+  // picture step aside so neither sits on the selection bar.
+  const plusShown = useIsMobile(1024);
+  useBottomBarUp(hasSelection && plusShown);
 
   // The same fix-the-sign-in flow from the Fix sign-in button and the
   // "Sign-in problem" pill, in both designs.
@@ -1395,7 +1405,7 @@ export default function UsersPage() {
             exit={{ opacity: 0, y: 100 }}
             className="fixed bottom-8 left-0 right-0 mx-auto w-fit z-50 max-w-[calc(100vw-24px)]"
           >
-            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 sm:px-6 py-3 sm:py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl">
+            <div ref={selectionBar} className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 sm:px-6 py-3 sm:py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl">
               <div className="flex items-center gap-2 pr-4 border-r border-default">
                 <div className="w-8 h-8 rounded-lg bg-primary-muted flex items-center justify-center">
                   <span className="text-sm font-bold text-primary">{selectedIds.size}</span>
@@ -1495,7 +1505,9 @@ export default function UsersPage() {
       {/* Floating Add Button - Mobile Only */}
       <button
         onClick={() => setIsCreateModalOpen(true)}
-        className="lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill"
+        className={`lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill transition-[opacity,transform] duration-200 ${hasSelection ? 'opacity-0 translate-y-3 pointer-events-none' : ''}`}
+        tabIndex={hasSelection ? -1 : undefined}
+        aria-hidden={hasSelection || undefined}
         style={{ boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)' }}
       >
         <PlusIcon className="w-6 h-6" />
@@ -1849,8 +1861,8 @@ function UserCard({
             />
             {/* One History in the same spot on every card: their AIOStreams
                 configuration's versions, or what each sync changed. */}
-            {user.providerType === 'jellyfin' && user.jellyfinServerKind === 'aiostreams' ? (
-              <AioHistoryPill userId={user.id} name={user.name} />
+            {user.providerType === 'jellyfin' && (user.jellyfinServerKind === 'aiostreams' || user.jellyfinServerKind === 'aiometadata') ? (
+              <AioHistoryPill userId={user.id} name={user.name} kind={user.jellyfinServerKind} />
             ) : (
               syncAccount && <SyncHistoryButton userId={user.id} name={user.name} account={syncAccount} size="sm" pointer label="History" />
             )}

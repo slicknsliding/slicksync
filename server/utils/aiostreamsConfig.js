@@ -113,7 +113,7 @@ async function readConfig({ serverUrl, account, password }) {
   } catch (e) {
     throw Object.assign(new Error(unreachableMessage(e)), { status: 502 })
   }
-  const body = await res.json().catch(() => null)
+  const body = await require('./boundedBody').readJsonBounded(res)
   if (!res.ok || !body?.success || !body?.data?.userData) {
     throw Object.assign(new Error(body?.error?.message || `AIOStreams answered ${res.status}`), { status: res.status })
   }
@@ -417,7 +417,8 @@ async function rememberConfigAccess(prisma, encrypt, person, { probe, typedLogin
   }
 }
 
-async function alert(prisma, accountId, { title, body, url, dedupeKey }) {
+// `push`, when given, is the push's own title and body where they differ from the bell's.
+async function alert(prisma, accountId, { title, body, url, dedupeKey, push }) {
   try {
     const { createNotification } = require('./notificationStore')
     await createNotification(prisma, accountId, { type: 'sync', title, body, url, dedupeKey })
@@ -426,7 +427,7 @@ async function alert(prisma, accountId, { title, body, url, dedupeKey }) {
   }
   try {
     const { isPushEnabled, sendPushToAccount } = require('./pushNotifications')
-    if (isPushEnabled()) await sendPushToAccount(prisma, accountId, { title, body, url })
+    if (isPushEnabled()) await sendPushToAccount(prisma, accountId, { title: push?.title || title, body: push?.body || body, url })
   } catch (e) {
     console.warn('[AIOStreamsConfig] push dispatch failed:', e?.message)
   }
@@ -534,6 +535,8 @@ function scheduleConfigGuard(prisma, decrypt) {
     // follows doesn't report SlickSync's own fix as an outside change.
     await require('./aioProfileVariants').healProfileVariants(prisma, decrypt).catch((e) => { failed = e?.message || 'profile check failed'; console.warn('[AIOStreamsConfig] profile variants check failed:', e?.message) })
     await checkConfigs(prisma, decrypt).catch((e) => { failed = e?.message || 'configuration check failed'; console.warn('[AIOStreamsConfig] check failed:', e?.message) })
+    // AIOMetadata configurations, on the same rhythm (utils/aiometadataConfig.js).
+    await require('./aiometadataConfig').checkConfigs(prisma, decrypt).catch((e) => { failed = e?.message || 'AIOMetadata configuration check failed'; console.warn('[AIOStreamsConfig] AIOMetadata check failed:', e?.message) })
     // Is their AIOStreams watch history still reaching SlickSync?
     await require('./aioSlickTrax').checkSlickTrax(prisma, decrypt).catch((e) => { failed = e?.message || 'watch history check failed'; console.warn('[AIOStreamsConfig] SlickTrax check failed:', e?.message) })
     require('./jobStatus').noteRun('aiostreams', { ok: !failed, message: failed })

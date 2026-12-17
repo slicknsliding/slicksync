@@ -16,7 +16,11 @@ import { showDeletedWithUndo } from '@/components/ui/undoToast';
 import { ShareButton, shareNatively, useCanNativeShare } from '@/components/ui/ShareButton';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
+import { TVModalContext, useTVModal } from '@/components/tv/useTVModal';
 import { TVFocusable } from '@/components/tv/TVFocusable';
+import { useTVSelectionBar } from '@/components/tv/useTVSelectionBar';
+import { useBottomBarUp } from '@/lib/pageHeader';
+import { useIsMobile } from '@/lib/hooks/useIsMobile';
 import { TVLink } from '@/components/tv/TVLink';
 import { Button, Card, Badge, Avatar, Modal, Input, Select, ConfirmModal, ToggleSwitch, DateTimePicker, UserAvatar, ContextMenu, useContextMenu, SelectAllCheckbox, SelectionCheckbox, PageToolbar } from '@/components/ui';
 import { Dialog, DialogPanel } from '@headlessui/react';
@@ -77,6 +81,7 @@ interface InvitationDisplay {
   createdAt: string;
   isActive?: boolean;
   jellyfinServerKey?: string | null;
+  welcomeLine?: string | null;
 }
 
 // Request display type
@@ -249,6 +254,7 @@ export default function InvitationsPage() {
         createdAt: inv.createdAt || new Date().toISOString(),
         isActive: inv.isActive !== false,
         jellyfinServerKey: (inv as { jellyfinServerKey?: string | null }).jellyfinServerKey || null,
+        welcomeLine: inv.welcomeLine || null,
       };
     });
   }, [invitations, groups, groupsLoaded, requests]);
@@ -399,6 +405,13 @@ export default function InvitationsPage() {
   };
 
   const hasSelection = selectedIds.size > 0;
+  // TV: Down from the last row moves the remote into the selection bar.
+  const selectionBar = useRef<HTMLDivElement>(null);
+  useTVSelectionBar(hasSelection, selectionBar);
+  // Phones and tablets: while anything is picked, the round + and the account
+  // picture step aside so neither sits on the selection bar.
+  const plusShown = useIsMobile(1024);
+  useBottomBarUp(hasSelection && plusShown);
 
   const classicInvitesBody = (
     <>
@@ -769,7 +782,7 @@ export default function InvitationsPage() {
             exit={{ opacity: 0, y: 100 }}
             className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50"
           >
-            <div className="flex items-center gap-4 px-6 py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl">
+            <div ref={selectionBar} className="flex items-center gap-4 px-6 py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl">
               <div className="flex items-center gap-2 pr-4 border-r border-default">
                 <div className="w-8 h-8 rounded-lg bg-primary-muted flex items-center justify-center">
                   <span className="text-sm font-bold text-primary">{selectedIds.size}</span>
@@ -803,7 +816,9 @@ export default function InvitationsPage() {
       {/* Floating Add Button - Mobile Only */}
       <button
         onClick={() => setIsCreateModalOpen(true)}
-        className="lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill"
+        className={`lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill transition-[opacity,transform] duration-200 ${hasSelection ? 'opacity-0 translate-y-3 pointer-events-none' : ''}`}
+        tabIndex={hasSelection ? -1 : undefined}
+        aria-hidden={hasSelection || undefined}
         style={{ boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)' }}
       >
         <PlusIcon className="w-6 h-6" />
@@ -1547,6 +1562,8 @@ const membershipPresets = [
 
 // Create Invitation Modal - Premium styled
 const INVITE_DRAFT = 'invitation-new';
+// The joining page quotes it; the server keeps 200 characters at most too.
+const WELCOME_LINE_MAX = 200;
 
 function CreateInvitationModal({
   isOpen,
@@ -1560,8 +1577,14 @@ function CreateInvitationModal({
   const [isLoading, setIsLoading] = useState(false);
   // Pages and cards → Back closes the open window.
   useBackCloses(isOpen, onClose);
+  // TV: the remote moves through the window's fields, as in every Modal
+  // (this window is built on the Dialog directly, so it says so itself).
+  const isTV = useIsTV();
+  const tvPanelRef = useRef<HTMLDivElement>(null);
+  useTVModal(isTV && isOpen, tvPanelRef, onClose);
   const [formData, setFormData] = useState({
     name: '',
+    welcomeLine: '',
     groupId: '',
     maxUses: '',
     expiresAt: '',
@@ -1590,11 +1613,11 @@ function CreateInvitationModal({
     setRestored(!!d?.formData);
   }
   const inviteDraft = useMemo(() => ({ formData, useCustomExpiration, selectedPreset }), [formData, useCustomExpiration, selectedPreset]);
-  useDraftSaver(INVITE_DRAFT, isOpen && !showSuccess, inviteDraft, (d) => !d.formData.name.trim() && !d.formData.groupId && !d.formData.maxUses && !d.formData.expiresAt && !d.formData.membershipDuration, draftsOn);
+  useDraftSaver(INVITE_DRAFT, isOpen && !showSuccess, inviteDraft, (d) => !d.formData.name.trim() && !(d.formData.welcomeLine || '').trim() && !d.formData.groupId && !d.formData.maxUses && !d.formData.expiresAt && !d.formData.membershipDuration, draftsOn);
   const startOver = () => {
     dropDraft(INVITE_DRAFT);
     setRestored(false);
-    setFormData({ name: '', groupId: '', maxUses: '', expiresAt: '', membershipDuration: '', syncOnJoin: true, autoApprove: false });
+    setFormData({ name: '', welcomeLine: '', groupId: '', maxUses: '', expiresAt: '', membershipDuration: '', syncOnJoin: true, autoApprove: false });
     setUseCustomExpiration(false);
     setSelectedPreset(null);
   };
@@ -1605,6 +1628,7 @@ function CreateInvitationModal({
       setTimeout(() => {
         setFormData({
           name: '',
+          welcomeLine: '',
           groupId: '',
           maxUses: '',
           expiresAt: '',
@@ -1640,6 +1664,7 @@ function CreateInvitationModal({
       const selectedGroup = groups.find(g => g.id === formData.groupId);
       const created = await api.createInvitation({
         name: formData.name || undefined,
+        welcomeLine: formData.welcomeLine.trim() || undefined,
         groupId: formData.groupId || undefined,
         groupName: selectedGroup?.name || undefined,
         maxUses: formData.maxUses ? parseInt(formData.maxUses) : undefined,
@@ -1689,6 +1714,7 @@ function CreateInvitationModal({
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
             >
               <DialogPanel
+                ref={tvPanelRef}
                 className="w-full overflow-hidden my-8"
                 style={{
                   background: 'var(--color-surface)',
@@ -1705,6 +1731,7 @@ function CreateInvitationModal({
                   }}
                 />
 
+                <TVModalContext.Provider value={isTV}>
                 <div className="p-8">
                   <AnimatePresence mode="wait">
                     {!showSuccess ? (
@@ -1758,6 +1785,29 @@ function CreateInvitationModal({
                             />
                             <p className="mt-1.5 text-xs" style={{ color: 'var(--color-text-subtle)' }}>
                               Optional. If empty, the invite code will be used.
+                            </p>
+                          </div>
+
+                          <div>
+                            <label htmlFor="invite-welcome-line" className="block text-sm font-medium mb-2" style={{ color: 'var(--color-text-muted)' }}>
+                              Welcome line
+                            </label>
+                            <textarea
+                              id="invite-welcome-line"
+                              rows={2}
+                              maxLength={WELCOME_LINE_MAX}
+                              placeholder="e.g., Welcome! Movie night is Fridays."
+                              value={formData.welcomeLine}
+                              onChange={(e) => setFormData({ ...formData, welcomeLine: e.target.value.replace(/[\r\n]+/g, ' ') })}
+                              className="w-full px-4 py-3 rounded-xl transition-all duration-200 focus:outline-none resize-none"
+                              style={{
+                                background: 'var(--color-subtle)',
+                                border: '1px solid var(--color-surface-border)',
+                                color: 'var(--color-text)'
+                              }}
+                            />
+                            <p className="mt-1.5 text-xs" style={{ color: 'var(--color-text-subtle)' }}>
+                              Optional. Shown on the “You’re in” card after someone joins.
                             </p>
                           </div>
 
@@ -1964,6 +2014,7 @@ function CreateInvitationModal({
                     )}
                   </AnimatePresence>
                 </div>
+                </TVModalContext.Provider>
               </DialogPanel>
             </motion.div>
           </div>

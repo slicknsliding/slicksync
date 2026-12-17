@@ -7,7 +7,7 @@ import { XMarkIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import { PubFrame, PubLogo, PubCard, PubHeading } from '@/components/v2/PublicV2';
 import { V2DetailHead, V2Numbers, V2MoreMenu, type V2MenuItem } from '@/components/v2/V2Detail';
 import { V2Button, V2Status, type V2Tone } from '@/components/v2/V2Bits';
-import { AlertsSection, PanelSigninsSection, formatDay } from './PanelSections';
+import { AlertsSection, DbUpdateWarning, PanelSigninsSection, useDbUpdateNote, formatDay } from './PanelSections';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
 
@@ -462,6 +462,7 @@ export default function SuperAdminPage() {
     }
   };
 
+  const dbNote = useDbUpdateNote(signedIn === true);
   const [showBroadcast, setShowBroadcast] = useState(false);
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastBody, setBroadcastBody] = useState('');
@@ -592,6 +593,7 @@ export default function SuperAdminPage() {
             </>
           )}
           more={headMore}
+          notice={dbNote ? <DbUpdateWarning note={dbNote} /> : undefined}
         />
 
         {/* Counts only, same privacy boundary as everything else on this

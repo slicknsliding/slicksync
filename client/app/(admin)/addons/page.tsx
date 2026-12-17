@@ -16,6 +16,8 @@ import { useLastKnown } from '@/lib/hooks/useLastKnown';
 import { useLongPress } from '@/lib/hooks/useLongPress';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
+import { useTVSelectionBar } from '@/components/tv/useTVSelectionBar';
+import { useBottomBarUp } from '@/lib/pageHeader';
 import { Header } from '@/components/layout/Header';
 import { Button, Card, ResourceBadge, SearchInput, Modal, Input, ConfirmModal, VersionBadge, ToggleSwitch, ContextMenu, useContextMenu, SelectAllCheckbox, SelectionCheckbox, PageToolbar } from '@/components/ui';
 import { showDeletedWithUndo } from '@/components/ui/undoToast';
@@ -558,6 +560,13 @@ export default function AddonsPage() {
   }, [deleteTarget]);
 
   const hasSelection = selectedIds.size > 0;
+  // TV: Down from the last row moves the remote into the selection bar.
+  const selectionBar = useRef<HTMLDivElement>(null);
+  useTVSelectionBar(hasSelection, selectionBar);
+  // Phones and tablets: while anything is picked, the round + and the account
+  // picture step aside so neither sits on the selection bar.
+  const plusShown = useIsMobile(1024);
+  useBottomBarUp(hasSelection && plusShown);
 
   // Drag an addon card onto the "Protected" filter tab to protect it (see
   // routes/addons.js's /:id/protect for why this is account-wide, not
@@ -1180,7 +1189,7 @@ export default function AddonsPage() {
                 completely unreachable on a 375px viewport before this.
                 Groups/Users' bars only have 2 short-label buttons and fit
                 without wrapping (verified live), so left as-is. */}
-            <div className="flex items-center gap-4 px-6 py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl flex-wrap justify-center">
+            <div ref={selectionBar} className="flex items-center gap-4 px-6 py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl flex-wrap justify-center">
               <div className="flex items-center gap-2 pr-4 border-r border-default">
                 <div className="w-8 h-8 rounded-lg bg-primary-muted flex items-center justify-center">
                   <span className="text-sm font-bold text-primary">{selectedIds.size}</span>
@@ -1233,7 +1242,9 @@ export default function AddonsPage() {
         onClick={(e) => (addMenuAnchor ? setAddMenuAnchor(null) : openAddMenu(e.currentTarget))}
         aria-label="Add an addon or a Jellyfin server"
         aria-haspopup="menu"
-        className="lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill"
+        className={`lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill transition-[opacity,transform] duration-200 ${hasSelection ? 'opacity-0 translate-y-3 pointer-events-none' : ''}`}
+        tabIndex={hasSelection ? -1 : undefined}
+        aria-hidden={hasSelection || undefined}
         style={{ boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)' }}
       >
         <PlusIcon className="w-6 h-6" />

@@ -21,6 +21,30 @@ const express = require('express')
 // possibly-stale position data across many polls), which doesn't apply
 // here: a scrobble stop is one discrete, explicit "I just finished this"
 // event, not something to infer.
+/**
+ * Remember the last play that arrived, for the line in the person's own
+ * Settings. The title is the one the history row ended up with.
+ */
+async function recordLastScrobble(prisma, userId, accountId, target) {
+  const row = target.itemType === 'series'
+    ? await prisma.episodeWatchHistory.findFirst({ where: { accountId, userId, showId: target.itemId, season: target.season, episode: target.episode }, select: { showName: true } })
+    : await prisma.movieWatchHistory.findFirst({ where: { accountId, userId, itemId: target.itemId }, select: { itemName: true } })
+  const name = (target.itemType === 'series' ? row?.showName : row?.itemName) || target.title || null
+  if (!name) return
+  const title = target.itemType === 'series' ? `${name} S${target.season} E${target.episode}` : name
+  await prisma.user.update({ where: { id: userId }, data: { lastScrobbleJson: JSON.stringify({ at: new Date().toISOString(), title: title.slice(0, 200) }) } })
+}
+
+/** The last play that arrived, as stored; null when none has. */
+function readLastScrobble(json) {
+  try {
+    const v = JSON.parse(json || 'null')
+    return v && typeof v.at === 'string' && typeof v.title === 'string' ? { at: v.at, title: v.title } : null
+  } catch {
+    return null
+  }
+}
+
 module.exports = ({ prisma }) => {
   const router = express.Router()
 
@@ -37,28 +61,31 @@ module.exports = ({ prisma }) => {
   })
 
   // Resolves the { movie: {...} } | { show: {...}, episode: {...} } body
-  // shape into { itemId, itemType, season, episode, title } - itemId is
-  // always the IMDb id (the one identifier every provider in this codebase
-  // already keys on), even though Trakt's real API accepts tmdb/trakt/slug
-  // ids too - imdb is required here, since that's the only id scheme the
-  // rest of SlickSync's watch-tracking tables use.
+  // shape into { ids, itemType, season, episode, title }. History is keyed on
+  // the IMDb id (the one identifier every provider in this codebase already
+  // keys on); a player that sends only a TMDb or TVDB number gets it turned
+  // into the IMDb id at /stop with the account's TMDb key (scrobbleIds.js).
+  const { usableIds, imdbIdFor } = require('../utils/scrobbleIds')
+  const NEEDS_IDS = 'movie.ids (imdb, tmdb or tvdb) or show.ids + episode.season/number is required'
   function resolveScrobbleTarget(body) {
-    if (body?.movie?.ids?.imdb) {
-      return { itemId: body.movie.ids.imdb, itemType: 'movie', title: body.movie.title || null, season: null, episode: null }
+    const movieIds = usableIds(body?.movie?.ids)
+    if (movieIds) {
+      return { ids: movieIds, itemType: 'movie', title: body.movie.title || null, season: null, episode: null }
     }
-    if (body?.show?.ids?.imdb && body?.episode) {
+    const showIds = usableIds(body?.show?.ids)
+    if (showIds && body?.episode) {
       const season = Number(body.episode.season)
       const episode = Number(body.episode.number)
       if (!Number.isFinite(season) || !Number.isFinite(episode)) return null
-      return { itemId: body.show.ids.imdb, itemType: 'series', title: body.show.title || null, season, episode }
+      return { ids: showIds, itemType: 'series', title: body.show.title || null, season, episode }
     }
     return null
   }
 
   async function handleEphemeral(req, res) {
     const target = resolveScrobbleTarget(req.body)
-    if (!target || !/^tt\d+$/.test(target.itemId)) {
-      return res.status(400).json({ error: 'invalid_request', error_description: 'movie.ids.imdb or show.ids.imdb + episode.season/number is required' })
+    if (!target) {
+      return res.status(400).json({ error: 'invalid_request', error_description: NEEDS_IDS })
     }
     const progress = Number(req.body?.progress)
     res.json({
@@ -76,8 +103,8 @@ module.exports = ({ prisma }) => {
   router.post('/stop', async (req, res) => {
     try {
       const target = resolveScrobbleTarget(req.body)
-      if (!target || !/^tt\d+$/.test(target.itemId)) {
-        return res.status(400).json({ error: 'invalid_request', error_description: 'movie.ids.imdb or show.ids.imdb + episode.season/number is required' })
+      if (!target) {
+        return res.status(400).json({ error: 'invalid_request', error_description: NEEDS_IDS })
       }
       const progress = Number(req.body?.progress)
       const accountId = req.appAccountId || 'default'
@@ -87,6 +114,15 @@ module.exports = ({ prisma }) => {
       if (!watched) {
         return res.json({ action: 'stop', progress: Number.isFinite(progress) ? progress : 0, [target.itemType]: target.itemType === 'movie' ? req.body.movie : req.body.show })
       }
+
+      const found = await imdbIdFor(prisma, accountId, target.ids, target.itemType)
+      if (!found.imdb) {
+        const why = found.reason === 'no-key'
+          ? 'Only a TMDb or TVDB id was sent; SlickSync needs a TMDb key in its Settings to match those'
+          : 'Could not find an IMDb id for this title'
+        return res.status(422).json({ error: 'unprocessable', error_description: why })
+      }
+      target.itemId = found.imdb
 
       // Shared with the Watch State exchange (utils/watchState.js), so the two
       // ways an outside player reports a finished title record it the same way.
@@ -108,6 +144,9 @@ module.exports = ({ prisma }) => {
         return res.status(422).json({ error: 'unprocessable', error_description: 'Could not resolve a title for this IMDb id' })
       }
 
+      // What their own Settings shows under "Scrobble from other apps".
+      await recordLastScrobble(prisma, userId, accountId, target).catch(() => {})
+
       res.status(201).json({
         action: 'stop',
         progress,
@@ -121,3 +160,6 @@ module.exports = ({ prisma }) => {
 
   return router
 }
+
+module.exports.recordLastScrobble = recordLastScrobble
+module.exports.readLastScrobble = readLastScrobble

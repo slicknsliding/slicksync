@@ -413,3 +413,27 @@ test('the helper image is fetched when this host does not have it, and left alon
   assert.deepEqual(await su.ensureHelperImage(present), { pulled: false })
   assert.deepEqual(calls, ['GET /images/docker%3Acli/json'])
 })
+
+test('an update whose restart never happens puts the rollback point back as it was', async () => {
+  // Seen live: the helper could not start, and the rollback record already
+  // pointed at the running image, so Roll back would have changed nothing.
+  const dataDir = tmp()
+  const file = (n) => path.join(dataDir, n)
+  const earlier = JSON.stringify({ image: 'ghcr.io/x/slicksync:beta', oldImageId: 'sha256:before', fromVersion: '1.113.0', at: '2026-12-01T04:00:00Z' })
+  const proof = JSON.stringify({ fromImageId: 'sha256:before', toImageId: 'sha256:now' })
+  fs.writeFileSync(file('update-rollback.json'), earlier)
+  fs.writeFileSync(file('update-proof.json'), proof)
+  const undo = su.writeUpdateNotes(dataDir, { rollback: { oldImageId: 'sha256:now' }, pending: { oldImageId: 'sha256:now', at: '2026-12-08T21:00:00Z' } })
+  assert.equal(JSON.parse(fs.readFileSync(file('update-rollback.json'), 'utf8')).oldImageId, 'sha256:now')
+  assert.ok(fs.existsSync(file('pending-update-check.json')))
+  assert.ok(!fs.existsSync(file('update-proof.json')))
+  undo()
+  assert.equal(fs.readFileSync(file('update-rollback.json'), 'utf8'), earlier)
+  assert.equal(fs.readFileSync(file('update-proof.json'), 'utf8'), proof)
+  assert.ok(!fs.existsSync(file('pending-update-check.json')))
+
+  // A first-ever update that never restarts leaves nothing behind.
+  const fresh = tmp()
+  su.writeUpdateNotes(fresh, { rollback: { oldImageId: 'sha256:now' }, pending: { at: '2026-12-08T21:00:00Z' } })()
+  assert.deepEqual(fs.readdirSync(fresh), [])
+})

@@ -16,7 +16,7 @@ const PERSON_TABLES = [
   'nuvioCollectionsSnapshot', 'nuvioHomeLayoutSnapshot', 'personPushSubscription', 'proxyDeviceClaim',
   'proxyUserIpAffinity', 'streamGateWrap', 'syncLog', 'userSyncGuardState', 'watchActivity', 'watchCopyRun',
   'watchSession', 'watchSnapshot', 'watchStateCursor', 'watchStateEvent', 'watchSyncMove', 'watchSyncSetting',
-  'userProviderCredential', 'resumeDismissal',
+  'userProviderCredential', 'resumeDismissal', 'watchedMark',
 ]
 
 // Every table scoped to an account (an accountId column), children first;
@@ -28,8 +28,8 @@ const ACCOUNT_TABLES = [
   'movieWatchHistory', 'mutedShow', 'notInterestedItem', 'notification', 'notificationDigestEntry',
   'nuvioCollectionsSnapshot', 'nuvioHomeLayoutSnapshot', 'nuvioProfileRoute', 'passkey', 'personPushSubscription',
   'profileMerge', 'proxyDeviceClaim', 'proxyStreamSession', 'proxyUserIpAffinity', 'pushSubscription', 'resumeDismissal',
-  'showEpisodeAlertState', 'streamGateWrap', 'stremioProfile', 'syncLog', 'titleRating', 'titleReaction', 'trashItem', 'userSyncGuardState',
-  'vaultAccessLog', 'vaultEntry', 'watchActivity', 'watchCopyRun', 'watchSession', 'watchSnapshot', 'watchStateCursor',
+  'screenCrash', 'showEpisodeAlertState', 'streamGateWrap', 'stremioProfile', 'syncLog', 'titleRating', 'titleReaction', 'trashItem', 'userSyncGuardState',
+  'vaultAccessLog', 'vaultEntry', 'watchActivity', 'watchCopyRun', 'watchSession', 'watchSnapshot', 'watchStateCursor', 'watchedMark',
   'watchStateEvent', 'watchSyncMove', 'watchSyncSetting', 'watchTogetherShow', 'watchlistItem',
   // Invitation already cascades from AppAccount, but clearing it explicitly
   // keeps this list self-contained/order-independent.

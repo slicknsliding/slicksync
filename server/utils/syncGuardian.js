@@ -39,8 +39,36 @@ const CHECK_INTERVAL_MS = 5 * 60 * 1000 // 5 minutes
 
 let timer = null
 
+/** The person a drift alert (`sync-guardian-<id>`) or an Account Guard alert
+ *  (`guard:<id>:<hash>`) is about. */
+function personOfAlert(key) {
+  if (key.startsWith('sync-guardian-')) return key.slice('sync-guardian-'.length)
+  if (key.startsWith('guard:')) return key.split(':')[1] || ''
+  return ''
+}
+
+/**
+ * A person deleted (or merged into someone) while drifted kept their alert:
+ * Health warned about someone who was gone and the bell linked to a missing
+ * page, because only a confirmed resync cleared it. Drop the alerts of anyone
+ * no longer on the account.
+ */
+async function dropAlertsOfGone(prisma, accountId) {
+  const alerts = await prisma.notification.findMany({
+    where: { accountId, OR: [{ dedupeKey: { startsWith: 'sync-guardian-' } }, { dedupeKey: { startsWith: 'guard:' } }] },
+    select: { id: true, dedupeKey: true },
+  })
+  if (alerts.length === 0) return 0
+  const ids = [...new Set(alerts.map((a) => personOfAlert(a.dedupeKey || '')).filter(Boolean))]
+  const here = new Set((await prisma.user.findMany({ where: { accountId, id: { in: ids } }, select: { id: true } })).map((u) => u.id))
+  const gone = alerts.filter((a) => !here.has(personOfAlert(a.dedupeKey || ''))).map((a) => a.id)
+  if (gone.length) await prisma.notification.deleteMany({ where: { accountId, id: { in: gone } } })
+  return gone.length
+}
+
 async function checkAccount(prisma, accountId, deps) {
   if (!accountId) return
+  await dropAlertsOfGone(prisma, accountId).catch((e) => console.warn('[SyncGuardian] could not drop old alerts:', e?.message))
   const { getAccountId, decrypt, parseAddonIds, parseProtectedAddons, getDecryptedManifestUrl, canonicalizeManifestUrl, StremioAPIClient, createProvider } = deps
   const { createGetUserSyncStatus } = require('./sync')
   const { notifyPushForType } = require('./pushNotifications')
@@ -193,4 +221,4 @@ function clearSyncGuardian() {
   if (timer) { clearInterval(timer); timer = null }
 }
 
-module.exports = { scheduleSyncGuardian, clearSyncGuardian, checkAccount }
+module.exports = { scheduleSyncGuardian, clearSyncGuardian, checkAccount, dropAlertsOfGone }

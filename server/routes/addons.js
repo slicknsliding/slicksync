@@ -1543,6 +1543,8 @@ module.exports = ({ prisma, getAccountId, decrypt, encrypt, getDecryptedManifest
     // Use centralized database transaction
     const dbTransactions = new DatabaseTransactions(prisma);
     await dbTransactions.deleteAddonWithRelations(id, accountId);
+    // A rule pointing at this addon is marked "Needs a fix" straight away.
+    require('../utils/automation/health').checkRuleReferences(prisma, getAccountId(req)).catch(() => {});
 
     res.json({ message: 'Addon deleted successfully', trashId });
   }));

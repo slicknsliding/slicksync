@@ -240,6 +240,7 @@ async function mergeProfilePerson(prisma, { accountId, survivorId, donorId, prof
     await migrateTable(tx, 'episodeWatchHistory', survivorId, donorId, 'watchedAt', (row) => ({ userId: survivorId, accountId: row.accountId, videoId: row.videoId }), { archive })
     await migrateTable(tx, 'watchSnapshot', survivorId, donorId, 'date', (row) => ({ userId: survivorId, accountId: row.accountId, itemId: row.itemId, date: row.date }), { archive })
     await migrateTable(tx, 'watchSession', survivorId, donorId, 'startTime', (row) => ({ userId: survivorId, accountId: row.accountId, itemId: row.itemId }), { archive, preferActive: true })
+    if (tx.watchedMark) await migrateTable(tx, 'watchedMark', survivorId, donorId, 'at', (row) => ({ userId: survivorId, accountId: row.accountId, videoId: row.videoId }), { archive })
 
     const dismissed = await tx.dismissedContinueWatching.findMany({ where: { userId: donorId } })
     archive.donorRows.dismissedContinueWatching = dismissed

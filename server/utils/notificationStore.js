@@ -37,8 +37,16 @@ const BELL_TYPE_BY_TOGGLE = {
  * callers (e.g. the account-mismatch detector) MUST pass one; genuine
  * one-shot event callers can leave it null.
  */
+// A bell entry is a line or two; one made from text an automation rule fills
+// in can be any length, and every firing is stored.
+const MAX_TITLE = 500
+const MAX_BODY = 8000
+const clip = (text, max) => (typeof text === 'string' && text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
 async function createNotification(prisma, accountId, { type, title, body, poster = null, url = null, data = null, dedupeKey = null }) {
   if (!accountId || !type || !title) return null
+  title = clip(title, MAX_TITLE)
+  body = clip(body, MAX_BODY)
   // Nudge connected clients to refetch the bell right away instead of on
   // their next 30s tick. Fire-and-forget - see utils/liveEvents.js.
   try { require('./liveEvents').emitLive(accountId, 'notification') } catch {}
@@ -86,6 +94,8 @@ async function persistBellNotification(prisma, accountId, typeKey, payload) {
     body: payload.body,
     poster,
     url: payload.url || null,
+    // A row the bell can fix in place (bellFixes.js) carries a marker.
+    data: payload.bellData ? JSON.stringify(payload.bellData) : null,
   })
 }
 

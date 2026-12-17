@@ -196,6 +196,12 @@ const PEOPLE_TILES: Tile[] = [
   { key: 'notifyOnActivity', title: 'Someone starts watching', also: 'Activity notifications', line: 'When a person starts something' },
   { key: 'notifyOnConnectionHealth', title: 'Sign-in stopped working', also: 'Connection problem notifications', line: 'And again when it’s back', def: true,
     hint: 'When someone’s Stremio, Nuvio or Jellyfin sign-in stops working (and again when it’s back), so their watching doesn’t go untracked unnoticed.' },
+  { key: 'notifyOnYearInReview', title: 'Year in Review', also: 'Year in Review notifications', line: 'On January 1, in the bell and as a push', def: true,
+    hint: 'On January 1, a notice that opens the year just ended on Metrics, ready to share.' },
+  { key: 'notifyOnCatalogProblems', title: 'Catalog update problems', also: 'Catalog update problem notifications', line: 'Can’t update, or held back', def: true,
+    hint: 'Once when a catalog that refreshes itself can’t update or is held back, and again when it works.' },
+  { key: 'notifyOnCrashReports', title: 'Screen crash reports', also: 'Screen crash reports', line: 'Which page broke, and for how many', def: true,
+    hint: 'Quietly notes which page broke, the kind of error, the version and the browser, and tells you if it hits more than one person.' },
   { key: 'notifyOnNewDevice', title: 'New device', also: 'New device notifications', line: 'A stream from somewhere new',
     hint: 'When a person’s stream is seen from an IP address we haven’t confirmed for them before.' },
   { key: 'notifyOnInvite', title: 'Invites', also: 'Invite notifications', line: 'Requests and joins' },
@@ -302,7 +308,7 @@ export function NotificationsV2({ arrange, sync, setSync, save, saveMany, webhoo
             title="This phone"
             also="Phone notifications (PWA)"
             line="Native notifications on this device, even when SlickSync is closed. Install SlickSync to your home screen first."
-            below={<PushNotificationToggle />}
+            below={<PushNotificationToggle alerts={{ settings: sync as Record<string, unknown>, saveMany }} />}
           />
           <div className="py-3">
             <NotificationSound />

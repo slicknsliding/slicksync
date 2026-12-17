@@ -51,6 +51,7 @@ import { mergeWithRemoved } from '@/lib/motionRules';
 import { WatchStateRow } from '@/components/user/WatchStateRow';
 import { TraxRowsEditor } from '@/components/user/TraxRowsEditor';
 import { TraxFollowCatalogsRow } from '@/components/user/TraxFollowCatalogsRow';
+import { TraxHideWatchedRow } from '@/components/user/TraxHideWatchedRow';
 import {
   ArrowLeftIcon,
   ArrowPathIcon,
@@ -1322,6 +1323,10 @@ export default function UserDetailPage() {
                   )}
 
                   {user.traxAddonEnabled && (
+                    <TraxHideWatchedRow userId={user.id} name={user.username || user.name || 'them'} isTV={isTV} />
+                  )}
+
+                  {user.traxAddonEnabled && (
                     <div className="pl-13">
                       <TraxRowsEditor userId={user.id} />
                     </div>
@@ -1875,6 +1880,9 @@ export default function UserDetailPage() {
       // One tile, the same box as the classic page's pill: Health | History.
       tiles.push(<PillTool key="aiostreams" icon={toolIcon(ShieldCheckIcon)} title="AIOStreams" line="Health, and every version of their setup"><AioStreamsButton userId={user.id} name={name} /></PillTool>);
     }
+    if (user.providerType === 'jellyfin' && user.jellyfinServerKind === 'aiometadata') {
+      tiles.push(<PillTool key="aiometadata" icon={toolIcon(ShieldCheckIcon)} title="AIOMetadata" line="Every version of their setup"><AioStreamsButton userId={user.id} name={name} kind="aiometadata" /></PillTool>);
+    }
     const syncAccount = personSyncAccount(user, mergeInfo);
     if (syncAccount) tiles.push(<PillTool key="synchistory" icon={toolIcon(ClockIcon)} title="Sync history" line="What each sync changed, and when"><SyncHistoryButton userId={user.id} name={name} account={syncAccount} /></PillTool>);
     if (realJellyfin) tiles.push(<PillTool key="devices" icon={toolIcon(TvIcon)} title="Devices" line="Where they are signed in on their server"><JellyfinDevicesButton userId={user.id} name={name} /></PillTool>);
@@ -2185,6 +2193,10 @@ export default function UserDetailPage() {
                             it (Health) and every version of it (History), one pill. */}
                         {user.providerType === 'jellyfin' && user.jellyfinServerKind === 'aiostreams' && (
                           <AioStreamsButton userId={user.id} name={user.username || user.name || 'them'} />
+                        )}
+                        {/* AIOMetadata: the same pill, with the history alone. */}
+                        {user.providerType === 'jellyfin' && user.jellyfinServerKind === 'aiometadata' && (
+                          <AioStreamsButton userId={user.id} name={user.username || user.name || 'them'} kind="aiometadata" />
                         )}
                         {/* Only a real Jellyfin server keeps a device list. */}
                         {user.providerType === 'jellyfin' && (user.jellyfinServerKind || 'jellyfin') === 'jellyfin' && (

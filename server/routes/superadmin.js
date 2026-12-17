@@ -45,9 +45,12 @@ module.exports = ({ prisma, JWT_SECRET, isProdEnv, cookieName, parseCookies, ale
     }
   }
 
-  const cookieOpts = {
+  // Secure follows the request too, like the sign-in cookies: an install
+  // behind an HTTPS proxy often has no NODE_ENV, and the panel's cookie must
+  // still never travel over plain http there.
+  const cookieOpts = (req) => ({
     httpOnly: true,
-    secure: isProdEnv ? isProdEnv() : false,
+    secure: (isProdEnv ? isProdEnv() : false) || req?.secure === true,
     // 'strict' is the actual CSRF defense for this panel (no separate CSRF
     // token exchange, unlike the per-account auth flow) - a strict cookie is
     // simply never sent on a cross-site request, which is sufficient for an
@@ -55,7 +58,7 @@ module.exports = ({ prisma, JWT_SECRET, isProdEnv, cookieName, parseCookies, ale
     sameSite: 'strict',
     path: '/',
     maxAge: 12 * 60 * 60 * 1000,
-  };
+  });
 
   router.post('/login', async (req, res) => {
     try {
@@ -75,7 +78,7 @@ module.exports = ({ prisma, JWT_SECRET, isProdEnv, cookieName, parseCookies, ale
         console.warn('[Superadmin] Could not log a panel sign-in:', e?.message);
       }
       if (!ok) return res.status(401).json({ message: 'Incorrect password' });
-      res.cookie(COOKIE, issueSuperAdminToken(row?.id), cookieOpts);
+      res.cookie(COOKIE, issueSuperAdminToken(row?.id), cookieOpts(req));
       return res.json({ message: 'Signed in' });
     } catch (error) {
       console.error('Error signing in to superadmin panel:', error);
@@ -169,6 +172,17 @@ module.exports = ({ prisma, JWT_SECRET, isProdEnv, cookieName, parseCookies, ale
     } catch (e) {
       console.error('[Superadmin] Failed to load alerts:', e?.message);
       res.status(500).json({ message: 'Failed to load alerts' });
+    }
+  });
+
+  // The warning box at the top of the panel: set when a start's database
+  // update did not finish, cleared by the next clean start.
+  router.get('/db-update', requireSuperAdmin, async (req, res) => {
+    try {
+      res.json({ note: await require('../utils/dbUpdateStatus').getDbUpdateNote(prisma) });
+    } catch (e) {
+      console.error('[Superadmin] Failed to read the database update note:', e?.message);
+      res.json({ note: null });
     }
   });
 

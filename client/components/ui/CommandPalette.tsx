@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -10,6 +10,8 @@ import {
   LifebuoyIcon, BookOpenIcon,
   FilmIcon,
   TvIcon,
+  LockClosedIcon,
+  BoltIcon,
 } from '@heroicons/react/24/outline';
 import { api } from '@/lib/api';
 import { searchHelp, HelpEntry } from '@/lib/helpContent';
@@ -90,7 +92,21 @@ interface Result {
 const RECENT_KEY = 'slicksync-palette-recent';
 const RECENT_MAX = 5;
 
+// Groups, Vault entries, invitations and automation rules come after the
+// "Go to" results, each under its own heading, a few of each. Picking one only
+// opens it. A Vault entry is found by its name only, never by its key.
+const EXTRA_GROUPS: { prefix: string; title: string; icon: Result['icon'] }[] = [
+  { prefix: 'group-', title: 'Groups', icon: UsersIcon },
+  { prefix: 'vault-', title: 'Vault', icon: LockClosedIcon },
+  { prefix: 'invite-', title: 'Invitations', icon: EnvelopeIcon },
+  { prefix: 'rule-', title: 'Automation rules', icon: BoltIcon },
+];
+const EXTRA_SHOWN = 3;
+const extraGroupOf = (id: string) => EXTRA_GROUPS.find((g) => id.startsWith(g.prefix)) || null;
+
 function iconForId(id: string, href: string): Result['icon'] {
+  const extra = extraGroupOf(id);
+  if (extra) return extra.icon;
   if (id.startsWith('user-')) return UsersIcon;
   if (id.startsWith('addon-')) return PuzzlePieceIcon;
   if (id.startsWith('list-')) return RectangleStackIcon;
@@ -164,7 +180,7 @@ export function CommandPalette() {
     if (entities || loadingEntities) return;
     setLoadingEntities(true);
     try {
-      const [users, addons, lists, titles] = await Promise.all([
+      const [users, addons, lists, titles, groups, vault, invitations, rules] = await Promise.all([
         api.getUsers().catch(() => []),
         api.getAddons().catch(() => []),
         api.getLists().catch(() => []),
@@ -172,6 +188,10 @@ export function CommandPalette() {
         // same index Discover matches against as you type, so a film you
         // have here is one keystroke away from anywhere.
         api.getLocalIndex().catch(() => ({ items: [] })),
+        api.getGroups().catch(() => []),
+        api.getVaultEntries().then((r) => r.entries || []).catch(() => []),
+        api.getInvitations().catch(() => []),
+        api.getAutomationRules().catch(() => []),
       ]);
       const results: Result[] = [
         ...users.map((u) => {
@@ -191,7 +211,12 @@ export function CommandPalette() {
           icon: t.type === 'series' ? TvIcon : FilmIcon,
           poster: t.poster ? cachedImageUrl(t.poster, 64) : null,
         })),
-      ];
+        ...groups.map((g) => ({ id: `group-${g.id}`, label: g.name, sublabel: 'Group', href: `/groups/${g.id}`, icon: UsersIcon })),
+        // The name only: nothing of the key itself is kept here.
+        ...vault.map((e) => ({ id: `vault-${e.id}`, label: e.name, sublabel: 'Vault', href: `/vault?edit=${encodeURIComponent(e.id)}`, icon: LockClosedIcon })),
+        ...invitations.filter((i) => typeof i.name === 'string' && i.name.trim()).map((i) => ({ id: `invite-${i.id}`, label: i.name as string, sublabel: 'Invitation', href: `/invitations/${i.id}`, icon: EnvelopeIcon })),
+        ...rules.map((r) => ({ id: `rule-${r.id}`, label: r.name, sublabel: 'Rule', href: '/tasks?open=automation', icon: BoltIcon })),
+      ].filter((r) => typeof r.label === 'string' && r.label.length > 0);
       setEntities(results);
     } finally {
       setLoadingEntities(false);
@@ -279,12 +304,15 @@ export function CommandPalette() {
         href: `/settings?highlight=${encodeURIComponent(s.label)}`,
         icon: Cog6ToothIcon,
       })),
-      ...(entities || []).filter((r) => r.label.toLowerCase().includes(q)),
+      ...(entities || []).filter((r) => !extraGroupOf(r.id) && r.label.toLowerCase().includes(q)),
     ];
     // Capped lower than the old 8 so help matches always have room to show
     // alongside destinations rather than being crowded out - "how do I do X"
     // and "take me to X" are both legitimate reasons to open this.
-    return pool.slice(0, 5);
+    const extras = EXTRA_GROUPS.flatMap((g) => (entities || [])
+      .filter((r) => r.id.startsWith(g.prefix) && r.label.toLowerCase().includes(q))
+      .slice(0, EXTRA_SHOWN));
+    return [...pool.slice(0, 5), ...extras];
   }, [query, navResults, entities, v2, recent]);
 
   // Local how-to knowledge base. This used to only run when nav/entity
@@ -438,18 +466,25 @@ export function CommandPalette() {
 
                   {filtered.length > 0 && (
                     <>
-                      {query.trim() && (
+                      {query.trim() && !extraGroupOf(filtered[0].id) && (
                         <p className="px-4 pb-1.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--color-text-muted)' }}>
                           Go to
                         </p>
                       )}
                       {filtered.map((r, i) => {
                         const Icon = r.icon;
+                        const extra = query.trim() ? extraGroupOf(r.id) : null;
+                        const heading = extra && extra !== extraGroupOf(filtered[i - 1]?.id || '') ? extra.title : null;
                         return (
                           // Set in from the edge and rounded, like the options
                           // in other menus.
+                          <Fragment key={r.id}>
+                          {heading && (
+                            <p className="px-4 pt-1.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--color-text-muted)' }}>
+                              {heading}
+                            </p>
+                          )}
                           <button
-                            key={r.id}
                             data-mh-index={i}
                             onClick={() => handleSelect(r)}
                             onMouseEnter={() => setActiveIndex(i)}
@@ -464,6 +499,7 @@ export function CommandPalette() {
                             <span className="text-sm flex-1 truncate" style={{ color: 'var(--color-text)' }}><Highlight text={r.label} q={query} /></span>
                             {r.sublabel && <span className="text-xs" style={{ color: 'var(--color-text-muted)' }}>{r.sublabel}</span>}
                           </button>
+                          </Fragment>
                         );
                       })}
                     </>

@@ -153,6 +153,36 @@ async function ensureHelperImage(request = dockerRequest) {
   return { pulled: true }
 }
 
+/** Writes the notes the next boot reads before an update restarts this
+ * container, and returns how to take them back when the restart never
+ * happens: no note for the next boot is left (it would read as a rollback),
+ * and the previous rollback point and image-tidy proof are put back as they
+ * were, so "Roll back to the previous version" still means the one before. */
+function writeUpdateNotes(dataDir, { rollback, pending }, fs = require('fs')) {
+  const path = require('path')
+  const files = {
+    rollback: path.join(dataDir, 'update-rollback.json'),
+    pending: path.join(dataDir, 'pending-update-check.json'),
+    proof: path.join(dataDir, PROOF_FILE),
+  }
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8') } catch { return null } }
+  const before = { rollback: read(files.rollback), proof: read(files.proof) }
+  try {
+    fs.writeFileSync(files.rollback, JSON.stringify(rollback))
+    fs.writeFileSync(files.pending, JSON.stringify(pending))
+    try { fs.unlinkSync(files.proof) } catch { /* none */ }
+  } catch { /* best-effort */ }
+  return function undo() {
+    try { fs.unlinkSync(files.pending) } catch { /* gone */ }
+    for (const k of ['rollback', 'proof']) {
+      try {
+        if (before[k] == null) fs.unlinkSync(files[k])
+        else fs.writeFileSync(files[k], before[k])
+      } catch { /* none to remove */ }
+    }
+  }
+}
+
 /** Backs up, pulls, then hands the recreate to a detached helper container.
  * Resolves as soon as the helper is running - this process is about to be
  * replaced by the recreate, so there is nothing to wait for. */
@@ -208,11 +238,10 @@ async function performSelfUpdate(prisma, opts = {}) {
 
   // Written to the data volume so they survive the recreate that is about
   // to replace this process; the next boot reads them (handleUpdateVerdict).
-  try {
-    fs.writeFileSync(path.join(dataDir, 'update-rollback.json'), JSON.stringify({ image: cap.image, oldImageId, fromVersion, fromBuild, toVersion, at: new Date().toISOString() }))
-    fs.writeFileSync(path.join(dataDir, 'pending-update-check.json'), JSON.stringify({ fromVersion, fromBuild, oldImageId, toVersion, at: new Date().toISOString(), auto: !!opts.auto }))
-    try { fs.unlinkSync(path.join(dataDir, PROOF_FILE)) } catch { /* none */ }
-  } catch { /* best-effort */ }
+  const undoNotes = writeUpdateNotes(dataDir, {
+    rollback: { image: cap.image, oldImageId, fromVersion, fromBuild, toVersion, at: new Date().toISOString() },
+    pending: { fromVersion, fromBuild, oldImageId, toVersion, at: new Date().toISOString(), auto: !!opts.auto },
+  }, fs)
 
   // 4. Recreate via a helper that outlives us - and, when rollback info
   // exists, the helper is also the WATCHDOG: it polls the recreated
@@ -242,9 +271,8 @@ async function performSelfUpdate(prisma, opts = {}) {
     })
     await dockerRequest('POST', `/containers/${helper.Id}/start`, null, { timeoutMs: 15000 })
   } catch (e) {
-    // Nothing restarted: drop the note for the next boot, or the next
-    // restart would read it as an update that was rolled back.
-    try { fs.unlinkSync(path.join(dataDir, 'pending-update-check.json')) } catch { /* gone */ }
+    // Nothing restarted: take the notes back (see writeUpdateNotes).
+    undoNotes()
     throw e
   }
 
@@ -667,6 +695,6 @@ function scheduleAutoUpdate(prisma, { INSTANCE_TYPE } = {}) {
 module.exports = {
   getUpdateCapability, pullLatestImage, performSelfUpdate, performRollback, scheduleAutoUpdate,
   autoUpdateTick, handleUpdateVerdict, autoUpdateView, describeResult, pruneOldImages, proveAndPrune, repoOf, versionKey,
-  splitImageRef, ensureHelperImage, socketProblem,
+  splitImageRef, ensureHelperImage, writeUpdateNotes, socketProblem,
   MAX_HELD_NIGHTS,
 }

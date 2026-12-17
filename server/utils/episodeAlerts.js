@@ -208,6 +208,12 @@ async function checkForNewEpisodes(prisma) {
   const mutedRows = await prisma.mutedShow.findMany({ select: { accountId: true, showId: true } }).catch(() => [])
   const mutedKeys = new Set(mutedRows.map((m) => `${m.accountId}::${m.showId}`))
 
+  // People with "New episodes" on in their own Settings (personEpisodePush.js).
+  // The admin muting a show doesn't mute it for them: such a show is still
+  // checked when one of them watches it, and only their pushes go out.
+  const personPush = require('./personEpisodePush')
+  const listening = await personPush.listeners(prisma)
+
   // Resolved once per account (not per show) and cached for this run - shows
   // can span multiple accounts, and each account may have its own configured
   // timezone (AppAccount.sync.accountTimezone).
@@ -231,7 +237,8 @@ async function checkForNewEpisodes(prisma) {
 
   let alertsFired = 0
   for (const show of shows.values()) {
-    if (mutedKeys.has(`${show.accountId}::${show.showId}`)) continue
+    const adminMuted = mutedKeys.has(`${show.accountId}::${show.showId}`)
+    if (adminMuted && !personPush.anyoneListening(listening, show)) continue
     try {
       const metadata = await fetchMetadata(show.showId, 'series', show.videoId, await omdbKeyFor(show.accountId))
       if (!metadata?.allEpisodes?.length) continue
@@ -282,6 +289,14 @@ async function checkForNewEpisodes(prisma) {
         where: { accountId_showId: { accountId: show.accountId, showId: show.showId } },
         data: { lastSeason: latest.season, lastEpisode: latest.episode },
       })
+
+      // Each watcher's own phone, when they turned "New episodes" on.
+      await personPush.notifyWatchers(prisma, listening, {
+        accountId: show.accountId, showId: show.showId, showName: metadata.title || show.showName,
+        poster: metadata.poster || show.poster || null, season: latest.season, episode: latest.episode,
+        title: latest.title || null, watchers: [...show.watchers.keys()], today: todayDayNumber,
+      })
+      if (adminMuted) continue // muted for the admin: no bell, push or Discord for them
 
       // Only the LATEST new episode alerts, even if several dropped between
       // polls (e.g. a full-season drop) - one "S05E09 is out" beats ten

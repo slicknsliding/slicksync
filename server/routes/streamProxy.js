@@ -200,7 +200,29 @@ async function mapLimited(items, limit, fn) {
  * Process a stream response to encrypt stream URLs
  * This transforms the streams array to use encrypted proxy URLs
  */
-async function processStreamResponse(data, serverKey, proxyBaseUrl) {
+// How many links one reply may have followed, and for how long in all. A
+// reply can list thousands, each lookup can take 10 seconds, and the player
+// may have given up long before; past either limit (or once it hangs up) a
+// link is checked and sealed as given, and followed only when played.
+const STREAM_LOOKUP_LIMIT = 200;
+const STREAM_LOOKUP_BUDGET_MS = 20000;
+
+async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = null, limit = STREAM_LOOKUP_LIMIT, budgetMs = STREAM_LOOKUP_BUDGET_MS } = {}) {
+  const startedAt = Date.now();
+  let looked = 0;
+  const resolveLink = async (url) => {
+    if (signal?.aborted) return null;
+    if (looked < limit && Date.now() - startedAt < budgetMs) {
+      looked++;
+      return getRedirectedUrl(url);
+    }
+    try {
+      await assertSafeUrl(url, instancePolicy());
+      return url;
+    } catch {
+      return null;
+    }
+  };
   try {
     const json = typeof data === 'string' ? JSON.parse(data) : data;
     
@@ -220,9 +242,8 @@ async function processStreamResponse(data, serverKey, proxyBaseUrl) {
         // Encrypt the URL field if present
         if (stream.url && typeof stream.url === 'string') {
           try {
-            console.log(`[StreamProxy] Resolving redirect for URL on: ${safeOrigin(stream.url)}`);
             // Resolve the final URL (follow redirects)
-            const resolvedUrl = await getRedirectedUrl(stream.url);
+            const resolvedUrl = await resolveLink(stream.url);
             // An address this install will not fetch keeps the link the addon
             // gave, so the player can still try it from its own network.
             if (resolvedUrl) {
@@ -242,7 +263,7 @@ async function processStreamResponse(data, serverKey, proxyBaseUrl) {
         // but instructions focused on "stream links". adhering to pattern for safety.
         if (stream.externalUrl && typeof stream.externalUrl === 'string') {
           try {
-            const resolvedExternalUrl = await getRedirectedUrl(stream.externalUrl);
+            const resolvedExternalUrl = await resolveLink(stream.externalUrl);
             if (resolvedExternalUrl) {
               const encryptedUrl = encryptStreamUrl(resolvedExternalUrl, serverKey);
               stream.externalUrl = `${proxyBaseUrl}/stream/${encryptedUrl}`;

@@ -10,12 +10,14 @@ const dns = require('node:dns').promises
 const jwt = require('jsonwebtoken')
 
 
-// A Stremio key is "key-for-<email>" here; the real call goes to Stremio.
+// A Stremio key is "key-for-<email>" here (a later sign-in of the same
+// account: "key2-for-<email>"); the real call goes to Stremio. "dead-..." is a
+// key Stremio no longer accepts.
 const stremio = require('../server/utils/stremio')
 stremio.validateStremioAuthKey = async (key) => {
-  const m = /^key-for-(.+)$/.exec(String(key))
+  const m = /^key\d*-for-(.+)$/.exec(String(key))
   if (!m) { const e = new Error('Invalid or expired Stremio auth key'); e.code = 1; throw e }
-  return { user: { email: m[1] }, addons: [] }
+  return { user: { _id: `stremio-${m[1]}`, email: m[1] }, addons: [] }
 }
 
 const express = require('express')
@@ -434,4 +436,62 @@ test('a Stremio session token stops working when the person is switched off', as
   } finally {
     row.isActive = true
   }
+})
+
+// ---- Whose row a Stremio sign-in may write its key into ----------------------
+// On an instance serving strangers anyone can add a person with someone else's
+// email. A sign-in must never hand that household the signer's Stremio key.
+
+function plant(t, rows, group) {
+  data.user.rows.push(...rows)
+  data.group.rows.push(group)
+  t.after(() => {
+    for (const r of rows) data.user.rows.splice(data.user.rows.indexOf(r), 1)
+    data.group.rows.splice(data.group.rows.indexOf(group), 1)
+  })
+}
+
+test('public: a person planted with someone else\'s email gets neither the sign-in nor the key', async (t) => {
+  instanceType(t, 'public')
+  const keyless = person('evil1', 'acc9', { email: 'victim@example.com', stremioAuthKey: null })
+  const ownKey = person('evil2', 'acc9', { email: 'victim@example.com', stremioAuthKey: 'key-for-attacker@example.com' })
+  const dead = person('evil3', 'acc9', { email: 'victim@example.com', stremioAuthKey: 'dead-key' })
+  plant(t, [keyless, ownKey, dead], { id: 'g9', accountId: 'acc9', isActive: true, userIds: JSON.stringify(['evil1', 'evil2', 'evil3']) })
+  const res = await call('POST', '/authenticate', { body: { authKey: stremioKey('victim@example.com') } })
+  assert.equal(res.status, 403)
+  assert.equal(res.body.error, 'USER_NOT_FOUND')
+  assert.equal(keyless.stremioAuthKey, null)
+  assert.equal(ownKey.stremioAuthKey, 'key-for-attacker@example.com')
+  assert.equal(dead.stremioAuthKey, 'dead-key')
+})
+
+test('public: next to a planted row, the person lands in their own household and the planted row stays empty', async (t) => {
+  instanceType(t, 'public')
+  const planted = person('evil4', 'acc9', { email: 'v2@example.com', stremioAuthKey: null, createdAt: new Date('2025-01-01') })
+  const own = person('own4', 'acc8', { email: 'v2@example.com', stremioAuthKey: 'key-for-v2@example.com' })
+  plant(t, [planted], { id: 'g9', accountId: 'acc9', isActive: true, userIds: JSON.stringify(['evil4']) })
+  plant(t, [own], { id: 'g8', accountId: 'acc8', isActive: true, userIds: JSON.stringify(['own4']) })
+  const res = await call('POST', '/authenticate', { body: { authKey: stremioKey('v2@example.com') } })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.user.id, 'own4')
+  assert.equal(planted.stremioAuthKey, null)
+})
+
+test('public: a newer sign-in of the same Stremio account replaces the kept key', async (t) => {
+  instanceType(t, 'public')
+  const row = person('own5', 'acc8', { email: 'v3@example.com', stremioAuthKey: 'key-for-v3@example.com', providerConnectionErrorAt: null })
+  plant(t, [row], { id: 'g8', accountId: 'acc8', isActive: true, userIds: JSON.stringify(['own5']) })
+  const res = await call('POST', '/authenticate', { body: { authKey: 'key2-for-v3@example.com' } })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.user.id, 'own5')
+  assert.equal(row.stremioAuthKey, 'key2-for-v3@example.com')
+})
+
+test('a household install still mends a person whose kept key stopped working', async (t) => {
+  instanceType(t, 'private')
+  const row = person('own6', 'acc8', { email: 'v4@example.com', stremioAuthKey: 'dead-key' })
+  plant(t, [row], { id: 'g8', accountId: 'acc8', isActive: true, userIds: JSON.stringify(['own6']) })
+  const res = await call('POST', '/authenticate', { body: { authKey: stremioKey('v4@example.com') } })
+  assert.equal(res.status, 200)
+  assert.equal(row.stremioAuthKey, stremioKey('v4@example.com'))
 })

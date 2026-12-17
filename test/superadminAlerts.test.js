@@ -290,8 +290,9 @@ test('the auth gate records the day an account is used', async () => {
 // ---------------------------------------------------------------- the panel's routes
 
 const SECRET = 'test-secret-superadmin'
-async function panel(t, prisma) {
+async function panel(t, prisma, { trustProxy = false } = {}) {
   const app = express()
+  if (trustProxy) app.set('trust proxy', 1)
   app.use(express.json())
   const parseCookies = (req) => Object.fromEntries(String(req.headers.cookie || '').split(';').filter(Boolean).map((c) => c.trim().split('=')))
   app.use('/api/superadmin', makeSuperadminRouter({ prisma, JWT_SECRET: SECRET, isProdEnv: () => false, parseCookies, alertDeps: silent }))
@@ -349,4 +350,17 @@ test('alerts route: switches, fast-growth alerts by day only, push sign-up check
   await p.post('/alerts/push/remove', { endpoint }, cookie)
   assert.deepEqual(await (await p.post('/alerts/push/status', { endpoint }, cookie)).json(), { subscribed: false })
   assert.equal((await p.get('/alerts')).status, 401)
+})
+
+// The panel's cookie never travels over plain http behind an HTTPS proxy,
+// even on an install without NODE_ENV=production.
+test('the panel cookie is Secure whenever the request came in over HTTPS', async (t) => {
+  process.env.SUPERADMIN_PASSWORD = 'correct horse'
+  t.after(() => { delete process.env.SUPERADMIN_PASSWORD })
+  const p = await panel(t, fakePrisma(), { trustProxy: true })
+  const viaHttps = await p.post('/login', { password: 'correct horse' }, null, { 'x-forwarded-proto': 'https' })
+  assert.equal(viaHttps.status, 200)
+  assert.match(viaHttps.headers.get('set-cookie'), /;\s*Secure/i)
+  const viaHttp = await p.post('/login', { password: 'correct horse' })
+  assert.doesNotMatch(viaHttp.headers.get('set-cookie'), /;\s*Secure/i)
 })

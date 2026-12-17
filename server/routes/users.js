@@ -887,6 +887,32 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     }
   })
 
+  // "Leave out what they've watched" (utils/traxHideWatched.js): the same
+  // switch as in their own Settings. The row's items are read live, so no
+  // sync is needed.
+  router.get('/:id/trax-hide-watched', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      const user = await prisma.user.findFirst({ where: { id: req.params.id, accountId }, select: { id: true } })
+      if (!user) return res.status(404).json({ error: 'User not found' })
+      res.json({ on: await require('../utils/traxHideWatched').isOn(prisma, accountId, user.id) })
+    } catch (error) {
+      console.error('Error reading leave-out-watched:', error)
+      res.status(500).json({ error: 'Could not read that setting' })
+    }
+  })
+  router.put('/:id/trax-hide-watched', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      const user = await prisma.user.findFirst({ where: { id: req.params.id, accountId }, select: { id: true } })
+      if (!user) return res.status(404).json({ error: 'User not found' })
+      res.json({ on: await require('../utils/traxHideWatched').setOn(prisma, accountId, user.id, req.body?.on === true) })
+    } catch (error) {
+      console.error('Error saving leave-out-watched:', error)
+      res.status(500).json({ error: 'Could not save that setting' })
+    }
+  })
+
   router.get('/:id/trax-rows', async (req, res) => {
     try {
       const user = await prisma.user.findFirst({ where: { id: req.params.id, accountId: getAccountId(req) } })
@@ -1210,10 +1236,38 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
   })
 
   // "Remove from Activity": one viewing out of the page and the person's
-  // watch time and history, into the Trash (utils/removeViewing.js).
+  // watch time and history, into the Trash (utils/removeViewing.js) - and,
+  // when asked, out of their AIOMetadata history or their other apps' watched
+  // marks, for the apps listed by the GET below (utils/removeViewingApps.js,
+  // utils/removeViewingMarks.js).
+  router.get('/:id/activity/remove/apps', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      const id = String(req.params.id)
+      const [viewing, marks] = await Promise.all([
+        require('../utils/removeViewingApps').appsFor(prisma, accountId, id, watchCopyDeps(req)),
+        require('../utils/removeViewingMarks').marksFor(prisma, accountId, id),
+      ])
+      res.json({ apps: [...viewing, ...marks] })
+    } catch {
+      res.json({ apps: [] })
+    }
+  })
+  // Another day they watched it, which marking it unwatched in an app takes too.
+  router.get('/:id/activity/remove/other-day', async (req, res) => {
+    try {
+      const q = req.query || {}
+      const day = await require('../utils/removeViewingMarks').otherDay(prisma, getAccountId(req), String(req.params.id), {
+        itemId: String(q.itemId || ''), videoId: q.videoId ? String(q.videoId) : null, day: String(q.day || ''),
+      })
+      res.json({ day })
+    } catch {
+      res.json({ day: null })
+    }
+  })
   router.post('/:id/activity/remove', async (req, res) => {
     try {
-      const r = await require('../utils/removeViewing').removeViewing(prisma, getAccountId(req), String(req.params.id), req.body || {})
+      const r = await require('../utils/removeViewing').removeViewing(prisma, getAccountId(req), String(req.params.id), req.body || {}, watchCopyDeps(req))
       res.json(r)
     } catch (error) {
       const status = error?.status && error.status < 500 ? error.status : 500
@@ -1422,12 +1476,11 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       if (all.length === 0) return res.json({ seasons: [] })
 
       // Which episodes anyone here has already watched - the reason to show
-      // this list at all is usually "where am I up to".
-      const watched = await prisma.episodeWatchHistory.findMany({
-        where: { accountId, showId: String(itemId) },
-        select: { season: true, episode: true },
-      }).catch(() => [])
-      const seen = new Set(watched.map((w) => `${w.season}:${w.episode}`))
+      // this list at all is usually "where am I up to". Someone's "Already
+      // finished" counts too, and the household's own marks win over both
+      // (utils/watchedMarks.js).
+      const { episodeWatchedView } = require('../utils/watchedMarks')
+      const view = await episodeWatchedView(prisma, accountId, String(itemId))
 
       const bySeason = new Map()
       for (const e of all) {
@@ -1439,7 +1492,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
           released: e.released,
           thumbnail: e.thumbnail || null,
           overview: e.overview || null,
-          watched: seen.has(`${e.season}:${e.episode}`),
+          watched: view.watched(e.season, e.episode),
         })
       }
       const seasons = [...bySeason.entries()]
@@ -1472,7 +1525,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
           if (cleared.has(s)) continue
           const [, se, ep] = String(s.videoId).split(':').map(Number)
           const st = resumeStateOf(s, s.videoId)
-          if (st.inProgress && Number.isInteger(se) && Number.isInteger(ep) && !seen.has(`${se}:${ep}`)) {
+          if (st.inProgress && Number.isInteger(se) && Number.isInteger(ep) && !view.watched(se, ep)) {
             resume = { season: se, episode: ep, progressPercent: st.progressPercent, remainingMinutes: st.remainingMinutes }
             break
           }
@@ -1963,6 +2016,72 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     }
   })
 
+  // POST /users/continue-watching/finished - "Already finished" on a card:
+  // that person has watched this episode (or this movie, with no season and
+  // episode) where SlickSync could not see it, so their card moves on.
+  // SlickSync's own mark: not history, not sent to their app.
+  router.post('/continue-watching/finished', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
+      const { userId, showId } = req.body || {}
+      const season = req.body?.season ?? null
+      const episode = req.body?.episode ?? null
+      if (typeof userId !== 'string' || !userId || typeof showId !== 'string' || !showId || showId.length > 200) {
+        return res.status(400).json({ error: 'userId and showId are required' })
+      }
+      const isEpisode = season != null || episode != null
+      if (isEpisode && !(Number.isInteger(season) && season >= 0 && Number.isInteger(episode) && episode >= 0)) {
+        return res.status(400).json({ error: 'season and episode must be whole numbers' })
+      }
+      const person = await prisma.user.findFirst({ where: { id: userId, accountId }, select: { id: true } })
+      if (!person) return res.status(404).json({ error: 'Person not found' })
+      const { markFinished, undoFinished } = require('../utils/watchedMarks')
+      const { invalidateContinueWatching } = require('../utils/continueWatching')
+      // undo: true takes the click back (the message's Undo), restoring an
+      // earlier mark on it when there was one.
+      if (req.body?.undo === true) {
+        const previousAt = typeof req.body.previousAt === 'string' ? req.body.previousAt : null
+        await undoFinished(prisma, accountId, { userId, showId, season, episode, previousAt })
+        invalidateContinueWatching(accountId)
+        return res.json({ success: true })
+      }
+      const { previousAt } = await markFinished(prisma, accountId, { userId, showId, season, episode })
+      invalidateContinueWatching(accountId)
+      res.json({ success: true, previousAt })
+    } catch (error) {
+      console.error('Error marking a Continue Watching title finished:', error)
+      res.status(500).json({ error: 'Failed to mark it finished' })
+    }
+  })
+
+  // POST /users/media-episodes/mark - the household marks episodes of a show
+  // watched or not watched from the details window, like the title's own
+  // Watched pill: history is kept and nobody's app is changed. Not watched
+  // also takes back anyone's "Already finished" on those episodes.
+  router.post('/media-episodes/mark', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
+      const { itemId, episodes, watched } = req.body || {}
+      if (typeof itemId !== 'string' || !/^tt\d+$/.test(itemId) || typeof watched !== 'boolean') {
+        return res.status(400).json({ error: 'A valid itemId and watched are required' })
+      }
+      const ok = (e) => e && Number.isInteger(e.season) && e.season >= 0 && Number.isInteger(e.episode) && e.episode >= 0
+      if (!Array.isArray(episodes) || episodes.length === 0 || episodes.length > 500 || !episodes.every(ok)) {
+        return res.status(400).json({ error: 'episodes must be a list of { season, episode }' })
+      }
+      const { markEpisodes } = require('../utils/watchedMarks')
+      const { invalidateContinueWatching } = require('../utils/continueWatching')
+      const marked = await markEpisodes(prisma, accountId, itemId, episodes.map((e) => ({ season: e.season, episode: e.episode })), watched)
+      invalidateContinueWatching(accountId)
+      res.json({ success: true, marked })
+    } catch (error) {
+      console.error('Error marking episodes:', error)
+      res.status(500).json({ error: 'Failed to mark the episodes' })
+    }
+  })
+
   // GET /users/upcoming-episodes - next upcoming episode per mid-season show,
   // for the Dashboard "Coming up" calendar. Must be before /:id route.
   router.get('/upcoming-episodes', async (req, res) => {
@@ -2101,10 +2220,45 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
         orderBy: { createdAt: 'desc' },
         take: 100,
       })
-      res.json(notifications)
+      // `fix`: the one button a row can carry (Sync again, Check again,
+      // Retry) - see utils/bellFixes.js.
+      const { fixButton } = require('../utils/bellFixes')
+      const isPublic = INSTANCE_TYPE === 'public'
+      res.json(notifications.map((n) => ({ ...n, fix: fixButton(n, { isPublic }) })))
     } catch (error) {
       console.error('Error fetching notifications:', error)
       res.status(500).json({ error: 'Failed to fetch notifications' })
+    }
+  })
+
+  // POST /users/notifications/:id/fix - runs the row's own fix (worked out
+  // from the stored row, never from the request). { ok, line }: the row is
+  // gone when it worked, and says why when it didn't.
+  const fixRuns = new Map() // accountId -> [timestamps]
+  router.post('/notifications/:id/fix', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
+      const now = Date.now()
+      const recent = (fixRuns.get(accountId) || []).filter((t) => now - t < 60 * 1000)
+      if (recent.length >= 10) {
+        fixRuns.set(accountId, recent)
+        res.set('Retry-After', '30')
+        return res.status(429).json({ error: 'Too many at once - wait a moment and try again' })
+      }
+      recent.push(now)
+      fixRuns.set(accountId, recent)
+      const row = await prisma.notification.findFirst({ where: { id: req.params.id, accountId } })
+      if (!row) return res.status(404).json({ error: 'That notification is gone' })
+      const { runFix } = require('../utils/bellFixes')
+      // No live nudge here: the bell that pressed it shows the result line
+      // for a moment, then refetches itself; other devices catch up on their
+      // own next look.
+      const result = await runFix(prisma, accountId, row, { isPublic: INSTANCE_TYPE === 'public' })
+      res.json(result)
+    } catch (error) {
+      console.error('Error running a bell fix:', error)
+      res.status(500).json({ error: 'That did not work. Try again in a moment.' })
     }
   })
 
@@ -3660,6 +3814,8 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       ])
       await require('../utils/jellyfinProfiles').forgetPersonHousehold(prisma, id)
       await require('../utils/watchTogether').removeUserFromPacts(prisma, getAccountId(req), id)
+      // A rule pointing at this person is marked "Needs a fix" straight away.
+      require('../utils/automation/health').checkRuleReferences(prisma, getAccountId(req)).catch(() => {})
 
       res.json({ message: 'User deleted successfully' });
     } catch (error) {
@@ -4803,6 +4959,27 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     }
   })
 
+  // The one account-wide switch: put a completely emptied profile back by
+  // itself (once). Off unless the account turned it on.
+  router.get('/collections-guard/settings', async (req, res) => {
+    try {
+      const { getAutoRestoreEnabled } = require('../utils/collectionsGuard')
+      res.json({ autoRestore: await getAutoRestoreEnabled(prisma, getAccountId(req)) })
+    } catch (e) {
+      res.status(500).json({ error: publicMessage(e, 'Failed to read the setting') })
+    }
+  })
+
+  router.put('/collections-guard/settings', async (req, res) => {
+    try {
+      if (typeof req.body?.autoRestore !== 'boolean') return res.status(400).json({ error: 'autoRestore must be true or false' })
+      const { setAutoRestoreEnabled } = require('../utils/collectionsGuard')
+      res.json({ autoRestore: await setAutoRestoreEnabled(prisma, getAccountId(req), req.body.autoRestore) })
+    } catch (e) {
+      res.status(500).json({ error: publicMessage(e, 'Failed to save the setting') })
+    }
+  })
+
   // Shared resolver for guard actions: scoped Nuvio user + provider.
   const resolveNuvioForGuard = async (req, userId) => {
     const user = await prisma.user.findFirst({ where: { id: userId, accountId: getAccountId(req) } })
@@ -4999,7 +5176,9 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
           throw fetchError
         }
         if (!resp.ok) return res.status(502).json({ message: `Addon returned ${resp.status}` })
-        data = await resp.json()
+        // A catalog page, capped: an addon that answers without end can't fill memory.
+        data = await require('../utils/boundedBody').readJsonBounded(resp, { maxBytes: 10 * 1024 * 1024, timeoutMs: 8000 })
+        if (!data) throw new Error('Addon returned an unreadable catalog')
       } finally {
         clearTimeout(timeout)
       }

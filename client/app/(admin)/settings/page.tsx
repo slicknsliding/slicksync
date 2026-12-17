@@ -394,6 +394,9 @@ export default function SettingsPage() {
     notifyOnBackup: false,
     notifyOnProxyHealth: false,
     notifyOnConnectionHealth: true,
+    notifyOnYearInReview: true,
+    notifyOnCatalogProblems: true,
+    notifyOnCrashReports: true,
     notifyOnMembership: true,
     notifyOnUpdateAvailable: false,
     notifyOnRecoveryKitStale: false,
@@ -713,6 +716,9 @@ export default function SettingsPage() {
           notifyOnBackup: settings.notifyOnBackup || false,
           notifyOnProxyHealth: settings.notifyOnProxyHealth || false,
           notifyOnConnectionHealth: settings.notifyOnConnectionHealth !== false,
+          notifyOnYearInReview: settings.notifyOnYearInReview !== false,
+          notifyOnCatalogProblems: settings.notifyOnCatalogProblems !== false,
+          notifyOnCrashReports: settings.notifyOnCrashReports !== false,
           notifyOnMembership: settings.notifyOnMembership !== false,
           notifyOnUpdateAvailable: settings.notifyOnUpdateAvailable || false,
           notifyOnRecoveryKitStale: settings.notifyOnRecoveryKitStale || false,
@@ -1108,6 +1114,9 @@ export default function SettingsPage() {
       notifyOnBackup: false,
       notifyOnProxyHealth: false,
       notifyOnConnectionHealth: true,
+      notifyOnYearInReview: true,
+      notifyOnCatalogProblems: true,
+      notifyOnCrashReports: true,
       notifyOnMembership: true,
       notifyOnUpdateAvailable: false,
       notifyOnRecoveryKitStale: false,
@@ -1594,7 +1603,7 @@ export default function SettingsPage() {
                 <p className="text-xs text-muted mb-3">
                   Install SlickSync to your home screen, then enable native new-episode notifications on this device.
                 </p>
-                <PushNotificationToggle />
+                <PushNotificationToggle alerts={{ settings: syncSettings as Record<string, unknown>, saveMany: handleSaveSettings }} />
               </div>
 
               <div className="pt-4 border-t border-default">
@@ -1707,6 +1716,39 @@ export default function SettingsPage() {
                     enabled={syncSettings.notifyOnConnectionHealth !== false}
                     onChange={(v) => handleSaveSetting('notifyOnConnectionHealth', v)}
                     label="Toggle connection problem notifications"
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  label="Year in Review"
+                  description="On January 1, a notice in the bell and as a push that opens the year just ended, ready to share"
+                >
+                  <ToggleSwitch
+                    enabled={syncSettings.notifyOnYearInReview !== false}
+                    onChange={(v) => handleSaveSetting('notifyOnYearInReview', v)}
+                    label="Toggle Year in Review notifications"
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  label="Catalog update problems"
+                  description="Notify once when a catalog that refreshes itself can't update or is held back, and again when it works"
+                >
+                  <ToggleSwitch
+                    enabled={syncSettings.notifyOnCatalogProblems !== false}
+                    onChange={(v) => handleSaveSetting('notifyOnCatalogProblems', v)}
+                    label="Toggle catalog update problem notifications"
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  label="Screen crash reports"
+                  description="Quietly note which page broke, the kind of error, the version and the browser, and tell me if it hits more than one person"
+                >
+                  <ToggleSwitch
+                    enabled={syncSettings.notifyOnCrashReports !== false}
+                    onChange={(v) => handleSaveSetting('notifyOnCrashReports', v)}
+                    label="Toggle screen crash reports"
                   />
                 </SettingRow>
 

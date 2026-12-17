@@ -63,6 +63,19 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     }
   }
 
+  // Whether a kept Stremio key belongs to the same Stremio account as the one
+  // signing in. A key Stremio no longer accepts proves nothing.
+  async function sameStremioAccount(storedKey, signer) {
+    try {
+      const kept = (await validateStremioAuthKey(storedKey))?.user;
+      if (!kept) return false;
+      if (kept._id && signer?._id) return String(kept._id) === String(signer._id);
+      return !!kept.email && String(kept.email).toLowerCase() === String(signer?.email || '').toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+
   // `targetId`, when the request is about one particular person, narrows the
   // lookup to that person: the same Stremio email can belong to people in more
   // than one household, and a key proves "this Stremio account", not which of
@@ -79,115 +92,71 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       const stremioUser = validation.user;
       const stremioEmail = stremioUser.email || null;
 
-      // Try to find existing user by email (search across all accounts first to get the user's accountId).
-      // Must scope to providerType: 'stremio' - email is only unique per (email, providerType), by design,
-      // so the same person can have both a Stremio and a Nuvio user row sharing one email. Without this,
-      // findFirst can non-deterministically resolve a Stremio login to the Nuvio row instead (or vice versa
-      // in a household where two different people share an email pattern), logging someone into the wrong
-      // account entirely. The Nuvio registration path (server/routes/nuvio.js) already scopes by
-      // providerType correctly - this call site predates that field and was never updated to match.
-      let user = null
-      if (stremioEmail) {
-        user = await prisma.user.findFirst({
-          where: {
-            ...(targetId ? { id: targetId } : {}),
-            email: stremioEmail.toLowerCase(),
-            providerType: 'stremio',
-            isActive: true  // Only find active users
-          },
-          select: {
-            id: true,
-            username: true,
-            email: true,
-            accountId: true,  // Include accountId to use for group lookup
-            stremioAuthKey: true,
-            isActive: true,
-            protectedAddons: true
-          }
-        });
-      }
-
-      // If user not found, throw error
-      if (!user) {
-        throw new Error('USER_NOT_FOUND');
-      }
-
-      // Check if user is active (double check even though we filtered)
-      if (!user.isActive) {
-        throw new Error('USER_NOT_ACTIVE');
-      }
-
-      // Check if user belongs to at least one active group
-      // Check across all accounts (not just user's accountId) to handle cases where
-      // user's accountId might be 'default' but groups are in other accounts
-      const groups = await prisma.group.findMany({
+      // Every active Stremio person with this email, oldest first: the same
+      // Stremio account can be a person in more than one household. Scoped to
+      // providerType 'stremio' - email is only unique per (email, providerType),
+      // so a Nuvio person can share it.
+      const select = { id: true, username: true, email: true, accountId: true, stremioAuthKey: true, isActive: true, protectedAddons: true }
+      const people = stremioEmail ? await prisma.user.findMany({
         where: {
-          isActive: true
+          ...(targetId ? { id: targetId } : {}),
+          email: stremioEmail.toLowerCase(),
+          providerType: 'stremio',
+          isActive: true,
         },
-        select: {
-          id: true,
-          userIds: true,
-          accountId: true
-        }
-      });
+        select,
+        orderBy: { createdAt: 'asc' },
+        take: 20,
+      }) : [];
+      if (!people.length) throw new Error('USER_NOT_FOUND');
 
-      // Find groups that contain this user (same logic as getGroupMembers)
-      const userGroups = groups.filter(group => {
-        if (!group.userIds) return false
+      // Only someone in an active group can sign in.
+      const groups = await prisma.group.findMany({ where: { isActive: true }, select: { id: true, userIds: true, accountId: true } });
+      const inAGroup = (person) => groups.some((group) => {
         try {
-          const userIds = JSON.parse(group.userIds)
-          return Array.isArray(userIds) && userIds.includes(user.id)
-        } catch (e) {
-          console.error(`[getPublicUser] Error parsing userIds for group ${group.id}:`, e)
-          return false
-        }
-      })
-
-      if (userGroups.length === 0) {
-        const userAccountId = user.accountId || DEFAULT_ACCOUNT_ID;
-        console.error(`[getPublicUser] User ${user.id} not found in any active group. User accountId: ${userAccountId}, Total groups checked: ${groups.length}`)
+          const userIds = JSON.parse(group.userIds || '[]');
+          return Array.isArray(userIds) && userIds.includes(person.id);
+        } catch { return false }
+      });
+      const grouped = people.filter(inAGroup);
+      if (!grouped.length) {
+        console.error(`[getPublicUser] None of the ${people.length} matching people is in an active group`);
         throw new Error('USER_NOT_IN_GROUP');
       }
 
-      // Use the user's accountId for encryption/decryption
-      const userAccountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      const storedKeyOf = (person) => {
+        if (!person.stremioAuthKey) return null;
+        try { return decrypt(person.stremioAuthKey, { appAccountId: person.accountId || DEFAULT_ACCOUNT_ID }) || null } catch { return null }
+      };
+      const keep = async (person) => {
+        const updated = await prisma.user.update({
+          where: { id: person.id },
+          data: { stremioAuthKey: encrypt(authKey, { appAccountId: person.accountId || DEFAULT_ACCOUNT_ID }), isActive: true },
+          select,
+        });
+        await healedBySignIn(updated.id);
+        return updated;
+      };
 
-      // Check if found user's auth key matches
-      if (user.stremioAuthKey) {
-        try {
-          // Create a mock request for decrypt (needs accountId)
-          const mockReq = { appAccountId: userAccountId };
-          const storedAuthKey = decrypt(user.stremioAuthKey, mockReq);
-          if (storedAuthKey === authKey) {
-            // User exists, is active, and auth key matches
-            return user;
-          }
-        } catch (e) {
-          // Decryption failed, might be different encryption or user
-          // Still allow login if user exists (auth key might have been updated)
-        }
+      // The same key: nothing to change.
+      const same = grouped.find((person) => storedKeyOf(person) === authKey);
+      if (same) return same;
+
+      // A different key is replaced only when Stremio says it belongs to this
+      // same account (a newer sign-in of the same person). An email alone
+      // proves nothing: on an instance serving strangers anyone can add a
+      // person with someone else's email, and the next sign-in would hand
+      // that household this person's Stremio key.
+      for (const person of grouped) {
+        const stored = storedKeyOf(person);
+        if (stored && await sameStremioAccount(stored, stremioUser)) return keep(person);
       }
 
-      // If user exists but auth key doesn't match, update it
-      const mockReq = { appAccountId: userAccountId };
-      const encryptedAuthKey = encrypt(authKey, mockReq);
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          stremioAuthKey: encryptedAuthKey,
-          isActive: true  // Ensure user is active
-        },
-        select: {
-          id: true,
-          username: true,
-          email: true,
-          stremioAuthKey: true,
-          isActive: true,
-          protectedAddons: true
-        }
-      });
-      await healedBySignIn(user.id);
-      return user;
+      // No key left to ask (none kept, or Stremio no longer accepts it). A
+      // household's own install has no strangers, so the sign-in mends it;
+      // on an instance serving strangers their admin reconnects them.
+      if (require('../utils/config').INSTANCE_TYPE === 'public') throw new Error('USER_NOT_FOUND');
+      return keep(grouped[0]);
     } catch (error) {
       console.error('Error in getPublicUser:', error);
       throw error;
@@ -3616,6 +3585,83 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     }
   });
 
+  // "Scrobble from other apps" in their own Settings: the last play that
+  // arrived, and whether a TMDb key is set (without one, apps that send only
+  // a TMDb or TVDB number cannot be recorded - routes/scrobble.js).
+  router.get('/scrobble-status', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.query.userId);
+      const row = await prisma.user.findUnique({ where: { id: user.id }, select: { lastScrobbleJson: true } });
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      const key = await require('../utils/listImport').resolveTmdbKeyForAccount(prisma, accountId).catch(() => null);
+      res.json({ last: require('./scrobble').readLastScrobble(row?.lastScrobbleJson), tmdbKey: !!key });
+    } catch (error) {
+      pushError(res, error, 'Could not read that');
+    }
+  });
+
+  // "New episodes" in their own Settings (utils/personEpisodePush.js): their
+  // choice and their mutes, seen and changed by them alone.
+  router.get('/episode-push', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.query.userId);
+      res.json(await require('../utils/personEpisodePush').stateFor(prisma, user.accountId || DEFAULT_ACCOUNT_ID, user.id));
+    } catch (error) {
+      pushError(res, error, 'Could not read that setting');
+    }
+  });
+  router.get('/episode-push/shows', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.query.userId);
+      res.json({ shows: await require('../utils/personEpisodePush').showsFor(prisma, user.accountId || DEFAULT_ACCOUNT_ID, user.id) });
+    } catch (error) {
+      pushError(res, error, 'Could not read your shows');
+    }
+  });
+  router.put('/episode-push', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const on = await require('../utils/personEpisodePush').setOn(prisma, user.id, req.body?.on === true);
+      res.json({ on });
+    } catch (error) {
+      pushError(res, error, 'Could not save that setting');
+    }
+  });
+  router.put('/episode-push/mute', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const muted = await require('../utils/personEpisodePush').setMuted(prisma, user.id, req.body?.showId, req.body?.muted === true);
+      res.json({ muted });
+    } catch (error) {
+      pushError(res, error, 'Could not save that');
+    }
+  });
+
+  // "Leave out what I've watched" (utils/traxHideWatched.js): their own
+  // choice, off by default, beside the catalog switch and offered the same way.
+  router.get('/trax-hide-watched', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.query.userId);
+      const row = await prisma.user.findUnique({ where: { id: user.id }, select: { traxAddonEnabled: true, providerType: true } });
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      res.json({ available: followAvailable(row || {}), on: await require('../utils/traxHideWatched').isOn(prisma, accountId, user.id) });
+    } catch (error) {
+      pushError(res, error, 'Could not read that setting');
+    }
+  });
+  router.put('/trax-hide-watched', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const row = await prisma.user.findUnique({ where: { id: user.id }, select: { traxAddonEnabled: true, providerType: true } });
+      if (!followAvailable(row || {})) return res.status(400).json({ error: 'SlickTrax is not on for you', message: 'SlickTrax is not on for you' });
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      const on = await require('../utils/traxHideWatched').setOn(prisma, accountId, user.id, req.body?.on === true);
+      res.json({ available: true, on });
+    } catch (error) {
+      pushError(res, error, 'Could not save that setting');
+    }
+  });
+
   // Whether they're paused right now (a daily limit or bedtime), for the note
   // on their own home page.
   router.get('/screen-time', async (req, res) => {
@@ -4027,6 +4073,44 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       res.json({ success: true });
     } catch (error) {
       pushError(res, error, 'Could not remove that from Continue Watching');
+    }
+  });
+
+  // "Already finished" on a card of their own: the same mark the admin makes
+  // from the Dashboard (utils/watchedMarks.js), for this person only. undo:
+  // true takes the click back (the message's Undo). SlickSync's own mark: not
+  // history, not sent to their app.
+  router.post('/continue-watching/finished', async (req, res) => {
+    try {
+      const user = await personAsking(req, req.body?.userId);
+      const showId = req.body?.showId;
+      const season = req.body?.season ?? null;
+      const episode = req.body?.episode ?? null;
+      if (typeof showId !== 'string' || !showId || showId.length > 200) return res.status(400).json({ error: 'showId required', message: 'showId required' });
+      const isEpisode = season != null || episode != null;
+      if (isEpisode && !(Number.isInteger(season) && season >= 0 && Number.isInteger(episode) && episode >= 0)) {
+        return res.status(400).json({ error: 'season and episode must be whole numbers', message: 'season and episode must be whole numbers' });
+      }
+      const accountId = user.accountId || DEFAULT_ACCOUNT_ID;
+      // Only a title in their own history.
+      const [asShow, asMovie] = await Promise.all([
+        prisma.episodeWatchHistory.findFirst({ where: { accountId, userId: user.id, showId }, select: { id: true } }),
+        prisma.movieWatchHistory.findFirst({ where: { accountId, userId: user.id, itemId: showId }, select: { id: true } }),
+      ]);
+      if (!asShow && !asMovie) return res.status(404).json({ error: 'Not in your Continue Watching', message: 'Not in your Continue Watching' });
+      const { markFinished, undoFinished } = require('../utils/watchedMarks');
+      const { invalidateContinueWatching } = require('../utils/continueWatching');
+      if (req.body?.undo === true) {
+        const previousAt = typeof req.body.previousAt === 'string' ? req.body.previousAt : null;
+        await undoFinished(prisma, accountId, { userId: user.id, showId, season, episode, previousAt });
+        invalidateContinueWatching(accountId);
+        return res.json({ success: true });
+      }
+      const { previousAt } = await markFinished(prisma, accountId, { userId: user.id, showId, season, episode });
+      invalidateContinueWatching(accountId);
+      res.json({ success: true, previousAt });
+    } catch (error) {
+      pushError(res, error, 'Could not mark that as watched');
     }
   });
 

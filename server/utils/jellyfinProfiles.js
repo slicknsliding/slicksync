@@ -466,6 +466,8 @@ async function mergeProfileBack(prisma, { profile, owner }) {
     await tx.watchSnapshot.deleteMany({ where: { userId: person.id } })
     await tx.watchSession.deleteMany({ where: { userId: person.id } })
     await tx.dismissedContinueWatching.deleteMany({ where: { userId: person.id } })
+    // "Already finished" marks go with the history they sit beside.
+    if (tx.watchedMark) await migrateTable(tx, 'watchedMark', owner.id, person.id, 'at', (row) => ({ userId: owner.id, accountId: row.accountId, videoId: row.videoId }), { archive })
     await require('./helpers/database').dropFromAllGroups(tx, accountId, person.id)
     await tx.jellyfinProfile.update({
       where: { id: profile.id },

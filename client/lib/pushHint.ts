@@ -18,6 +18,21 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+export async function getPushHint(): Promise<PushHint | null> {
+  try {
+    const db = await openDb();
+    const hint = await new Promise<PushHint | null>((resolve) => {
+      const req = db.transaction('kv', 'readonly').objectStore('kv').get('hint');
+      req.onsuccess = () => resolve((req.result as PushHint) || null);
+      req.onerror = () => resolve(null);
+    });
+    db.close();
+    return hint;
+  } catch {
+    return null;
+  }
+}
+
 export async function setPushHint(hint: PushHint | null): Promise<void> {
   try {
     const db = await openDb();

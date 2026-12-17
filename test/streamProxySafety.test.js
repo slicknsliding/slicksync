@@ -456,3 +456,25 @@ test('catalog preview: the required parameters are still required', async (t) =>
   assert.equal(res.statusCode, 400)
   assert.deepEqual(res.body, { message: 'addonUrl, type, and catalogId are required' })
 })
+
+test('processStreamResponse: only so many links are followed per reply; the rest are checked and sealed as given', async (t) => {
+  instance(t, 'public')
+  resolveTo(t, { 'cdn.example': ['93.184.216.34'] })
+  const calls = stubFetch(t, () => new Response('video', { status: 200 }))
+  const { proxy, key } = makeProxy(t)
+  const urls = Array.from({ length: 5 }, (_, i) => `https://cdn.example/${i}.mkv`)
+  const out = JSON.parse(await proxy.processStreamResponse(streamsBody(...urls.map((url) => ({ url }))), key, SLICK, { limit: 2 }))
+  assert.equal(calls.length, 2, 'two links followed')
+  out.streams.forEach((st, i) => assert.equal(proxy.decryptStreamUrl(st.url.slice(`${SLICK}/stream/`.length), key), urls[i]))
+})
+
+test('processStreamResponse: once the player hangs up, no more links are followed', async (t) => {
+  instance(t, 'public')
+  resolveTo(t, { 'cdn.example': ['93.184.216.34'] })
+  const calls = stubFetch(t, () => new Response('video', { status: 200 }))
+  const { proxy, key } = makeProxy(t)
+  const gone = new AbortController()
+  gone.abort()
+  await proxy.processStreamResponse(streamsBody({ url: 'https://cdn.example/a.mkv' }, { url: 'https://cdn.example/b.mkv' }), key, SLICK, { signal: gone.signal })
+  assert.equal(calls.length, 0)
+})

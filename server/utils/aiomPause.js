@@ -113,7 +113,7 @@ async function setAiomPaused(prisma, accountId, person, paused, { decrypt, state
       config.jellyfinStreamUrl = address
     }
     if (!out.users.length && !out.main) throw fail(`${person.username || 'They'} isn't a user in this AIOMetadata configuration any more.`)
-    await writeConfig(access, config)
+    await writeConfig(access, config, { prisma, owner, reason: 'pause' })
     return out
   }
 
@@ -135,7 +135,7 @@ async function setAiomPaused(prisma, accountId, person, paused, { decrypt, state
       if (u && u.streamUrl === s.main.was) delete u.streamUrl
     }
   }
-  await writeConfig(access, config)
+  await writeConfig(access, config, { prisma, owner, reason: 'unpause' })
   return null
 }
 

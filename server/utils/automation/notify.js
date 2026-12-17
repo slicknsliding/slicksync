@@ -24,7 +24,7 @@ async function notifyGeneric(prisma, accountId, title, message) {
     type: 'automation',
     title,
     body: message || '',
-    url: '/automation',
+    url: '/tasks?open=automation',
   }).catch(() => null)
 
   let cfg = null
@@ -48,7 +48,7 @@ async function notifyGeneric(prisma, accountId, title, message) {
         title,
         body: message || '',
         icon: '/android-chrome-192x192.png',
-        url: '/automation',
+        url: '/tasks?open=automation',
       })
     }
   } catch { /* push is best-effort */ }

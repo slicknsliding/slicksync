@@ -1,5 +1,37 @@
 [
   {
+    "version": "1.115.0",
+    "date": "2026-12-17",
+    "title": "1.115.0 - Already finished, Remove from Activity in every app, a person’s own new-episode alerts, and merges that keep every sign-in",
+    "features": [
+      "Continue Watching cards have Already finished (Already watched on an Up next card): the episode counts as watched for that person and the card moves on to the next one, or leaves when nothing newer has aired. It’s on the Dashboard and on a person’s own Home, with Undo. It’s SlickSync’s own mark: watch history stays as it is and nothing is sent to their app.",
+      "In a show’s details, right-click an episode (hold it on a phone) for Mark watched or Mark not watched, plus a catch-up such as “Mark E1-E3 watched”.",
+      "Remove from Activity offers a switch for each app the person is signed in to, off each time: “Also mark it unwatched in” Stremio, Nuvio, Jellyfin or AIOStreams, and “Also remove it from AIOMetadata” on AIOMetadata 4.3 and later with personal pages on. Restoring from the Trash marks it watched again on its own date.",
+      "On a private install, Now Playing shows a start, pause, stop or switch on a Jellyfin server or AIOMetadata 4.3 and later in about two seconds. Watch history copied into AIOMetadata keeps the day it was watched.",
+      "Each person’s own Settings: New episodes (a push to their own devices when a show they watch gets a new episode, with shows to leave out), Leave out what I’ve watched on their SlickTrax Watchlist row (Stremio and Nuvio), and the last play their scrobbling app sent. Plays named only by a TMDb or TVDB number are recorded too, using the TMDb key in Settings.",
+      "Merging someone who already holds a merged-in sign-in now brings it along, so Stremio, Nuvio and Jellyfin, AIOStreams or AIOMetadata can all be one person and all show in Keep in step. Undo takes apart the newest merge first, a merge that would give someone two sign-ins for the same app is refused, and a sign-in an earlier merge left behind goes back on the person it was merged into.",
+      "A Jellyfin server added for a group can pick which libraries that group sees. Accounts SlickSync makes follow the pick, someone in two groups sees both, a change made in Jellyfin’s dashboard is put back at the next sync, existing accounts change only when you ask, and administrators never.",
+      "AIOMetadata: SlickSync keeps a safety copy of each person’s configuration every 30 minutes, tells you when it was changed outside SlickSync, and Put back restores a version while keeping today’s household profiles, PINs, other apps’ sign-ins and API keys unless you untick them.",
+      "Nuvio Collections: an optional switch puts a person’s collections back by themselves when an app wipes them all, at most once a day.",
+      "Year in Review: a bell notice and push once the year’s picture is ready, with its own switch, on by default.",
+      "A broken automation rule keeps running, shows “Needs a fix” with the reason, and tells you once, then again when it works. A catalog whose scheduled refresh is held back or fails shows “Needs a look”, with its own switch.",
+      "Sync again, Check again and Retry sit on the notifications they fix. Right after turning push on, a popup offers a set of alerts, with Undo.",
+      "Screen crashes: a page that breaks reports the kind of error, the page, the version and the browser family (never the error text or who it was), listed in Metrics → Health with its own switch.",
+      "The joining page says what’s next in the person’s app with its logo, can show a short welcome line set on the invitation, and says “You’re already set up” to someone already in. The card after joining says where their addons went only when addons were sent.",
+      "Discover: Undo on Won’t recommend and a Hidden from suggestions card. Search finds groups, Vault entries, invitations and automation rules. Following counts only work that is already out, and says “Following, with no alerts yet” without a TMDb key.",
+      "Vault: Test counts toward the hourly limit and is listed in History with its result.",
+      "Security: on public instances, portal sign-in keeps a Stremio key only for the same Stremio account and configuration imports prove each Nuvio account. Admin sign-in keeps its session in cookies only, whether by password, Stremio or Nuvio, and older stored copies are dropped. Signing out on a person’s device stops their notifications there. A request with only an email waits for your approval. Stream proxy, notification and reply sizes are capped.",
+      "Public hosts: a start whose database update didn’t finish raises a Superadmin alert and a warning at the top of the panel until a start goes clean. If the update helper can’t start, Roll back still returns to the version before."
+    ],
+    "bugFixes": [
+      "A rewatched film’s watch time counts from the rewatch’s own start, instead of only once it passed where the first viewing stopped.",
+      "On a private install with no sign-in, a person’s scrobbling app is heard again (their API key was refused).",
+      "Health no longer keeps alerts about people who were deleted or merged.",
+      "Automation notices open the automation page again.",
+      "On a phone, the + and the account picture step aside while people are selected, so they no longer cover the selection bar."
+    ]
+  },
+  {
     "version": "1.114.0",
     "date": "2026-12-08",
     "title": "1.114.0 - Looks after itself, invitations that let people in, a Reload All report, sort and membership on Users, and real titles for streams named in another language",

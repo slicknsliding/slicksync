@@ -2,7 +2,8 @@
 
 // The v2 look of the command palette (CommandPalette draws this when Page
 // design is v2): results come back grouped (People with a status word, Pages,
-// Settings, Addons, Catalogs, Titles, then Guides), the keys sit in the foot,
+// Settings, Addons, Catalogs, Titles, Groups, Vault, Invitations, Automation
+// rules, then Guides), the keys sit in the foot,
 // and before you type there are your recent places, every page as a tile and a
 // hint that questions open the right guide. What it searches, what it opens
 // and how the arrow keys walk the list are the palette's own.
@@ -35,6 +36,10 @@ const GROUPS: { prefix: string; title: string }[] = [
   { prefix: 'addon-', title: 'Addons' },
   { prefix: 'list-', title: 'Catalogs' },
   { prefix: 'title-', title: 'Titles' },
+  { prefix: 'group-', title: 'Groups' },
+  { prefix: 'vault-', title: 'Vault' },
+  { prefix: 'invite-', title: 'Invitations' },
+  { prefix: 'rule-', title: 'Automation rules' },
 ];
 
 function groupOf(id: string) {

@@ -52,6 +52,7 @@ function clearActivityMonitor() {
     clearInterval(stremioViewingTimer)
     stremioViewingTimer = null
   }
+  try { require('./jellyfinSocket').closeAll() } catch { /* optional */ }
 }
 
 // While a Stremio session is open its title alone is read every 20 seconds, so a
@@ -416,6 +417,15 @@ async function readAccountActivity(prisma, accountId, decrypt, getAccountId, onl
         await require('./jellyfinLive').noteDevices(prisma, accountId, targets)
       } catch (liveError) {
         console.warn(`[ActivityMonitor] Error announcing Jellyfin viewings:`, liveError.message)
+      }
+
+      // Servers that push their sessions list get followed between passes,
+      // so Now Playing moves within seconds - see utils/jellyfinSocket.js.
+      try {
+        const mockReq = { appAccountId: accountId }
+        require('./jellyfinSocket').ensure(prisma, accountId, targets, (u) => createProvider(u, { decrypt: (t) => decrypt(t, mockReq), req: mockReq }), { partial: !!onlyUserId })
+      } catch (socketError) {
+        console.warn(`[ActivityMonitor] Error following Jellyfin sessions:`, socketError.message)
       }
 
       // Detect silent account mismatches (proxy sees this user watching, but

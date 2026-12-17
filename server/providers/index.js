@@ -169,7 +169,7 @@ function lazyJellyfinProvider(load) {
     return provider[name](...args)
   }
   const lazy = { type: 'jellyfin', supportsAddons: false, supportsLibraryWrite: true }
-  for (const name of ['getAddons', 'setAddons', 'addAddon', 'clearAddons', 'getLibrary', 'getNowPlaying', 'findItem', 'listEpisodes', 'playedUpTo', 'setPlayed', 'setFavorite', 'clearResume', 'watchState', 'titleIndex', 'episodesOf', 'setPlayedAt', 'setPosition', 'runtimeMs', 'controllableSessions', 'playOn', 'addLibraryItem', 'removeLibraryItem', 'getLikeStatus', 'setLikeStatus']) {
+  for (const name of ['getAddons', 'setAddons', 'addAddon', 'clearAddons', 'getLibrary', 'getNowPlaying', 'findItem', 'listEpisodes', 'playedUpTo', 'setPlayed', 'setFavorite', 'clearResume', 'watchState', 'titleIndex', 'episodesOf', 'setPlayedAt', 'setPosition', 'runtimeMs', 'controllableSessions', 'playOn', 'addLibraryItem', 'removeLibraryItem', 'getLikeStatus', 'setLikeStatus', 'readLive', 'liveSocket', 'keepsPlayedDates', 'declareWatchOnly']) {
     lazy[name] = forward(name)
   }
   return lazy

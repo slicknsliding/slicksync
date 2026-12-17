@@ -1,12 +1,12 @@
 // A Vault key's History (the VaultAccessLog table): each time it was shown,
-// copied, changed or added, from which device and address. Read by
+// copied, tested, changed or added, from which device and address. Read by
 // GET /api/vault/:id/history for the clock button on the Vault card.
 //
 // Only what a person did is kept. SlickSync using a key itself - its checks,
 // putting it into addons, the nightly backup - happens all day and would
-// bury the lines worth reading.
+// bury the lines worth reading. (A Test a person runs is kept, with its result.)
 //
-// Also here: the limit on showing and copying keys. More than REVEAL_LIMIT in
+// Also here: the limit on showing, copying and testing keys. More than REVEAL_LIMIT in
 // REVEAL_WINDOW_MS for one account and the next one is refused for a few
 // minutes - normal use never gets near it, but a stolen session cannot empty
 // the Vault in one go.
@@ -18,7 +18,7 @@ const REVEAL_WINDOW_MS = 10 * 60 * 1000
 const LIMIT_MESSAGE = 'You’ve shown keys a lot in a short time. Wait a few minutes, then try again.'
 
 // swapped: SlickSync traded it with its backup key (failover, and back).
-const ACTIONS = new Set(['shown', 'copied', 'moved', 'changed', 'added', 'swapped'])
+const ACTIONS = new Set(['shown', 'copied', 'moved', 'changed', 'added', 'swapped', 'tested'])
 
 /** "Chrome on Windows", from the browser's own description. */
 function deviceFromUserAgent(ua) {
@@ -49,7 +49,17 @@ function clientAddress(req) {
   return ip.replace(/^::ffff:/, '') || null
 }
 
-async function recordVaultAccess(prisma, { accountId, entryId, action, req, device }) {
+/** What a Test came back with, as stored: "ok", "rejected:403", "rejected" or "unknown". */
+function testResultCode(result) {
+  if (result?.ok === true) return 'ok'
+  if (result?.ok === false) {
+    const code = String(result.message || '').match(/\b([1-5]\d\d)\b/)
+    return code ? `rejected:${code[1]}` : 'rejected'
+  }
+  return 'unknown'
+}
+
+async function recordVaultAccess(prisma, { accountId, entryId, action, req, device, result }) {
   try {
     if (!prisma?.vaultAccessLog || !entryId || !ACTIONS.has(action)) return
     const now = new Date()
@@ -60,6 +70,7 @@ async function recordVaultAccess(prisma, { accountId, entryId, action, req, devi
         action,
         device: device || deviceFromUserAgent(req?.headers?.['user-agent']),
         ip: req ? clientAddress(req) : null,
+        ...(result ? { result } : {}),
       },
     })
     const cutoff = new Date(now.getTime() - KEEP_DAYS * 86400000)
@@ -75,14 +86,14 @@ async function listVaultHistory(prisma, { accountId, entryId }) {
     orderBy: { at: 'desc' },
     take: LIST_LIMIT,
   })
-  return rows.map((r) => ({ id: r.id, at: r.at, action: r.action, device: r.device, ip: r.ip }))
+  return rows.map((r) => ({ id: r.id, at: r.at, action: r.action, device: r.device, ip: r.ip, result: r.result || null }))
 }
 
 // One sliding window per account, in memory: a restart clears it, which is
 // fine for a limit measured in minutes.
 const windows = new Map()
 
-/** True when this account may show or copy one more key right now. */
+/** True when this account may show, copy or test one more key right now. */
 function takeRevealSlot(accountId, now = Date.now()) {
   const key = accountId || 'default'
   const recent = (windows.get(key) || []).filter((t) => now - t < REVEAL_WINDOW_MS)
@@ -103,6 +114,7 @@ module.exports = {
   deviceFromUserAgent,
   clientAddress,
   recordVaultAccess,
+  testResultCode,
   listVaultHistory,
   takeRevealSlot,
   resetRevealSlots,

@@ -6,13 +6,19 @@
 // way it reads utils/watchState.js liveViewings(); the activity monitor
 // announces the viewings that are new since the last pass.
 //
+// A server that pushes its sessions list (utils/jellyfinSocket.js) has the
+// list read again the moment something starts, pauses or stops.
+//
+// Kept per sign-in: a merged person reads two logins, and each login's list
+// replaces only its own.
+//
 // Kept in memory only: a viewing is "now", and after a restart the next pass
 // fills it again within a minute.
 
 // A pass is every minute; a viewing not seen again within this long is over.
 const STALE_MS = 150 * 1000
 
-const byUser = new Map() // slicksync userId -> { at, viewings: [...] }
+const byUser = new Map() // slicksync userId -> Map(source -> { at, viewings: [...] })
 const startedAt = new Map() // `${userId}|${videoKey}` -> ms the viewing was first seen
 const pendingStarts = [] // { userId, viewing } not yet announced
 
@@ -20,32 +26,49 @@ function videoKey(v) {
   return v.videoId || v.itemId
 }
 
-function recordLive(userId, viewings) {
+// A person's lists that are still fresh, one per sign-in.
+function freshEntries(userId, now = Date.now()) {
+  const sources = byUser.get(userId)
+  return sources ? [...sources.values()].filter((e) => now - e.at <= STALE_MS) : []
+}
+
+function recordLive(userId, viewings, source = 'default') {
   if (!userId) return
   const now = Date.now()
-  const previous = byUser.get(userId)
-  const previousKeys = new Set((previous && now - previous.at < STALE_MS ? previous.viewings : []).map(videoKey))
+  let sources = byUser.get(userId)
+  if (!sources) { sources = new Map(); byUser.set(userId, sources) }
+  const previous = sources.get(source)
+  // New to the person, not just to this sign-in: the same title playing on
+  // their other login is not a second start.
+  const previousKeys = new Set([
+    ...(previous && now - previous.at < STALE_MS ? previous.viewings : []),
+    ...freshEntries(userId, now).filter((e) => e !== previous).flatMap((e) => e.viewings),
+  ].map(videoKey))
   for (const v of viewings) {
     const key = `${userId}|${videoKey(v)}`
     if (!startedAt.has(key)) startedAt.set(key, now)
     if (!previousKeys.has(videoKey(v)) && !v.paused) pendingStarts.push({ userId, viewing: v, at: now })
   }
-  // Forget start times of viewings that ended, so a rewatch tomorrow is new.
-  const live = new Set(viewings.map((v) => `${userId}|${videoKey(v)}`))
+  sources.set(source, { at: now, viewings })
+  // Forget start times of viewings that ended everywhere, so a rewatch
+  // tomorrow is new.
+  const live = new Set(freshEntries(userId, now).flatMap((e) => e.viewings).map((v) => `${userId}|${videoKey(v)}`))
   for (const key of startedAt.keys()) {
     if (key.startsWith(`${userId}|`) && !live.has(key)) startedAt.delete(key)
   }
-  byUser.set(userId, { at: now, viewings })
 }
 
 /** The same shape as watchState.liveViewings(), for Now Playing. */
 function liveViewings(userIds = null) {
   const now = Date.now()
   const out = []
-  for (const [userId, entry] of byUser) {
+  for (const userId of byUser.keys()) {
     if (userIds && !userIds.includes(userId)) continue
-    if (now - entry.at > STALE_MS) continue
-    for (const v of entry.viewings) {
+    const seen = new Set()
+    // Newest list first: a title on two of their logins shows once, as the newer one has it.
+    for (const entry of freshEntries(userId, now).sort((a, b) => b.at - a.at)) for (const v of entry.viewings) {
+      if (seen.has(videoKey(v))) continue
+      seen.add(videoKey(v))
       out.push({
         userId,
         itemId: v.itemId,
@@ -81,6 +104,7 @@ function drainStarts() {
 /**
  * Announce the viewings of this account's people that started since the last
  * pass, and refresh open Now Playing panels when anything changed.
+ * Returns how many starts of theirs it announced.
  */
 async function announceStarts(prisma, accountId, users) {
   const byId = new Map(users.map((u) => [u.id, u]))
@@ -88,7 +112,7 @@ async function announceStarts(prisma, accountId, users) {
   const others = []
   for (const start of drainStarts()) (byId.has(start.userId) ? mine : others).push(start)
   pendingStarts.push(...others)
-  if (mine.length === 0) return
+  if (mine.length === 0) return 0
   try { require('./liveEvents').emitLive(accountId, 'nowplaying') } catch { /* optional */ }
   const { announceViewingStart } = require('./startNotifyDedupe')
   for (const { userId, viewing } of mine) {
@@ -103,6 +127,7 @@ async function announceStarts(prisma, accountId, users) {
       poster: viewing.poster,
     }).catch((e) => console.warn('[JellyfinLive] start announcement failed:', e?.message))
   }
+  return mine.length
 }
 
 // --- New devices -------------------------------------------------------------
@@ -117,9 +142,7 @@ async function noteDevices(prisma, accountId, users) {
   const now = Date.now()
   const seenNow = []
   for (const u of users) {
-    const entry = byUser.get(u.id)
-    if (!entry || now - entry.at > STALE_MS) continue
-    for (const v of entry.viewings) {
+    for (const v of freshEntries(u.id, now).flatMap((e) => e.viewings)) {
       if (v.device && (v.device.id || v.device.name)) seenNow.push({ user: u, device: v.device })
     }
   }

@@ -347,6 +347,19 @@ const nuvio = {
 
 // ---------------------------------------------------------------- Jellyfin
 
+// AIOStreams ignores a date on "mark played" but keeps one on a playback
+// stop - a dated stop at the very end is "finished then". AIOMetadata keeps
+// the date sent with "mark played" from 4.0 (older ones show today, and a
+// stop at the end stays a resume point there), so it is simply marked
+// played, dated - as is a real Jellyfin.
+async function markPlayedOn(provider, itemId, at, profile = null) {
+  if (provider.serverKind === 'aiostreams' && at && typeof provider.runtimeMs === 'function') {
+    const runtime = await provider.runtimeMs(itemId, profile).catch(() => 0)
+    if (runtime > 0) return provider.setPosition(itemId, runtime, profile, at)
+  }
+  return provider.setPlayedAt(itemId, at, profile)
+}
+
 const jellyfin = {
   async read(provider, profile) {
     const rows = await provider.watchState(profile || null)
@@ -402,19 +415,8 @@ const jellyfin = {
       // Remux: a title it hasn't saved yet (null on any other server).
       return typeof provider.openUnseenTitle === 'function' ? provider.openUnseenTitle(id, type) : null
     }
-    // AIOStreams ignores a date on "mark played" but keeps one on a playback
-    // stop - a dated stop at the very end is "finished then". AIOMetadata
-    // keeps no date either way (and a stop at the end stays a resume point
-    // there), so it is simply marked played.
     const aio = provider.serverKind === 'aiostreams' || provider.serverKind === 'aiometadata'
-    const datedStop = provider.serverKind === 'aiostreams'
-    const markPlayed = async (itemId, at) => {
-      if (datedStop && at && typeof provider.runtimeMs === 'function') {
-        const runtime = await provider.runtimeMs(itemId, profile).catch(() => 0)
-        if (runtime > 0) return provider.setPosition(itemId, runtime, profile, at)
-      }
-      return provider.setPlayedAt(itemId, at, profile)
-    }
+    const markPlayed = (itemId, at) => markPlayedOn(provider, itemId, at, profile)
     const wanted = new Map() // itemId -> position to resume at (0 = finished)
     await mapLimit(items, 4, async (item) => {
       const c = item.changes
@@ -487,4 +489,4 @@ const jellyfin = {
 
 const ADAPTERS = { stremio, nuvio, jellyfin }
 
-module.exports = { ADAPTERS, showVideos, nuvioId, forgetForTests: () => videoCache.clear() }
+module.exports = { ADAPTERS, showVideos, nuvioId, markPlayedOn, forgetForTests: () => videoCache.clear() }

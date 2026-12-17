@@ -333,6 +333,11 @@ export function SortableItem({ scope, itemKey, children }: { scope: SortScope; i
 export function usePageArrangement(pageId: string, keys: string[], opts: {
   defaultFolded?: string[];
   /**
+   * Keys drawn open on this visit whatever was saved, without saving it: a
+   * link that leads to a section (the Year in Review notice to Recap).
+   */
+  openNow?: string[];
+  /**
    * Keys that are in `keys` but have nothing to show right now (Now Playing
    * with nobody watching). They are left out of `shown` until the page is
    * being arranged, so they can still be moved, folded and hidden; the page
@@ -365,13 +370,15 @@ export function usePageArrangement(pageId: string, keys: string[], opts: {
   // Folded: what was folded, plus the page's own folded-by-default sections
   // unless they were opened.
   const defaultFoldedKey = (opts.defaultFolded || []).join(',');
+  const openNowKey = (opts.openNow || []).join(',');
   const folded = useMemo(() => {
     const set = new Set(page?.folded || []);
     const opened = new Set(page?.unfolded || []);
     for (const k of opts.defaultFolded || []) if (!opened.has(k)) set.add(k);
+    for (const k of opts.openNow || []) set.delete(k);
     return set;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, defaultFoldedKey]);
+  }, [page, defaultFoldedKey, openNowKey]);
 
   // Opening Arrange starts the provider's Undo history; closing it ends it.
   const startArranging = useCallback((on: boolean) => {

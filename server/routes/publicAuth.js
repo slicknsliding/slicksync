@@ -614,7 +614,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
   // SameSite=Lax, not Strict: the browser comes back from the identity
   // provider by a top-level redirect, which Strict would leave the cookie off.
   // Path '/' because the __Host- prefix used in production requires it.
-  const oidcStateCookieOptions = (extra) => ({ httpOnly: true, secure: isProdEnv(), sameSite: 'lax', path: '/', ...extra });
+  // Secure follows the request as well as NODE_ENV, like the session cookies.
+  const oidcStateCookieOptions = (req, extra) => ({ httpOnly: true, secure: isProdEnv() || req?.secure === true, sameSite: 'lax', path: '/', ...extra });
 
   // GET /oidc/start - real browser navigation (not fetch/JSON): redirects
   // straight to the provider's own login page.
@@ -626,11 +627,11 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       // The callback only accepts a return that carries this same value. Without
       // it, anyone holding a finished (code, state) pair could send it to
       // someone else's browser and sign them in to the sender's account.
-      res.cookie(cookieName(OIDC_STATE_COOKIE), state, oidcStateCookieOptions({ maxAge: oidc.PENDING_TTL_MS }));
+      res.cookie(cookieName(OIDC_STATE_COOKIE), state, oidcStateCookieOptions(req, { maxAge: oidc.PENDING_TTL_MS }));
       // Where to land after signing in: an address inside the admin side only.
       const next = safeNextPath(req.query && req.query.next, 'admin');
-      if (next) res.cookie(cookieName(OIDC_NEXT_COOKIE), next, oidcStateCookieOptions({ maxAge: oidc.PENDING_TTL_MS }));
-      else res.cookie(cookieName(OIDC_NEXT_COOKIE), '', oidcStateCookieOptions({ expires: new Date(0) }));
+      if (next) res.cookie(cookieName(OIDC_NEXT_COOKIE), next, oidcStateCookieOptions(req, { maxAge: oidc.PENDING_TTL_MS }));
+      else res.cookie(cookieName(OIDC_NEXT_COOKIE), '', oidcStateCookieOptions(req, { expires: new Date(0) }));
       return res.redirect(authorizationUrl);
     } catch (error) {
       console.error('OIDC start error:', error);
@@ -660,7 +661,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       const bound = parseCookies ? parseCookies(req)[cookieName(OIDC_STATE_COOKIE)] : undefined;
       const cookieBound = typeof bound === 'string' && bound !== '';
       const sameBrowser = typeof state === 'string' && state !== '' && (cookieBound ? safeEqual(bound, state) : INSTANCE_TYPE !== 'public');
-      const clearStateCookie = () => res.cookie(cookieName(OIDC_STATE_COOKIE), '', oidcStateCookieOptions({ expires: new Date(0) }));
+      const clearStateCookie = () => res.cookie(cookieName(OIDC_STATE_COOKIE), '', oidcStateCookieOptions(req, { expires: new Date(0) }));
 
       if (providerError) {
         if (sameBrowser) clearStateCookie();
@@ -674,7 +675,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       clearStateCookie();
       // Read once, checked again (a cookie is the browser's to set), then dropped.
       const next = safeNextPath(parseCookies ? parseCookies(req)[cookieName(OIDC_NEXT_COOKIE)] : undefined, 'admin');
-      res.cookie(cookieName(OIDC_NEXT_COOKIE), '', oidcStateCookieOptions({ expires: new Date(0) }));
+      res.cookie(cookieName(OIDC_NEXT_COOKIE), '', oidcStateCookieOptions(req, { expires: new Date(0) }));
 
       const { sub, email, name, emailVerified } = await oidc.handleCallback(code, state);
       let account;
@@ -2495,6 +2496,11 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
         const jellyfinProofs = INSTANCE_TYPE === 'public'
           ? await require('../utils/jellyfinConnect').proveImportedSignIns(users)
           : null;
+        // The same for a Nuvio account id: kept only once Nuvio says the
+        // file's token is that account's (providers/nuvioAuth.js).
+        const nuvioProofs = INSTANCE_TYPE === 'public'
+          ? await require('../providers/nuvioAuth').proveImportedNuvio(users, await require('../providers/supabase').resolveServerConfigForAccount(prisma, accountId))
+          : null;
 
         for (const userData of users) {
           const provenUrl = jellyfinProofs ? (jellyfinProofs.personUrl.get(userData) || null) : null;
@@ -2564,10 +2570,13 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
             data: {
               ...userFields,
               ...(jellyfinProofs ? { jellyfinServerUrl: provenUrl, ...(provenUrl ? {} : { jellyfinServerId: null, jellyfinUserId: null }) } : {}),
+              ...(nuvioProofs && nuvioProofs.has(userData) && !nuvioProofs.get(userData) ? { nuvioUserId: null } : {}),
               ...(keepId ? { id: keepId } : {}),
               accountId,
               stremioAuthKey: stremioAuthKey ? encrypt(stremioAuthKey, req) : null,
-              nuvioRefreshToken: nuvioRefreshToken ? encrypt(nuvioRefreshToken, req) : null,
+              nuvioRefreshToken: nuvioProofs && nuvioProofs.has(userData)
+                ? (nuvioProofs.get(userData) ? encrypt(nuvioProofs.get(userData), req) : null)
+                : (nuvioRefreshToken ? encrypt(nuvioRefreshToken, req) : null),
               jellyfinToken: jellyfinToken && (!jellyfinProofs || provenUrl) ? encrypt(jellyfinToken, req) : null,
               aioConfigPassword: aioConfigPassword ? encrypt(aioConfigPassword, req) : null,
               simklAccessToken: simklAccessToken ? encrypt(simklAccessToken, req) : null,

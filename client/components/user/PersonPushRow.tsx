@@ -17,6 +17,41 @@ import { urlBase64ToUint8Array } from '@/components/ui/PushNotificationToggle';
 import { PersonPushDevices, nameOf } from '@/components/user/PersonPushDevices';
 import { PushBlockedLine, PushTestButton, PushTestLines, usePushTest } from '@/components/ui/PushTestLines';
 
+/** Fired when this device's notifications are turned on from somewhere else on the page. */
+const CHANGED = 'slicksync:person-push-changed';
+
+/**
+ * Whether this device already gets their notifications (permission granted
+ * and registered with the server).
+ */
+export async function personPushIsOn(userId: string, authKey: string): Promise<boolean> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = await reg?.pushManager.getSubscription();
+  if (!sub) return false;
+  const status = await userPush.status(userId, authKey, sub.endpoint);
+  return status.subscribed;
+}
+
+/**
+ * Turns their notifications on for this device: asks the browser for
+ * permission and registers the device. Throws a message fit for a toast.
+ */
+export async function turnOnPersonPush(userId: string, authKey: string): Promise<void> {
+  const status = await userPush.status(userId, authKey);
+  if (!status.enabled || !status.publicKey) throw new Error('Notifications aren’t available on this server');
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') throw Object.assign(new Error('Notifications are blocked for this site in your browser'), { blocked: permission === 'denied' });
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription())
+    || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(status.publicKey) });
+  await userPush.subscribe(userId, authKey, sub.toJSON());
+  setPushHint({ kind: 'person', publicKey: status.publicKey, userId, authKey });
+  window.dispatchEvent(new Event(CHANGED));
+}
+
 export function PersonPushRow({ userId, authKey }: { userId: string | null; authKey: string | null }) {
   const [supported, setSupported] = useState<boolean | null>(null);
   const [available, setAvailable] = useState<boolean | null>(null);
@@ -52,25 +87,24 @@ export function PersonPushRow({ userId, authKey }: { userId: string | null; auth
     })();
   }, [userId, authKey, statusVersion]);
 
+  // Turned on from the "New episodes" row: show it here too.
+  useEffect(() => {
+    const changed = () => { setStatusVersion((v) => v + 1); setDevicesVersion((v) => v + 1); };
+    window.addEventListener(CHANGED, changed);
+    return () => window.removeEventListener(CHANGED, changed);
+  }, []);
+
   const turnOn = async () => {
     if (!userId || !authKey) return;
     setBusy(true);
     try {
-      const status = await userPush.status(userId, authKey);
-      if (!status.enabled || !status.publicKey) throw new Error('Notifications aren’t available on this server');
-      const permission = await Notification.requestPermission();
-      setBlocked(permission === 'denied');
-      if (permission !== 'granted') throw new Error('Notifications are blocked for this site in your browser');
-      const reg = await navigator.serviceWorker.register('/sw.js');
-      await navigator.serviceWorker.ready;
-      const sub = (await reg.pushManager.getSubscription())
-        || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(status.publicKey) });
-      await userPush.subscribe(userId, authKey, sub.toJSON());
-      setPushHint({ kind: 'person', publicKey: status.publicKey, userId, authKey });
+      await turnOnPersonPush(userId, authKey);
+      setBlocked(false);
       setOn(true);
       setDevicesVersion((v) => v + 1);
       toast.success('Notifications are on for this device');
     } catch (e) {
+      if ((e as { blocked?: boolean })?.blocked) setBlocked(true);
       toast.error((e as Error)?.message || 'Could not turn notifications on');
     } finally {
       setBusy(false);

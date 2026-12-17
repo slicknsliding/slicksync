@@ -25,6 +25,9 @@ import { useIsTV } from '@/lib/hooks/useIsTV';
 import { useLongPress } from '@/lib/hooks/useLongPress';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
+import { useTVSelectionBar } from '@/components/tv/useTVSelectionBar';
+import { useBottomBarUp } from '@/lib/pageHeader';
+import { useIsMobile } from '@/lib/hooks/useIsMobile';
 import { TVLink } from '@/components/tv/TVLink';
 import { useSortableDragState } from '@/components/ui/DragSortable';
 import { SortableContext, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -394,6 +397,13 @@ export default function GroupsPage() {
   }, [isTV, groupsDisplay]);
 
   const hasSelection = selectedIds.size > 0;
+  // TV: Down from the last row moves the remote into the selection bar.
+  const selectionBar = useRef<HTMLDivElement>(null);
+  useTVSelectionBar(hasSelection, selectionBar);
+  // Phones and tablets: while anything is picked, the round + and the account
+  // picture step aside so neither sits on the selection bar.
+  const plusShown = useIsMobile(1024);
+  useBottomBarUp(hasSelection && plusShown);
 
   // Sync All counts as it goes.
   const [syncAllAt, setSyncAllAt] = useState<{ done: number; total: number; worked: number } | null>(null);
@@ -774,7 +784,7 @@ export default function GroupsPage() {
             exit={{ opacity: 0, y: 100 }}
             className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50"
           >
-            <div className="flex items-center gap-4 px-6 py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl">
+            <div ref={selectionBar} className="flex items-center gap-4 px-6 py-4 rounded-2xl shadow-2xl bg-surface border border-default backdrop-blur-xl">
               <div className="flex items-center gap-2 pr-4 border-r border-default">
                 <div className="w-8 h-8 rounded-lg bg-primary-muted flex items-center justify-center">
                   <span className="text-sm font-bold text-primary">{selectedIds.size}</span>
@@ -839,7 +849,9 @@ export default function GroupsPage() {
       {/* Floating Add Button - Mobile Only */}
       <button
         onClick={() => setIsCreateModalOpen(true)}
-        className="lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill"
+        className={`lg:hidden fixed bottom-4 right-4 z-50 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-surface border border-default nav-item-hover-pill transition-[opacity,transform] duration-200 ${hasSelection ? 'opacity-0 translate-y-3 pointer-events-none' : ''}`}
+        tabIndex={hasSelection ? -1 : undefined}
+        aria-hidden={hasSelection || undefined}
         style={{ boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1)' }}
       >
         <PlusIcon className="w-6 h-6" />

@@ -90,10 +90,22 @@ module.exports = ({ prisma, getAccountId }) => {
   router.patch('/:id', async (req, res) => {
     try {
       const b = req.body || {};
-      const server = await servers.updateServer(prisma, accountOf(req), String(req.params.id), { name: b.name, groupIds: b.groupIds });
-      res.json({ id: server.id, name: server.name, groupIds: server.groupIds });
+      const server = await servers.updateServer(prisma, accountOf(req), String(req.params.id), { name: b.name, groupIds: b.groupIds, libraries: b.libraries, alsoExisting: b.alsoExisting });
+      // A new choice of libraries reaches the accounts straight away; a server that can't be reached catches up on the next pass.
+      let changes = [];
+      if (b.libraries !== undefined || b.alsoExisting !== undefined) changes = await servers.syncServer(prisma, accountOf(req), server.id, { add: false }).catch(() => []);
+      res.json({ id: server.id, name: server.name, groupIds: server.groupIds, changes });
     } catch (error) {
       sendError(res, error, 'Could not change the server');
+    }
+  });
+
+  // The server's libraries as it lists them now, for a group's picker.
+  router.get('/:id/libraries', async (req, res) => {
+    try {
+      res.json({ libraries: await servers.serverLibraries(prisma, accountOf(req), String(req.params.id)) });
+    } catch (error) {
+      sendError(res, error, 'Could not read the libraries from the server');
     }
   });
 

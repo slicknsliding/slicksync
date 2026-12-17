@@ -77,6 +77,8 @@ export type NuvioV2Props = {
   onFolderDragEnd: (collectionId: string) => (event: DragEndEvent) => void;
   /** The home-row editor, drawn by the page, shown instead of the collections while editing rows. */
   editor: ReactNode;
+  /** The account-wide "put wiped collections back" switch, drawn by the page under the account picker. */
+  autoPutBack?: ReactNode;
 };
 
 const TILE = 'flex items-center gap-3 min-w-0 rounded-2xl border border-[var(--color-surface-border)] bg-[var(--color-surface)] p-2.5';
@@ -398,6 +400,7 @@ export function NuvioCollectionsV2(p: NuvioV2Props) {
             </V2Tiles>
           )}
         </section>
+        {p.autoPutBack}
       </>
     );
   }
@@ -406,6 +409,7 @@ export function NuvioCollectionsV2(p: NuvioV2Props) {
     <>
       {head}
       <div className="mb-5"><AccountPill p={p} /></div>
+      {!hasProfile && <div className="-mt-1 mb-5">{p.autoPutBack}</div>}
       {hasProfile && p.editor}
       {hasProfile && !p.editor && (
         p.collectionsLoading ? (

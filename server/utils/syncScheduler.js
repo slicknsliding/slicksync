@@ -157,7 +157,14 @@ function scheduleSyncs(frequency, prisma, getAccountId, scopedWhere, decrypt, re
             } else {
               intervalMs = MINUTE_MS
             }
-            firstRunAt = (lastRunAt && lastRunAt > now) ? lastRunAt : (now + intervalMs)
+            // Keep the account's place: a re-seed happens whenever any
+            // account saves its sync settings, and starting everyone a full
+            // interval from now let one account push every other one's sync
+            // back again and again. Only an account already overdue (or never
+            // run) waits a full interval, as on boot.
+            const lastRun = Math.max(lastRunAt || 0, lastRunAtByAccount.get(String(acc.id)) || 0)
+            const due = lastRun ? lastRun + intervalMs : 0
+            firstRunAt = due > now ? due : now + intervalMs
           } else {
             intervalMs = Number(freqDays) * DAY_MS
             // First run at next midnight from now (ignore lastRunAt for first schedule)

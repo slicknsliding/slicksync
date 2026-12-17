@@ -422,3 +422,103 @@ test('processLibraryItem: a Nuvio skip before the first save of a sitting counts
   const activity = prisma.calls.transactions[0].find((o) => o.__op === 'watchActivity.create')
   assert.ok(activity.args.data.watchTimeSeconds >= 120 && activity.args.data.watchTimeSeconds <= 122, String(activity.args.data.watchTimeSeconds))
 })
+
+// --- a finished film started over ---------------------------------------------
+//
+// Real case, Dec 13 2026 (AIOStreams): a 74-minute film finished the evening
+// before, then rewatched from the start to 68 minutes - 22 seconds were
+// recorded for the day, the part past where the first viewing had reached.
+// A position provider's figure is where playback stands, so the rewatch is
+// counted from its own furthest point once detectMovieRewatch has armed it.
+
+const REWATCH_FILM = 'tt3700001'
+function rewatchPrisma({ latest, maxSeenMs, row }) {
+  const prisma = makeMockPrisma({ latestSnapshotForToday: latest, previousSnapshot: null, mostRecentActivity: null })
+  prisma.watchSnapshot.findMany = async () => [{ overallTimeWatched: String(maxSeenMs), timeWatched: null }]
+  prisma.rewatchWrites = []
+  prisma.movieWatchHistory = {
+    findUnique: async () => (row ? { ...row } : null),
+    findFirst: async () => (row ? { ...row } : null),
+    update: async ({ data }) => {
+      if ('rewatchArmed' in data || 'rewatchReachedMs' in data || 'rewatchCount' in data) prisma.rewatchWrites.push(data)
+      return row
+    },
+    upsert: async () => row,
+    create: async () => row,
+  }
+  return prisma
+}
+function rewatchFilm({ positionMs, lastWatched, provider = 'jellyfin' }) {
+  return {
+    _id: REWATCH_FILM,
+    type: 'movie',
+    name: 'Rewatched Film',
+    poster: 'https://posters.example.com/film.jpg',
+    state: {
+      overallTimeWatched: String(positionMs), timeOffset: String(positionMs), timeWatched: 0, duration: String(74 * 60000), lastWatched,
+      ...(provider === 'jellyfin' ? { wallClockCapped: true } : { savedAtStops: true }),
+    },
+  }
+}
+const recorded = (prisma) => {
+  const op = (prisma.calls.transactions[0] || []).find((o) => o.__op === 'watchActivity.create')
+  return op ? op.args.data.watchTimeSeconds : 0
+}
+
+for (const provider of ['jellyfin', 'nuvio']) {
+  test(`processLibraryItem: a ${provider} rewatch counts from its own furthest point, not the first viewing's`, async () => {
+    const now = Date.now()
+    const latest = { overallTimeWatched: String(68 * 60000), timeOffset: '1000000', lastWatched: new Date(now - 60 * 1000) }
+    const prisma = rewatchPrisma({ latest, maxSeenMs: 68 * 60000, row: { completed: true, rewatchArmed: true, rewatchReachedMs: 1000000 } })
+    await processLibraryItem(prisma, 'acct-1', 'user-1', rewatchFilm({ positionMs: 1060000, lastWatched: new Date(now).toISOString(), provider }), new Date(now))
+    assert.equal(recorded(prisma), 60)
+    assert.deepEqual(prisma.rewatchWrites, [{ rewatchReachedMs: 1060000 }], 'the rewatch\'s furthest point moves on')
+  })
+}
+
+test('processLibraryItem: going back during a rewatch does not count the same ground twice', async () => {
+  const now = Date.now()
+  const latest = { overallTimeWatched: String(68 * 60000), timeOffset: '1000000', lastWatched: new Date(now - 60 * 1000) }
+  const prisma = rewatchPrisma({ latest, maxSeenMs: 68 * 60000, row: { completed: true, rewatchArmed: true, rewatchReachedMs: 1000000 } })
+  await processLibraryItem(prisma, 'acct-1', 'user-1', rewatchFilm({ positionMs: 940000, lastWatched: new Date(now).toISOString() }), new Date(now))
+  assert.equal(recorded(prisma), 0)
+  assert.deepEqual(prisma.rewatchWrites, [])
+})
+
+test('processLibraryItem: during a rewatch a move with no newer save behind it counts nothing', async () => {
+  // A stale spot from another device bouncing back: the position climbs, but
+  // the save is no later than the last one.
+  const now = Date.now()
+  for (const provider of ['jellyfin', 'nuvio']) {
+    const latest = { overallTimeWatched: String(68 * 60000), timeOffset: '300000', lastWatched: new Date(now) }
+    const prisma = rewatchPrisma({ latest, maxSeenMs: 68 * 60000, row: { completed: true, rewatchArmed: true, rewatchReachedMs: 300000 } })
+    await processLibraryItem(prisma, 'acct-1', 'user-1', rewatchFilm({ positionMs: 60 * 60000, lastWatched: new Date(now - 10 * 1000).toISOString(), provider }), new Date(now))
+    assert.equal(recorded(prisma), 0, provider)
+  }
+})
+
+test('processLibraryItem: a finished film not started over still counts only past its furthest point', async () => {
+  const now = Date.now()
+  const latest = { overallTimeWatched: String(68 * 60000), timeOffset: '1000000', lastWatched: new Date(now - 60 * 1000) }
+  const prisma = rewatchPrisma({ latest, maxSeenMs: 68 * 60000, row: { completed: true, rewatchArmed: false, rewatchReachedMs: null } })
+  await processLibraryItem(prisma, 'acct-1', 'user-1', rewatchFilm({ positionMs: 1060000, lastWatched: new Date(now).toISOString() }), new Date(now))
+  assert.equal(recorded(prisma), 0)
+})
+
+test('processLibraryItem: starting a finished film over marks where the rewatch begins; finishing it clears that', async () => {
+  const now = Date.now()
+  const start = rewatchPrisma({
+    latest: { overallTimeWatched: String(68 * 60000), timeOffset: String(74 * 60000), lastWatched: new Date(now - 60 * 1000) },
+    maxSeenMs: 68 * 60000, row: { completed: true, rewatchArmed: false, rewatchReachedMs: null },
+  })
+  await processLibraryItem(start, 'acct-1', 'user-1', rewatchFilm({ positionMs: 385000, lastWatched: new Date(now).toISOString() }), new Date(now))
+  assert.deepEqual(start.rewatchWrites, [{ rewatchArmed: true, rewatchReachedMs: 385000 }])
+
+  const end = rewatchPrisma({
+    latest: { overallTimeWatched: String(68 * 60000), timeOffset: String(68 * 60000), lastWatched: new Date(now - 60 * 1000) },
+    maxSeenMs: 68 * 60000, row: { completed: true, rewatchArmed: true, rewatchReachedMs: 68 * 60000 },
+  })
+  await processLibraryItem(end, 'acct-1', 'user-1', rewatchFilm({ positionMs: 69 * 60000, lastWatched: new Date(now).toISOString() }), new Date(now))
+  assert.equal(recorded(end), 60, 'the minute that finished it counts')
+  assert.deepEqual(end.rewatchWrites, [{ rewatchArmed: false, rewatchCount: { increment: 1 }, rewatchReachedMs: null }])
+})

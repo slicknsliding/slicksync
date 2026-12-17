@@ -32,6 +32,9 @@ import { useCwFirst, useOutNow, useCwProgress, useCwTime, useCwWho, useFoldArrow
 import { useDefaultViewMode } from '@/lib/viewMode';
 import { MeSettingsV2, SETTINGS_SECTIONS } from '@/components/v2/MeSettingsV2';
 import { FollowCatalogsSetting } from '@/components/user/FollowCatalogsSetting';
+import { HideWatchedSetting } from '@/components/user/HideWatchedSetting';
+import { ScrobbleStatus } from '@/components/user/ScrobbleStatus';
+import { EpisodePushSetting } from '@/components/user/EpisodePushSetting';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 
@@ -516,7 +519,7 @@ export default function UserSettingsPage() {
           groupName={userInfo?.groupName}
           memberSince={formatDate(userInfo?.createdAt)}
           expires={userInfo?.expiresAt ? formatDate(userInfo.expiresAt) : null}
-          followCatalogs={<FollowCatalogsSetting userId={userId} authKey={authKey} variant="v2" />}
+          followCatalogs={<><FollowCatalogsSetting userId={userId} authKey={authKey} variant="v2" /><HideWatchedSetting userId={userId} authKey={authKey} variant="v2" /></>}
           themeName={(themeMeta as Record<string, { name: string }>)[themeId]?.name || 'Custom'}
           themeGrid={(
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -530,6 +533,7 @@ export default function UserSettingsPage() {
           exportData={{ busy: isExportingMyData, run: handleExportMyData }}
           historyImport={userId && authKey ? <HistoryImportTile userId={userId} authKey={authKey} /> : null}
           pushRow={<PersonPushRow userId={userId} authKey={authKey} />}
+          episodePush={<EpisodePushSetting userId={userId} authKey={authKey} variant="v2" />}
           watchNotify={{ loaded: notifyOnWatchLoaded, on: notifyOnWatch, busy: isSavingNotifyOnWatch, toggle: handleToggleNotifyOnWatch }}
           webhook={{ url: discordWebhookUrl, setUrl: setDiscordWebhookUrl, save: handleSaveWebhook, test: handleTestWebhook, testing: isTestingWebhook }}
           apiKey={{
@@ -542,6 +546,7 @@ export default function UserSettingsPage() {
             generating: isGeneratingKey,
             scrobbleUrl: `${API_BASE}/scrobble`,
           }}
+          scrobbleStatus={<ScrobbleStatus userId={userId} authKey={authKey} className="mt-2" />}
           onDelete={() => setIsDeleteModalOpen(true)}
         />
         {deleteModal}
@@ -623,6 +628,7 @@ export default function UserSettingsPage() {
               )}
             </div>
             <FollowCatalogsSetting userId={userId} authKey={authKey} variant="classic" wrap={tv} />
+            <HideWatchedSetting userId={userId} authKey={authKey} variant="classic" wrap={tv} />
           </div>
         </motion.div>
 
@@ -1086,6 +1092,9 @@ export default function UserSettingsPage() {
               </div>
             )}
 
+            {/* New episodes: their own push, off by default. */}
+            <EpisodePushSetting userId={userId} authKey={authKey} variant="classic" wrap={tv} />
+
             <label className="block text-sm font-medium mb-2" style={{ color: 'var(--color-text)' }}>
               Personal Discord Webhook (optional)
             </label>
@@ -1248,6 +1257,7 @@ export default function UserSettingsPage() {
                 <code className="px-1 py-0.5 rounded" style={{ background: 'var(--color-surface-elevated)' }}>{API_BASE}/scrobble</code>
                 {' '}using this same API key as the token.
               </p>
+              <ScrobbleStatus userId={userId} authKey={authKey} className="mt-2" />
             </div>
           </div>
         </motion.div>

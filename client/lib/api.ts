@@ -11,6 +11,9 @@ import { loginUrlFor } from './safeNextPath';
 /** One of a person's SlickTrax rows - see server/routes/traxAddon.js orderedTraxRows. */
 export interface TraxRow { key: string; name: string; hidden: boolean }
 
+/** What Remove from Activity did in an app (server/utils/removeViewingApps.js). */
+export interface RemoveViewingAppResult { key: string; name: string; outcome: 'removed' | 'unwatched' | 'none' | 'locked' | 'unavailable' | 'failed'; message?: string }
+
 /** Where "finished" starts and when a started show counts as unfinished. */
 export interface WatchTrackingSettings {
   finishedPercent: number;
@@ -282,6 +285,18 @@ class ApiClient {
   }
 
   constructor() {
+    // A browser signed in before the session moved to cookies only still
+    // holds the 30-day admin key twice: under the "signed in here" note (only
+    // its presence is read) and as slicksync_token. Both go: the sign-in that
+    // stored them also set sfm_at (same 30 days) and sfm_rt (a year), which
+    // carry the session.
+    if (typeof window !== 'undefined') {
+      try {
+        const note = localStorage.getItem('slicksync-admin-token');
+        if (note && note !== '1') localStorage.setItem('slicksync-admin-token', '1');
+        localStorage.removeItem('slicksync_token');
+      } catch {}
+    }
     // Snapshot the last-known store whenever the tab goes to the
     // background - covers both plain navigation away and the PWA being
     // swiped closed, without paying a localStorage write per request.
@@ -538,7 +553,9 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ uuid: username, password }), // Backend expects 'uuid' for public login
     });
-    this.setToken(data.token);
+    // The session rides in the httpOnly cookies the answer set; a copy kept in
+    // storage would outrank them and be readable by any script on the page.
+    this.clearToken();
     return data;
   }
 
@@ -554,7 +571,8 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ uuid, password }),
     });
-    this.setToken(data.token);
+    // As in login: the cookies carry the session.
+    this.clearToken();
     return data;
   }
 
@@ -563,9 +581,8 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ authKey }),
     });
-    if (data.token) {
-      this.setToken(data.token);
-    }
+    // As in login: the cookies the answer set carry the session.
+    this.clearToken();
     return data;
   }
 
@@ -590,9 +607,8 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify(params),
     });
-    if (data.token) {
-      this.setToken(data.token);
-    }
+    // As in login: the cookies the answer set carry the session.
+    this.clearToken();
     return data;
   }
 
@@ -917,6 +933,17 @@ class ApiClient {
     return this.fetch<{ alarms: Array<{ kind: 'collections' | 'layout'; userId: string; username: string | null; profileId: number; currentCount: number; lastGoodCount: number | null; lastGoodAt: string | null; detectedAt: string; preview: string[]; previewTotal: number }> }>(
       '/users/collections-guard/alarms'
     );
+  }
+
+  /** The account-wide "put wiped collections back by themselves" switch. */
+  async getCollectionsAutoRestore() {
+    return this.fetch<{ autoRestore: boolean }>('/users/collections-guard/settings');
+  }
+
+  async setCollectionsAutoRestore(autoRestore: boolean) {
+    return this.fetch<{ autoRestore: boolean }>('/users/collections-guard/settings', {
+      method: 'PUT', body: JSON.stringify({ autoRestore }),
+    });
   }
 
   async restoreCollectionsSnapshot(userId: string, profileId: number, kind: 'collections' | 'layout' = 'collections') {
@@ -1501,6 +1528,7 @@ class ApiClient {
     // Backend treats null/undefined as unlimited (0)
     const payload: any = {
       name: data.name || null,
+      welcomeLine: data.welcomeLine || null,
       groupName: data.groupName || null,
       // Explicitly send null for unlimited (backend treats null as 0 = unlimited)
       maxUses: data.maxUses ?? null,
@@ -1523,6 +1551,7 @@ class ApiClient {
     // Use null instead of undefined so JSON.stringify includes the key
     const payload: any = {};
     if (data.name !== undefined) payload.name = data.name || null;
+    if (data.welcomeLine !== undefined) payload.welcomeLine = data.welcomeLine || null;
     if (data.groupName !== undefined) payload.groupName = data.groupName || null;
     // Explicitly send null for unlimited (backend treats null as 0 = unlimited)
     if (data.maxUses !== undefined) payload.maxUses = data.maxUses ?? null;
@@ -1927,6 +1956,12 @@ class ApiClient {
     return this.fetch<StoredNotification[]>(`/users/notifications?days=${days}`);
   }
 
+  // Runs a bell row's own fix (Sync again, Check again, Retry). The server
+  // works out the fix from the stored row; the row is gone when it worked.
+  async runNotificationFix(id: string) {
+    return this.fetch<{ ok: boolean; line: string }>(`/users/notifications/${encodeURIComponent(id)}/fix`, { method: 'POST' });
+  }
+
   // Mark notifications read - specific ids, or all when omitted.
   async markNotificationsRead(ids?: string[]) {
     return this.fetch('/users/notifications/mark-read', {
@@ -2088,7 +2123,7 @@ class ApiClient {
 
   /** `days` (0 = no end date) is for a person whose membership ended. */
   async restoreFromTrash(trashId: string, options?: { days: number }) {
-    return this.fetch<{ kind: string; label: string; expiresAt?: string | null }>(`/settings/trash/${encodeURIComponent(trashId)}/restore`, {
+    return this.fetch<{ kind: string; label: string; expiresAt?: string | null; inApps?: number }>(`/settings/trash/${encodeURIComponent(trashId)}/restore`, {
       method: 'POST',
       ...(options ? { body: JSON.stringify(options) } : {}),
     });
@@ -2641,6 +2676,15 @@ class ApiClient {
     return this.fetch<{ on: boolean }>(`/users/${encodeURIComponent(userId)}/trax-follow-catalogs`, { method: 'PUT', body: JSON.stringify({ on }) });
   }
 
+  /** "Leave out what they've watched" on their SlickTrax Watchlist row. */
+  async getTraxHideWatched(userId: string) {
+    return this.fetch<{ on: boolean }>(`/users/${encodeURIComponent(userId)}/trax-hide-watched`);
+  }
+
+  async setTraxHideWatched(userId: string, on: boolean) {
+    return this.fetch<{ on: boolean }>(`/users/${encodeURIComponent(userId)}/trax-hide-watched`, { method: 'PUT', body: JSON.stringify({ on }) });
+  }
+
   async getAioRotateKeys(userId: string) {
     return this.fetch<{ available: boolean; canWrite?: boolean; enabled?: boolean }>(`/jellyfin/users/${encodeURIComponent(userId)}/aio-rotate-keys`);
   }
@@ -2729,8 +2773,20 @@ class ApiClient {
 
   // "Remove from Activity": one viewing (person, title or episode, one day)
   // out of the page and their watch time and history; Undo via the Trash.
-  async removeActivityViewing(userId: string, body: { itemId: string; videoId?: string | null; day: string; from: string; to: string }) {
-    return this.fetch<{ trashId: string; label: string; removed: { history: number; watchTimeSeconds: number; sessions: number } }>(`/users/${encodeURIComponent(userId)}/activity/remove`, { method: 'POST', body: JSON.stringify(body) });
+  // `apps`: also out of their history in these (keys from the GET below).
+  async removeActivityViewing(userId: string, body: { itemId: string; videoId?: string | null; day: string; from: string; to: string; apps?: string[] }) {
+    return this.fetch<{ trashId: string; label: string; removed: { history: number; watchTimeSeconds: number; sessions: number }; apps?: RemoveViewingAppResult[] }>(`/users/${encodeURIComponent(userId)}/activity/remove`, { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  // The apps Remove from Activity can also take this person's viewing out of.
+  async getRemoveViewingApps(userId: string) {
+    return this.fetch<{ apps: { key: string; name: string }[] }>(`/users/${encodeURIComponent(userId)}/activity/remove/apps`);
+  }
+
+  // Another day they watched it (YYYY-MM-DD), which marking it unwatched in an app takes too.
+  async getRemoveViewingOtherDay(userId: string, viewing: { itemId: string; videoId: string | null; day: string }) {
+    const q = new URLSearchParams({ itemId: viewing.itemId, day: viewing.day, ...(viewing.videoId ? { videoId: viewing.videoId } : {}) });
+    return this.fetch<{ day: string | null }>(`/users/${encodeURIComponent(userId)}/activity/remove/other-day?${q}`);
   }
 
   // Who has Keep in step on (the AIOSync card on Tasks).
@@ -2772,7 +2828,7 @@ class ApiClient {
     return this.fetch<AioHistory>(`/jellyfin/users/${encodeURIComponent(userId)}/aio-history`);
   }
 
-  async restoreAioVersion(userId: string, snapshotId: string, keep: { services: boolean; users: boolean; apiKeys: boolean }) {
+  async restoreAioVersion(userId: string, snapshotId: string, keep: { services: boolean; users: boolean; apiKeys: boolean; signins?: boolean }) {
     return this.fetch<AioHistory>(`/jellyfin/users/${encodeURIComponent(userId)}/aio-history/${encodeURIComponent(snapshotId)}/restore`, { method: 'POST', body: JSON.stringify({ keep }) });
   }
 
@@ -2910,8 +2966,14 @@ class ApiClient {
     });
   }
 
-  async updateHouseholdServer(id: string, data: { name?: string; groupIds?: string[] }) {
-    return this.fetch<{ id: string; name: string; groupIds: string[] }>(`/jellyfin/household-servers/${encodeURIComponent(id)}`, {
+  /** The libraries the server has right now. */
+  async householdServerLibraries(id: string) {
+    return this.fetch<{ libraries: { id: string; name: string }[] }>(`/jellyfin/household-servers/${encodeURIComponent(id)}/libraries`);
+  }
+
+  /** `libraries`: a pick per group; a group left out (or null) sees all of them. */
+  async updateHouseholdServer(id: string, data: { name?: string; groupIds?: string[]; libraries?: Record<string, string[] | null>; alsoExisting?: boolean }) {
+    return this.fetch<{ id: string; name: string; groupIds: string[]; changes?: HouseholdServerChange[] }>(`/jellyfin/household-servers/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
@@ -3449,6 +3511,30 @@ class ApiClient {
     });
   }
 
+  /** "Already finished" on a card: that episode (or the movie, with no episode) counts as watched for them, in SlickSync only. */
+  async markContinueWatchingFinished(userId: string, showId: string, episode?: { season: number; episode: number } | null) {
+    return this.fetch<{ success: boolean; previousAt: string | null }>('/users/continue-watching/finished', {
+      method: 'POST',
+      body: JSON.stringify({ userId, showId, ...(episode ? { season: episode.season, episode: episode.episode } : {}) }),
+    });
+  }
+
+  /** Undo for markContinueWatchingFinished: puts back the earlier mark on it (previousAt) or takes the mark away. */
+  async undoContinueWatchingFinished(userId: string, showId: string, episode: { season: number; episode: number } | null, previousAt: string | null) {
+    return this.fetch<{ success: boolean }>('/users/continue-watching/finished', {
+      method: 'POST',
+      body: JSON.stringify({ userId, showId, ...(episode ? { season: episode.season, episode: episode.episode } : {}), undo: true, previousAt }),
+    });
+  }
+
+  /** The household marks episodes of a show watched or not watched (details window); history is kept. */
+  async markEpisodesWatched(itemId: string, episodes: Array<{ season: number; episode: number }>, watched: boolean) {
+    return this.fetch<{ success: boolean; marked: number }>('/users/media-episodes/mark', {
+      method: 'POST',
+      body: JSON.stringify({ itemId, episodes, watched }),
+    });
+  }
+
   async getThemePref() {
     // A preference, not a page's data - and the theme provider asks for it on
     // every page, signed in or not. Without a session the answer is 401 and
@@ -3730,6 +3816,11 @@ class ApiClient {
     return this.fetch<HealthStatus>('/health');
   }
 
+  // Metrics > Health, "Screen crashes": pages that broke, newest first.
+  async getScreenCrashes() {
+    return this.fetch<{ crashes: ScreenCrash[] }>('/health/crashes');
+  }
+
   // Hides a known, accepted failure from the Health page's Attention list
   // and its notifications - for something like an indexer that blocks this
   // server's IP, where the admin doesn't want repeated pinging about it.
@@ -3820,10 +3911,23 @@ class ApiClient {
       return { items: [], hasRealSignal: false };
     }
   }
-  async markNotInterested(itemId: string, itemType: 'movie' | 'series') {
+  async markNotInterested(itemId: string, itemType: 'movie' | 'series', itemName?: string, poster?: string | null) {
     return this.fetch<{ success: boolean }>('/discover/not-interested', {
       method: 'POST',
-      body: JSON.stringify({ itemId, itemType }),
+      body: JSON.stringify({ itemId, itemType, itemName, poster: poster || undefined }),
+    });
+  }
+
+  // What the household hid from suggestions (For you's "Hidden from suggestions").
+  async getNotInterested() {
+    return this.fetch<{ items: HiddenSuggestion[] }>('/discover/not-interested');
+  }
+
+  // Undo / Bring back: the title can be suggested again, for everyone here.
+  async unmarkNotInterested(itemId: string) {
+    return this.fetch<{ success: boolean; removed: boolean }>('/discover/not-interested/remove', {
+      method: 'POST',
+      body: JSON.stringify({ itemId }),
     });
   }
 
@@ -4164,14 +4268,18 @@ export interface SyncHistoryEntry {
 export interface VaultHistoryEntry {
   id: string;
   at: string;
-  action: 'shown' | 'copied' | 'moved' | 'changed' | 'added' | 'swapped';
+  action: 'shown' | 'copied' | 'moved' | 'changed' | 'added' | 'swapped' | 'tested';
   device: string | null;
   ip: string | null;
+  /** A Test's result: "ok", "rejected", "rejected:403" or "unknown". */
+  result?: string | null;
 }
 
 export interface AioHistory {
   available: boolean;
-  versions: { id: string; at: string; reason: 'seen' | 'slicksync' | 'restore'; current: boolean; changes: string[]; addons: number; services: number; users: number }[];
+  /** AIOMetadata versions count catalogs and household users instead of addons, services and profiles. */
+  kind?: 'aiostreams' | 'aiometadata';
+  versions: { id: string; at: string; reason: 'seen' | 'slicksync' | 'restore'; current: boolean; changes: string[]; addons?: number; services?: number; catalogs?: number; users: number }[];
 }
 
 /** A show's episodes for "Caught up to here" (server/utils/catchUp.js). */
@@ -4452,6 +4560,12 @@ export interface HouseholdServer {
   address: string;
   groupIds: string[];
   groups: { id: string; name: string }[];
+  /** The libraries ticked for a group; a group not here sees all of them. */
+  libraries: Record<string, string[]>;
+  /** How many libraries the server had when last read, if known. */
+  libraryCount: number | null;
+  /** Also change accounts that were on the server before SlickSync. */
+  alsoExisting: boolean;
   /** Everyone in its groups. */
   people: number;
   withAccounts: number;
@@ -4481,7 +4595,7 @@ export interface KnownHouseholdServer {
 }
 
 export interface HouseholdServerChange {
-  action: 'made' | 'linked' | 'on' | 'off' | 'unlinked' | 'failed';
+  action: 'made' | 'linked' | 'on' | 'off' | 'unlinked' | 'libraries' | 'failed';
   personId?: string;
   name: string;
   server?: string;
@@ -4894,6 +5008,7 @@ export interface Invitation {
   id: string;
   // Backend currently returns inviteCode + various legacy fields; keep this flexible
   name?: string;
+  welcomeLine?: string | null;
   code?: string; // legacy field (old UI)
   inviteCode?: string; // canonical backend field
   groupId?: string;
@@ -4912,8 +5027,28 @@ export interface Invitation {
   requests?: InviteRequest[];
 }
 
+/** A page that broke for someone: only these facts are kept. */
+export interface ScreenCrash {
+  id: string;
+  kind: string;
+  page: string;
+  /** "Users" for /users/[id]. */
+  pageName: string;
+  version: string;
+  /** Browser families, most reports first. */
+  browsers: { name: string; count: number }[];
+  people: number;
+  /** Counting stops at 100. */
+  peopleCapped: boolean;
+  count: number;
+  firstSeen: string;
+  lastSeen: string;
+}
+
 export interface CreateInvitationData {
   name?: string;
+  /** Quoted on the joining page's "You're in" card; plain text, 200 characters at most. */
+  welcomeLine?: string | null;
   groupId?: string;
   groupName?: string;
   maxUses?: number;
@@ -5015,6 +5150,12 @@ export interface SyncSettings {
   notifyOnBackup?: boolean;
   notifyOnProxyHealth?: boolean;
   notifyOnConnectionHealth?: boolean;
+  /** On by default: the Jan 1 notice that last year's Year in Review is ready. */
+  notifyOnYearInReview?: boolean;
+  /** On by default: a catalog that refreshes itself can't update or was held back. */
+  notifyOnCatalogProblems?: boolean;
+  /** On by default: keep screen crash reports, and say when one hits more than one person. */
+  notifyOnCrashReports?: boolean;
   notifyOnMembership?: boolean;
   notifyOnUpdateAvailable?: boolean;
   /** Opt-in nudge when the Disaster Recovery Kit is stale/missing while the
@@ -5259,6 +5400,8 @@ export interface CustomList {
   /** Set when this catalog is a Smart Catalog - the stored criteria it re-evaluates. */
   smartRuleJson?: string | null;
   lastAutoRefreshAt: string | null;
+  /** The last unattended refresh was held back or failed (owner only); null while it works. */
+  refreshProblem?: CatalogRefreshProblem | null;
   pinned: boolean;
   // Owner-set opt-in - visible (read-only) to every other account on this
   // instance when true. isOwner is computed server-side per viewer, not
@@ -5366,8 +5509,24 @@ export interface AutomationRule {
   actions: AutomationActionConfig[];
   lastRunAt: string | null;
   runCount: number;
+  /** Broken (with why), or working again within the last day; null while it works. */
+  health?: AutomationRuleHealth | null;
   createdAt: string;
   updatedAt: string;
+}
+export type AutomationRuleHealth =
+  | { state: 'broken'; since: string; reason: string; failures: number; lastFailAt: string }
+  | { state: 'recovered'; recoveredAt: string; failures: number; lastFailAt: string };
+export interface CatalogRefreshProblem {
+  kind: 'held' | 'failed';
+  /** For the card: "Held back, review it", "Can't update: TMDb key". */
+  short: string;
+  /** A sentence: why, and what to do. */
+  body: string;
+  /** Held back: titles kept, and titles the source offered. */
+  from?: number;
+  to?: number;
+  since: string;
 }
 export interface AutomationActionResult {
   type: string;
@@ -5557,6 +5716,8 @@ export interface FollowedSubject {
   muted: boolean;
   createdAt: string;
   lastCheckedAt: string | null;
+  /** On following a show: whether a TMDb key is set (no key, no news for it). */
+  tmdbKey?: boolean;
 }
 
 export interface AnimeEntry {
@@ -5807,14 +5968,30 @@ export interface LiveTvSource {
   checkedAt: string | null;
 }
 
+export interface HiddenSuggestion {
+  itemId: string;
+  itemType: 'movie' | 'series';
+  itemName: string | null;
+  poster: string | null;
+  createdAt: string;
+}
+
+export interface BellFix {
+  kind: 'sync' | 'key' | 'backup';
+  /** "Sync again", "Check again", "Retry". */
+  label: string;
+}
+
 export interface StoredNotification {
   id: string;
-  type: 'activity' | 'sync' | 'invite' | 'vault' | 'task' | 'mismatch' | 'recap' | 'user';
+  type: 'activity' | 'sync' | 'invite' | 'vault' | 'task' | 'mismatch' | 'recap' | 'user' | 'automation' | 'catalog';
   title: string;
   body: string;
   poster: string | null;
   url: string | null;
   data: string | null;
+  /** The one fix this row offers in the bell, if any. */
+  fix?: BellFix | null;
   read: boolean;
   readAt: string | null;
   createdAt: string;

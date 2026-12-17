@@ -112,6 +112,12 @@ async function buildYearInReview(prisma, accountId, year, users = []) {
     .map(([id, seconds]) => ({ userId: id, username: displayName(id), seconds }))
     .sort((a, b) => b.seconds - a.seconds)
   const busiestMonth = byMonth.reduce((best, s, i) => (s > byMonth[best] ? i : best), 0)
+  // Everyone who watched anything this year, by any of the three records.
+  const people = new Set([
+    ...[...perUser.keys()],
+    ...yearMovies.map((m) => m.userId),
+    ...yearEpisodes.map((e) => e.userId),
+  ].filter(Boolean))
 
   return {
     year: y,
@@ -127,6 +133,7 @@ async function buildYearInReview(prisma, accountId, year, users = []) {
     topShows,
     mostRewatched,
     perUser: perUserArr,
+    peopleCount: people.size,
     hasData: totalSeconds > 0 || distinctMovies.size > 0 || yearEpisodes.length > 0,
   }
 }

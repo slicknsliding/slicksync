@@ -13,6 +13,10 @@
 // Collections page shows Restore / Accept, mirroring Account Guard's
 // Re-assert / Accept verbs.
 //
+// One opt-in exception, off by default (AppAccount.sync.nuvioAutoRestore):
+// when a profile's collections are emptied COMPLETELY, the guard puts the
+// last good copy back by itself - once. See maybeAutoRestore for the rules.
+//
 // The guard's own reads are the snapshot source. SlickSync's own
 // setCollections writes call recordOwnWrite() so a deliberate edit made
 // HERE (including deleting collections in the manager) becomes the new
@@ -30,6 +34,14 @@ const GUARD_INTERVAL_MS = 6 * 60 * 60 * 1000
 const PROFILE_PACING_MS = 1500
 const BOOT_DELAY_MS = 3 * 60 * 1000 // stagger past boot-time schedulers, same pattern as dbMaintenance
 const KEEP_GOOD_SNAPSHOTS = 12
+// After the guard puts a profile back by itself it will not do it again for
+// this long. Two apps fighting over the same profile would otherwise loop
+// forever (we put back, they wipe, we put back...). A wipe inside the window
+// is treated as a fight and handed to the person (today's warning + Restore).
+// Outside it the profile has stayed non-empty for a full day, so it is a new,
+// unrelated incident and gets its own single put-back. A manual Restore or
+// Accept also re-arms it straight away (see clearAutoFlag).
+const AUTO_RESTORE_COOLDOWN_MS = 24 * 60 * 60 * 1000
 
 function summarize(collections) {
   const list = Array.isArray(collections) ? collections : []
@@ -40,7 +52,7 @@ function summarize(collections) {
   return { collectionCount: list.length, sourceCount }
 }
 
-async function saveSnapshot(prisma, accountId, userId, profileId, collections, alarmed = false) {
+async function saveSnapshot(prisma, accountId, userId, profileId, collections, alarmed = false, autoRestored = false) {
   const { collectionCount, sourceCount } = summarize(collections)
   await prisma.nuvioCollectionsSnapshot.create({
     data: {
@@ -48,6 +60,7 @@ async function saveSnapshot(prisma, accountId, userId, profileId, collections, a
       collectionCount, sourceCount,
       dataJson: JSON.stringify(collections || []),
       alarmed,
+      ...(autoRestored ? { autoRestored: true } : {}),
     },
   })
   // Retention: cap the good rows; alarmed rows are superseded naturally
@@ -93,6 +106,124 @@ async function recordOwnWrite(prisma, accountId, userId, profileId, collections)
   }
 }
 
+function parseSync(raw) {
+  let cfg = raw
+  if (typeof cfg === 'string') { try { cfg = JSON.parse(cfg) } catch { cfg = {} } }
+  return cfg && typeof cfg === 'object' ? cfg : {}
+}
+
+/** The account-wide switch (Nuvio Collections page). Off unless set. */
+async function getAutoRestoreEnabled(prisma, accountId) {
+  try {
+    const account = await prisma.appAccount.findUnique({ where: { id: accountId || 'default' }, select: { sync: true } })
+    return parseSync(account?.sync).nuvioAutoRestore === true
+  } catch {
+    return false
+  }
+}
+
+async function setAutoRestoreEnabled(prisma, accountId, enabled) {
+  const id = accountId || 'default'
+  const account = await prisma.appAccount.findUnique({ where: { id }, select: { sync: true } })
+  const next = { ...parseSync(account?.sync), nuvioAutoRestore: enabled === true }
+  // Json column on Postgres, TEXT on SQLite - same fallback the settings route uses.
+  try {
+    await prisma.appAccount.update({ where: { id }, data: { sync: next } })
+  } catch {
+    await prisma.appAccount.update({ where: { id }, data: { sync: JSON.stringify(next) } })
+  }
+  return enabled === true
+}
+
+/** A manual Restore or Accept re-arms the one automatic put-back. */
+async function clearAutoFlag(prisma, userId, profileId) {
+  try {
+    await prisma.nuvioCollectionsSnapshot.updateMany({ where: { userId, profileId, autoRestored: true }, data: { autoRestored: false } })
+  } catch { /* column may not exist yet mid-upgrade */ }
+}
+
+async function autoRestoreArmed(prisma, userId, profileId, now) {
+  try {
+    const recent = await prisma.nuvioCollectionsSnapshot.findFirst({
+      where: { userId, profileId, autoRestored: true, createdAt: { gte: new Date(now - AUTO_RESTORE_COOLDOWN_MS) } },
+      select: { id: true },
+    })
+    return !recent
+  } catch {
+    return false // cannot tell -> fall back to asking
+  }
+}
+
+function clock(date, tz) {
+  try {
+    return new Date(date).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...(tz ? { timeZone: tz } : {}) })
+  } catch {
+    return new Date(date).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  }
+}
+
+/** "9:00 AM" when it was today, "Mon 9:00 AM" otherwise. */
+function clockWithDay(date, now, tz) {
+  const t = clock(date, tz)
+  const day = (d) => { try { return new Date(d).toLocaleDateString('en-CA', tz ? { timeZone: tz } : undefined) } catch { return new Date(d).toDateString() } }
+  if (day(date) === day(now)) return t
+  let wd
+  try { wd = new Date(date).toLocaleDateString('en-US', { weekday: 'short', ...(tz ? { timeZone: tz } : {}) }) } catch { wd = new Date(date).toLocaleDateString('en-US', { weekday: 'short' }) }
+  return `${wd} ${t}`
+}
+
+/**
+ * The opt-in automatic put-back. Called only for a first-time detection
+ * (the newest row is not already an alarm). Only a COMPLETE wipe qualifies -
+ * a partial drop still just warns. It uses restoreSnapshot, the exact write
+ * path of the manual Restore button, and never touches home rows.
+ *
+ * "Once": a put-back inside AUTO_RESTORE_COOLDOWN_MS of the last automatic
+ * one is not repeated - that is another app overwriting us back, so the
+ * person is asked instead. Returns true when it put the profile back.
+ */
+async function maybeAutoRestore(prisma, accountId, user, provider, profile, profileId, newestGood, now = Date.now()) {
+  if (!(await getAutoRestoreEnabled(prisma, accountId))) return false
+  if (!(await autoRestoreArmed(prisma, user.id, profileId, now))) return false
+  // Re-read before writing anything: only a wipe that is still there counts.
+  let again
+  try { again = await provider.getCollections(profileId) } catch { return false }
+  if (!Array.isArray(again) || again.length !== 0) return false
+  try {
+    await restoreSnapshot(prisma, accountId, user.id, profileId, provider, { auto: true })
+  } catch (e) {
+    console.warn(`[CollectionsGuard] automatic put-back failed for user ${user.id} profile ${profileId}:`, e?.message)
+    return false
+  }
+  try {
+    const acct = await prisma.appAccount.findUnique({ where: { id: accountId || 'default' }, select: { sync: true } })
+    const tz = parseSync(acct?.sync).accountTimezone
+    const name = profile?.name || user.username || 'A Nuvio profile'
+    const title = `${name}\u2019s Nuvio collections were put back`
+    const emptied = clock(now, tz)
+    const from = clockWithDay(newestGood.createdAt, now, tz)
+    const n = newestGood.collectionCount
+    const { createNotification } = require('./notificationStore')
+    await createNotification(prisma, accountId || 'default', {
+      type: 'sync',
+      title,
+      body: `All ${n} were emptied at ${emptied}, most likely by another Nuvio app. They\u2019re back from the ${from} copy.`,
+      url: '/catalogs/nuvio-collections',
+      dedupeKey: `collections-auto-restore-${user.id}-${profileId}-${now}`,
+    })
+    const { sendPushToAccount } = require('./pushNotifications')
+    await sendPushToAccount(prisma, accountId || 'default', {
+      title,
+      body: `All ${n} were emptied at ${emptied}. They\u2019re back from the ${from} copy.`,
+      url: '/catalogs/nuvio-collections',
+    }).catch(() => {})
+  } catch (e) {
+    console.warn('[CollectionsGuard] auto put-back notice failed:', e?.message)
+  }
+  console.warn(`[CollectionsGuard] put back ${newestGood.collectionCount} wiped collections for user ${user.id} profile ${profileId}`)
+  return true
+}
+
 async function checkUser(prisma, accountId, user, provider) {
   let profiles = []
   try { profiles = await provider.getProfiles() } catch { return }
@@ -110,7 +241,15 @@ async function checkUser(prisma, accountId, user, provider) {
     if (!Array.isArray(collections)) continue
 
     const { newest, newestGood } = await latestSnapshots(prisma, user.id, profileId)
-    if (looksOverwritten(newestGood, collections)) {
+    // Opt-in: a first-time COMPLETE wipe is put back by itself. Anything else
+    // (a partial drop, a repeat, the switch off) goes to the warning below.
+    const putBack = looksOverwritten(newestGood, collections)
+      && !(newest && newest.alarmed)
+      && summarize(collections).collectionCount === 0
+      && await maybeAutoRestore(prisma, accountId, user, provider, profiles.find((x) => x?.profile_index === profileId), profileId, newestGood)
+    if (putBack) {
+      // restoreSnapshot already saved the new baseline; nothing to warn about.
+    } else if (looksOverwritten(newestGood, collections)) {
       // Already alarmed for this state? Don't re-write the same alarm row
       // every hour - the dedupeKey keeps the bell to one row regardless.
       if (!newest || !newest.alarmed) {
@@ -355,14 +494,16 @@ async function getAlarms(prisma, accountId) {
 }
 
 /** Push the newest good snapshot back to the account. Returns what was restored. */
-async function restoreSnapshot(prisma, accountId, userId, profileId, provider) {
+async function restoreSnapshot(prisma, accountId, userId, profileId, provider, { auto = false } = {}) {
   const { newestGood } = await latestSnapshots(prisma, userId, profileId)
   if (!newestGood) throw new Error('No good snapshot exists to restore from')
   let collections
   try { collections = JSON.parse(newestGood.dataJson) } catch { throw new Error('Stored snapshot is unreadable') }
   await provider.setCollections(profileId, collections)
   // The restore is our own write - baseline it, which also retires the alarm.
-  await saveSnapshot(prisma, accountId, userId, profileId, collections, false)
+  await saveSnapshot(prisma, accountId, userId, profileId, collections, false, auto)
+  // A person pressing Restore re-arms the automatic put-back; the automatic one marks itself.
+  if (!auto) await clearAutoFlag(prisma, userId, profileId)
   return { restoredCount: Array.isArray(collections) ? collections.length : 0, from: newestGood.createdAt }
 }
 
@@ -370,6 +511,7 @@ async function restoreSnapshot(prisma, accountId, userId, profileId, provider) {
 async function acceptCurrent(prisma, accountId, userId, profileId, provider) {
   const collections = await provider.getCollections(profileId)
   await saveSnapshot(prisma, accountId, userId, profileId, Array.isArray(collections) ? collections : [], false)
+  await clearAutoFlag(prisma, userId, profileId)
   return { acceptedCount: Array.isArray(collections) ? collections.length : 0 }
 }
 
@@ -410,4 +552,5 @@ function scheduleCollectionsGuard(prisma, deps) {
 module.exports = {
   scheduleCollectionsGuard, runGuardPass, recordOwnWrite, getAlarms, restoreSnapshot, acceptCurrent,
   restoreLayoutSnapshot, acceptLayoutCurrent, copyLayout, recordOwnLayoutWrite,
+  getAutoRestoreEnabled, setAutoRestoreEnabled, maybeAutoRestore,
 }

@@ -998,6 +998,9 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           notifyOnBackup: (syncCfg && typeof syncCfg === 'object') ? syncCfg.notifyOnBackup === true : false,
           notifyOnProxyHealth: (syncCfg && typeof syncCfg === 'object') ? syncCfg.notifyOnProxyHealth === true : false,
           notifyOnConnectionHealth: (syncCfg && typeof syncCfg === 'object') ? syncCfg.notifyOnConnectionHealth !== false : true,
+          notifyOnYearInReview: (syncCfg && typeof syncCfg === 'object') ? syncCfg.notifyOnYearInReview !== false : true,
+          notifyOnCatalogProblems: (syncCfg && typeof syncCfg === 'object') ? syncCfg.notifyOnCatalogProblems !== false : true,
+          notifyOnCrashReports: (syncCfg && typeof syncCfg === 'object') ? syncCfg.notifyOnCrashReports !== false : true,
           notifyOnMembership: (syncCfg && typeof syncCfg === 'object') ? syncCfg.notifyOnMembership !== false : true,
           notifyOnUpdateAvailable: (syncCfg && typeof syncCfg === 'object') ? syncCfg.notifyOnUpdateAvailable === true : false,
           notifyOnRecoveryKitStale: (syncCfg && typeof syncCfg === 'object') ? syncCfg.notifyOnRecoveryKitStale === true : false,
@@ -1105,6 +1108,9 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           notifyOnBackup: syncCfg.notifyOnBackup === true,
           notifyOnProxyHealth: syncCfg.notifyOnProxyHealth === true,
           notifyOnConnectionHealth: syncCfg.notifyOnConnectionHealth !== false,
+          notifyOnYearInReview: syncCfg.notifyOnYearInReview !== false,
+          notifyOnCatalogProblems: syncCfg.notifyOnCatalogProblems !== false,
+          notifyOnCrashReports: syncCfg.notifyOnCrashReports !== false,
           notifyOnMembership: syncCfg.notifyOnMembership !== false,
           notifyOnUpdateAvailable: syncCfg.notifyOnUpdateAvailable === true,
           notifyOnRecoveryKitStale: syncCfg.notifyOnRecoveryKitStale === true,
@@ -1159,7 +1165,7 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
         }
         return res.json(resp)
       }
-      return res.json({ enabled: false, frequency: 0, safe: true, mode: 'normal', useCustomFields: false, notifyOnActivity: false, notifyOnSync: false, notifyOnInvite: false, notifyOnVault: false, notifyOnAddonHealth: false, notifyOnBackup: false, notifyOnProxyHealth: false, notifyOnConnectionHealth: true, notifyOnMembership: true, notifyOnUpdateAvailable: false, notifyOnRecoveryKitStale: false, lastRecoveryKitExportAt: null, notifyOnMosaic: false, notifyOnAutomation: true, notifyDigestEnabled: false, notifyDigestFrequency: 'daily', notifyDigestHour: 9, accountTimezone: DEFAULT_TIMEZONE, accountTimezoneIsDefault: true, vaultCurrency: 'USD', enableWatchlist: true, enableWatchedIndicators: true, enableWatchTogether: true, enableRecommendations: true, enableAutoplayTrailer: false, autoplayTrailerStartMuted: true, enablePosterRatings: false, enableReactions: true, enableWatchProviders: true, enableAutoThemedCatalogs: false })
+      return res.json({ enabled: false, frequency: 0, safe: true, mode: 'normal', useCustomFields: false, notifyOnActivity: false, notifyOnSync: false, notifyOnInvite: false, notifyOnVault: false, notifyOnAddonHealth: false, notifyOnBackup: false, notifyOnProxyHealth: false, notifyOnConnectionHealth: true, notifyOnYearInReview: true, notifyOnCatalogProblems: true, notifyOnCrashReports: true, notifyOnMembership: true, notifyOnUpdateAvailable: false, notifyOnRecoveryKitStale: false, lastRecoveryKitExportAt: null, notifyOnMosaic: false, notifyOnAutomation: true, notifyDigestEnabled: false, notifyDigestFrequency: 'daily', notifyDigestHour: 9, accountTimezone: DEFAULT_TIMEZONE, accountTimezoneIsDefault: true, vaultCurrency: 'USD', enableWatchlist: true, enableWatchedIndicators: true, enableWatchTogether: true, enableRecommendations: true, enableAutoplayTrailer: false, autoplayTrailerStartMuted: true, enablePosterRatings: false, enableReactions: true, enableWatchProviders: true, enableAutoThemedCatalogs: false })
     } catch (e) {
       return res.status(500).json({ message: 'Failed to read account sync settings' })
     }
@@ -1167,7 +1173,7 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
 
   router.put('/account-sync', async (req, res) => {
     try {
-      const { enabled, frequency, mode, unsafe, safe, webhookUrl, useCustomFields, useCustomNames, notifyOnActivity, notifyOnSync, notifyOnInvite, notifyOnVault, notifyOnAddonHealth, notifyOnBackup, notifyOnProxyHealth, notifyOnConnectionHealth, notifyOnMembership, notifyOnUpdateAvailable, notifyOnRecoveryKitStale, notifyOnMosaic, notifyOnAutomation, notifyDigestEnabled, notifyDigestFrequency, notifyDigestHour, accountTimezone, vaultCurrency, enableWatchlist, enableWatchedIndicators, enableWatchTogether, enableRecommendations, enableAutoplayTrailer, autoplayTrailerStartMuted, enablePosterRatings, enableReactions, enableWatchProviders, enableAutoThemedCatalogs, tmdbApiKey, mdblistApiKey, rpdbApiKey, omdbApiKey, simklClientId, traktClientId, malClientId, publicBaseUrl, tmdbApiKeyBackup, mdblistApiKeyBackup, rpdbApiKeyBackup, omdbApiKeyBackup, nuvioServerUrl, nuvioAnonKey, lumiereDbUrl } = req.body || {}
+      const { enabled, frequency, mode, unsafe, safe, webhookUrl, useCustomFields, useCustomNames, notifyOnActivity, notifyOnSync, notifyOnInvite, notifyOnVault, notifyOnAddonHealth, notifyOnBackup, notifyOnProxyHealth, notifyOnConnectionHealth, notifyOnYearInReview, notifyOnCatalogProblems, notifyOnCrashReports, notifyOnMembership, notifyOnUpdateAvailable, notifyOnRecoveryKitStale, notifyOnMosaic, notifyOnAutomation, notifyDigestEnabled, notifyDigestFrequency, notifyDigestHour, accountTimezone, vaultCurrency, enableWatchlist, enableWatchedIndicators, enableWatchTogether, enableRecommendations, enableAutoplayTrailer, autoplayTrailerStartMuted, enablePosterRatings, enableReactions, enableWatchProviders, enableAutoThemedCatalogs, tmdbApiKey, mdblistApiKey, rpdbApiKey, omdbApiKey, simklClientId, traktClientId, malClientId, publicBaseUrl, tmdbApiKeyBackup, mdblistApiKeyBackup, rpdbApiKeyBackup, omdbApiKeyBackup, nuvioServerUrl, nuvioAnonKey, lumiereDbUrl } = req.body || {}
       // Support both useCustomFields (new) and useCustomNames (old) for backward compatibility
       const useCustomFieldsValue = useCustomFields !== undefined ? useCustomFields : useCustomNames
       // The server sends the person's Nuvio sign-in to this address on every
@@ -1235,6 +1241,9 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           notifyOnBackup: notifyOnBackup !== undefined ? !!notifyOnBackup : ((baseCfg.notifyOnBackup !== undefined) ? baseCfg.notifyOnBackup : false),
           notifyOnProxyHealth: notifyOnProxyHealth !== undefined ? !!notifyOnProxyHealth : ((baseCfg.notifyOnProxyHealth !== undefined) ? baseCfg.notifyOnProxyHealth : false),
           notifyOnConnectionHealth: notifyOnConnectionHealth !== undefined ? !!notifyOnConnectionHealth : baseCfg.notifyOnConnectionHealth !== false,
+          notifyOnYearInReview: notifyOnYearInReview !== undefined ? !!notifyOnYearInReview : baseCfg.notifyOnYearInReview !== false,
+          notifyOnCatalogProblems: notifyOnCatalogProblems !== undefined ? !!notifyOnCatalogProblems : baseCfg.notifyOnCatalogProblems !== false,
+          notifyOnCrashReports: notifyOnCrashReports !== undefined ? !!notifyOnCrashReports : baseCfg.notifyOnCrashReports !== false,
           notifyOnMembership: notifyOnMembership !== undefined ? !!notifyOnMembership : baseCfg.notifyOnMembership !== false,
           notifyOnUpdateAvailable: notifyOnUpdateAvailable !== undefined ? !!notifyOnUpdateAvailable : ((baseCfg.notifyOnUpdateAvailable !== undefined) ? baseCfg.notifyOnUpdateAvailable : false),
           notifyOnRecoveryKitStale: notifyOnRecoveryKitStale !== undefined ? !!notifyOnRecoveryKitStale : ((baseCfg.notifyOnRecoveryKitStale !== undefined) ? baseCfg.notifyOnRecoveryKitStale : false),
@@ -1380,6 +1389,9 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
       if (notifyOnBackup !== undefined) partial.notifyOnBackup = !!notifyOnBackup
       if (notifyOnProxyHealth !== undefined) partial.notifyOnProxyHealth = !!notifyOnProxyHealth
       if (notifyOnConnectionHealth !== undefined) partial.notifyOnConnectionHealth = !!notifyOnConnectionHealth
+      if (notifyOnYearInReview !== undefined) partial.notifyOnYearInReview = !!notifyOnYearInReview
+      if (notifyOnCatalogProblems !== undefined) partial.notifyOnCatalogProblems = !!notifyOnCatalogProblems
+      if (notifyOnCrashReports !== undefined) partial.notifyOnCrashReports = !!notifyOnCrashReports
       if (notifyOnMembership !== undefined) partial.notifyOnMembership = !!notifyOnMembership
       if (notifyOnUpdateAvailable !== undefined) partial.notifyOnUpdateAvailable = !!notifyOnUpdateAvailable
       if (notifyOnRecoveryKitStale !== undefined) partial.notifyOnRecoveryKitStale = !!notifyOnRecoveryKitStale

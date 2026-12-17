@@ -3,7 +3,7 @@
 import { useParams } from 'next/navigation';
 import { useState, useEffect, useCallback, useRef, Fragment } from 'react';
 import { InviteLayout } from '@/components/invite/InviteLayout';
-import { StatusCards } from '@/components/invite/StatusCard';
+import { StatusCards, type JoinedApp } from '@/components/invite/StatusCard';
 import { StremioOAuthCard } from '@/components/invite/StremioOAuthCard';
 import { NuvioOAuthCard } from '@/components/invite/NuvioOAuthCard';
 import JellyfinSignIn, { type JellyfinCredentials } from '@/components/jellyfin/JellyfinSignIn';
@@ -26,7 +26,8 @@ type InviteState =
   | 'form'              // Show request form (username + Stremio OAuth)
   | 'pending'           // Request submitted, waiting for admin approval
   | 'rejected'          // Request was rejected
-  | 'completed';        // Successfully joined (admin accepted, user auto-created)
+  | 'completed'         // Successfully joined (admin accepted, user auto-created)
+  | 'already';          // Signed in with an account that is already one of the household's
 
 /**
  * Public invite request page - Simplified flow
@@ -34,6 +35,24 @@ type InviteState =
  * Step 1: User enters username + does Stremio OAuth (single step)
  * Step 2: Admin accepts → user auto-created
  */
+// The app joining put addons in, from a status or submit reply, or null.
+function addonsInOf(reply?: { addonsIn?: unknown } | null): 'stremio' | 'nuvio' | null {
+  const app = reply?.addonsIn;
+  return app === 'stremio' || app === 'nuvio' ? app : null;
+}
+
+// Once in: the app they joined with and the invitation's welcome line.
+function joinedOf(reply?: { joinedWith?: unknown; welcomeLine?: unknown } | null): { app: JoinedApp | null; welcome: string | null } {
+  const app = reply?.joinedWith;
+  return {
+    app: app === 'stremio' || app === 'nuvio' || app === 'jellyfin' || app === 'aiostreams' ? app : null,
+    welcome: typeof reply?.welcomeLine === 'string' && reply.welcomeLine.trim() ? reply.welcomeLine : null,
+  };
+}
+
+// The server's answer when the account signed in with is already one of the household's.
+const isAlreadyIn = (error: unknown) => error instanceof InviteApiError && (error.code === 'EMAIL_EXISTS' || error.code === 'EMAIL_AND_USERNAME_EXIST');
+
 export default function InviteRequestPage() {
   const params = useParams();
   const inviteCode = params?.inviteCode as string;
@@ -53,6 +72,9 @@ export default function InviteRequestPage() {
   // create Stremio users before, so that stays the default.
   const [joinProvider, setJoinProvider] = useState<'stremio' | 'nuvio' | 'jellyfin'>('stremio');
   const [groupName, setGroupName] = useState<string | undefined>();
+  // Where joining put addons ('stremio' | 'nuvio'), or null when none were sent.
+  const [addonsIn, setAddonsIn] = useState<'stremio' | 'nuvio' | null>(null);
+  const [joined, setJoined] = useState<{ app: JoinedApp | null; welcome: string | null }>({ app: null, welcome: null });
   // An invitation that makes Jellyfin accounts, and whether this person wants one.
   const [jellyfinOffer, setJellyfinOffer] = useState<{ server: string } | null>(null);
   const [jellyfinMode, setJellyfinMode] = useState<'new' | 'existing'>('new');
@@ -156,6 +178,7 @@ export default function InviteRequestPage() {
                 return;
               }
               if (status.status === 'completed') {
+                setAddonsIn(addonsInOf(status)); setJoined(joinedOf(status));
                 setState('completed');
                 return;
               }
@@ -214,6 +237,7 @@ export default function InviteRequestPage() {
       try {
         const status = await inviteApi.checkStatus(inviteCode, email, username);
         if (status.status === 'completed') {
+          setAddonsIn(addonsInOf(status)); setJoined(joinedOf(status));
           setState('completed');
           clearStorage();
         } else if (status.status === 'rejected') {
@@ -240,6 +264,7 @@ export default function InviteRequestPage() {
   const showAfterSubmit = (result: { [key: string]: any } | undefined) => {
     if (result?.status === 'completed') {
       clearStorage();
+      setAddonsIn(addonsInOf(result)); setJoined(joinedOf(result));
       setState('completed');
     } else {
       setState('pending');
@@ -263,7 +288,8 @@ export default function InviteRequestPage() {
       setEmail(requestEmail);
       showAfterSubmit(result);
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : 'Could not complete the request');
+      if (isAlreadyIn(error)) setState('already');
+      else setSubmitError(error instanceof Error ? error.message : 'Could not complete the request');
     } finally {
       setIsSubmitting(false);
     }
@@ -312,8 +338,9 @@ export default function InviteRequestPage() {
           setUsernameError('This username is already taken');
           setUsernameConfirmed(false);
         }
-        if (error.code === 'EMAIL_EXISTS' || error.code === 'EMAIL_AND_USERNAME_EXIST') {
-          throw new Error('This server user is already registered');
+        if (isAlreadyIn(error)) {
+          setState('already');
+          return;
         }
       }
       throw error;
@@ -346,7 +373,7 @@ export default function InviteRequestPage() {
         const code = error.code;
 
         if (code === 'EMAIL_EXISTS' || code === 'EMAIL_AND_USERNAME_EXIST') {
-          setSubmitError('This Stremio account is already registered');
+          setState('already');
         } else if (code === 'USERNAME_EXISTS') {
           setUsernameError('This username is already taken');
           setUsernameConfirmed(false); // Let them change the username
@@ -361,6 +388,7 @@ export default function InviteRequestPage() {
               const status = await inviteApi.checkStatus(inviteCode, parsedEmail, username.trim());
               setEmail(parsedEmail);
               if (status.status === 'completed') {
+                setAddonsIn(addonsInOf(status)); setJoined(joinedOf(status));
                 setState('completed');
               } else if (status.status === 'rejected') {
                 setState('rejected');
@@ -649,7 +677,10 @@ export default function InviteRequestPage() {
         return <StatusCards.Rejected />;
 
       case 'completed':
-        return <StatusCards.Completed />;
+        return <StatusCards.Completed addonsIn={addonsIn} app={joined.app} welcome={joined.welcome} />;
+
+      case 'already':
+        return <StatusCards.AlreadySetUp />;
 
       default:
         return null;

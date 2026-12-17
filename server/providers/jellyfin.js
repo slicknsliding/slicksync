@@ -130,27 +130,33 @@ function dateMs(value) {
   return Number.isFinite(t) ? t : 0
 }
 
+// Whether an AIOMetadata at this address runs at least `min` ([4, 0, 0]):
+// its own version from its public info - Version there is the Jellyfin one it
+// speaks (12.x), never its own. Kept 10 minutes; unknown counts as too old.
+const aiomVersionByServer = new Map() // address -> { at, v }
+async function aiomAtLeast(address, min) {
+  let hit = aiomVersionByServer.get(address)
+  if (!hit || Date.now() - hit.at >= 10 * 60 * 1000) {
+    let v = null
+    try {
+      const info = await jfRequest(address, '/System/Info/Public', { timeoutMs: 5000 })
+      v = require('../utils/serverVersions').parseVersion(info?.aiostreams?.version?.tag)
+    } catch { /* unknown */ }
+    hit = { at: Date.now(), v }
+    aiomVersionByServer.set(address, hit)
+    if (aiomVersionByServer.size > 500) aiomVersionByServer.delete(aiomVersionByServer.keys().next().value)
+  }
+  return !!hit.v && !require('../utils/serverVersions').isNewer(min, hit.v)
+}
+
 // Whether a server passes commands (Play, Stop, a message) on to its apps'
 // devices: a real Jellyfin always; AIOMetadata from 4.0 (older ones answer and
-// do nothing); AIOStreams never. Read from the server's public info, kept 10
-// minutes. Also used by screen time (utils/aiomPause.js messageAiomScreens).
-const remoteControlByServer = new Map() // address -> { at, ok }
+// do nothing); AIOStreams never. Also used by screen time
+// (utils/aiomPause.js messageAiomScreens).
 async function takesRemoteControl(address, serverKind) {
   if (serverKind === 'jellyfin') return true
   if (serverKind !== 'aiometadata') return false
-  const hit = remoteControlByServer.get(address)
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.ok
-  let ok = false
-  try {
-    const info = await jfRequest(address, '/System/Info/Public', { timeoutMs: 5000 })
-    const { parseVersion, isNewer } = require('../utils/serverVersions')
-    // Its own version; Version is the Jellyfin one it speaks (12.x), never it.
-    const v = parseVersion(info?.aiostreams?.version?.tag)
-    ok = !!v && !isNewer([4, 0, 0], v)
-  } catch { /* unknown: not offered */ }
-  remoteControlByServer.set(address, { at: Date.now(), ok })
-  if (remoteControlByServer.size > 500) remoteControlByServer.delete(remoteControlByServer.keys().next().value)
-  return ok
+  return aiomAtLeast(address, [4, 0, 0])
 }
 
 // Remux, a Jellyfin-compatible server that builds its titles from Stremio
@@ -302,10 +308,11 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
   /**
    * One sign-in's viewing as SlickSync library entries: one per movie and per
    * show, Stremio-style - a show carries the episode it was last on - plus
-   * what is playing right now.
+   * what is playing right now. `liveOnly` reads just what is playing (for
+   * readLive), and a failed read of that throws instead of reading as idle.
    */
-  async function readViewer(viewer) {
-    const [resume, played, favorites, live] = await Promise.all([
+  async function readViewer(viewer, { liveOnly = false } = {}) {
+    const [resume, played, favorites, live] = liveOnly ? [[], [], [], await nowPlaying(viewer)] : await Promise.all([
       resumeItems(viewer),
       itemsQuery({
         Recursive: 'true', Filters: 'IsPlayed', IncludeItemTypes: 'Movie,Episode', Fields: 'ProviderIds',
@@ -448,6 +455,37 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
     return entries
   }
 
+  // Now Playing reads this, between polls - see utils/jellyfinLive.js.
+  // Everything playing on any of the person's sign-ins counts, not only the
+  // entry that won the merge for its title. Kept under this sign-in, so a
+  // merged person's other login keeps its own list.
+  function recordPlaying(lists) {
+    try {
+      const playing = []
+      for (const entries of lists) {
+        if (!entries) continue
+        for (const e of entries.values()) {
+          if (!e._jf.live) continue
+          playing.push({
+            itemId: e._id,
+            itemType: e.type,
+            videoId: e.type === 'series' ? e.state.video_id : null,
+            itemName: e.name || null,
+            poster: e.poster,
+            season: e.state.season,
+            episode: e.state.episode,
+            positionMs: e.state.timeOffset || 0,
+            durationMs: e.state.duration || null,
+            paused: e._jf.paused === true,
+            profileLabel: e._jf.profile || null,
+            device: e._jf.device || null,
+          })
+        }
+      }
+      require('../utils/jellyfinLive').recordLive(slicksyncUserId, playing, `${serverKey}|${userId}`)
+    } catch {}
+  }
+
   return {
     type: 'jellyfin',
     serverKind,
@@ -489,35 +527,66 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
         }
       }
 
-      // Now Playing reads this, between polls - see utils/jellyfinLive.js.
-      // Everything playing on any of the person's sign-ins counts, not only
-      // the entry that won the merge for its title.
-      try {
-        const playing = []
-        for (const entries of [own, ...reads]) {
-          if (!entries) continue
-          for (const e of entries.values()) {
-            if (!e._jf.live) continue
-            playing.push({
-              itemId: e._id,
-              itemType: e.type,
-              videoId: e.type === 'series' ? e.state.video_id : null,
-              itemName: e.name || null,
-              poster: e.poster,
-              season: e.state.season,
-              episode: e.state.episode,
-              positionMs: e.state.timeOffset || 0,
-              durationMs: e.state.duration || null,
-              paused: e._jf.paused === true,
-              profileLabel: e._jf.profile || null,
-              device: e._jf.device || null,
-            })
-          }
-        }
-        require('../utils/jellyfinLive').recordLive(slicksyncUserId, playing)
-      } catch {}
-
+      recordPlaying([own, ...reads])
       return [...merged.values()]
+    },
+
+    /**
+     * Only what is playing, on their own sign-in and every profile they
+     * track, left for Now Playing the way getLibrary() leaves it. For a
+     * server that just pushed a change (utils/jellyfinSocket.js). Records
+     * nothing when any read fails: the last list stands until the next pass.
+     */
+    async readLive() {
+      const profiles = await profileViewers()
+      const reads = await Promise.all([self, ...profiles].map((viewer) => readViewer(viewer, { liveOnly: true })))
+      recordPlaying(reads)
+      return reads.reduce((n, entries) => n + [...entries.values()].filter((e) => e._jf.live).length, 0)
+    },
+
+    /**
+     * Where to follow this sign-in's sessions list as it changes, or null
+     * when the server doesn't push one: a real Jellyfin does, AIOMetadata
+     * from 4.3; AIOStreams' socket stays silent. Same device as every other
+     * request, so the server sees one SlickSync session, not two.
+     */
+    async liveSocket() {
+      if (serverKind === 'aiostreams') return null
+      if (serverKind === 'aiometadata' && !(await aiomAtLeast(base, [4, 3, 0]))) return null
+      let url
+      try { url = new URL(`${base}/socket`) } catch { return null }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+      url.searchParams.set('deviceId', device)
+      const { authorizationHeader } = require('./jellyfinAuth')
+      return {
+        url: url.toString(),
+        headers: { Authorization: authorizationHeader({ token, deviceId: device }) },
+        // AIOMetadata lists only devices that keep their own socket open; a
+        // player that just reports playback shows up in its UserDataChanged
+        // (sent on start, pause and stop, never on position ticks) instead.
+        userDataHints: serverKind === 'aiometadata',
+      }
+    },
+
+    /**
+     * Says SlickSync's session plays nothing and takes no commands. With its
+     * socket open, AIOMetadata would otherwise offer "SlickSync" in its apps'
+     * cast menus (it counts any device with a socket as controllable unless
+     * told otherwise, and forgets that after 7 days).
+     */
+    async declareWatchOnly() {
+      await call('/Sessions/Capabilities/Full', { method: 'POST', body: { PlayableMediaTypes: [], SupportedCommands: [], SupportsMediaControl: false } })
+    },
+
+    /**
+     * Whether a "played" this server is sent keeps the date it is given:
+     * a real Jellyfin does; AIOStreams through a dated stop at the end
+     * (watchCopy's markPlayed); AIOMetadata from 4.0 - older ones show today.
+     */
+    async keepsPlayedDates() {
+      if (serverKind !== 'aiometadata') return true
+      return aiomAtLeast(base, [4, 0, 0])
     },
 
     /** What is playing for this user now, straight from the server. */
@@ -759,6 +828,13 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
       return ticksToMs(it?.RunTimeTicks)
     },
 
+    /** One item's played mark for the sign-in or a household profile: { played, playedAt (ms, 0 unknown), playCount }. */
+    async playedState(itemId, profile = null) {
+      const viewer = await viewerFor(profile)
+      const ud = (await call(`/Items/${itemId}?userId=${viewer.userId}`, {}, viewer))?.UserData || {}
+      return { played: ud.Played === true, playedAt: dateMs(ud.LastPlayedDate) || 0, playCount: Number(ud.PlayCount) || 0 }
+    },
+
     /** Put a resume point on an item (0 clears it). */
     async setPosition(itemId, positionMs, profile = null, at = null) {
       const viewer = await viewerFor(profile)
@@ -819,4 +895,4 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
   }
 }
 
-module.exports = { createJellyfinProvider, stremioIdFromProviderIds, decodePackedId, encodePackedId, ticksToMs, splitStremioId, takesRemoteControl }
+module.exports = { createJellyfinProvider, stremioIdFromProviderIds, decodePackedId, encodePackedId, ticksToMs, splitStremioId, takesRemoteControl, aiomAtLeast }

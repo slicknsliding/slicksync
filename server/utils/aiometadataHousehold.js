@@ -45,7 +45,8 @@ function userIdFor(uuid, userId) {
   return crypto.createHash('md5').update(`${serverId}|user|${userId}`).digest('hex')
 }
 
-async function request(url, { method = 'GET', body } = {}) {
+// A refusal carries AIOMetadata's own status as `upstream`.
+async function request(url, { method = 'GET', body, headers } = {}) {
   const strict = restrictsPrivateAddresses()
   if (strict) {
     const { assertSafeUrl } = require('./safeUrl')
@@ -55,7 +56,7 @@ async function request(url, { method = 'GET', body } = {}) {
   try {
     const init = {
       method,
-      headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     }
@@ -68,8 +69,8 @@ async function request(url, { method = 'GET', body } = {}) {
     const refused = /^(blocked host|unsupported protocol|invalid url|too many redirects)$/.test(e?.message || '')
     throw fail(refused ? 'AIOMetadata sent this server to an address it does not connect to' : `Could not reach AIOMetadata: ${e?.cause?.code || e?.message || 'network error'}`, 502)
   }
-  const data = await res.json().catch(() => null)
-  if (!res.ok) throw fail(data?.error || `AIOMetadata answered ${res.status}`, res.status === 401 ? 409 : res.status >= 500 ? 502 : 400)
+  const data = await require('./boundedBody').readJsonBounded(res)
+  if (!res.ok) throw Object.assign(fail(data?.error || `AIOMetadata answered ${res.status}`, res.status === 401 ? 409 : res.status >= 500 ? 502 : 400), { upstream: res.status })
   return data
 }
 
@@ -79,8 +80,19 @@ async function readConfig({ base, uuid, password }) {
   return data.config
 }
 
-async function writeConfig({ base, uuid, password }, config) {
+async function writeConfig({ base, uuid, password }, config, after = null) {
   await request(`${base}/api/config/update/${encodeURIComponent(uuid)}`, { method: 'PUT', body: { config, password } })
+  // So the 30-minute look takes this change as SlickSync's own (utils/aiometadataConfig.js).
+  require('./aiometadataConfig').noteOwnWrite(base, uuid)
+  // And keep it as SlickSync's own version now, read back as AIOMetadata saved
+  // it (it hashes PINs), so a restart before the next look doesn't report it
+  // as someone else's change. AIOStreams does the same after its writes.
+  if (after?.prisma && after.owner) {
+    try {
+      const saved = await readConfig({ base, uuid, password })
+      await require('./aiometadataConfig').rebaseline(after.prisma, after.owner, saved, after.reason || 'slicksync')
+    } catch { /* the next look still knows it was SlickSync (noteOwnWrite) */ }
+  }
 }
 
 /**
@@ -98,8 +110,9 @@ async function rememberAccess(prisma, encrypt, person, { probe, password }) {
   const slash = String(password).lastIndexOf('/')
   if (slash > 0) candidates.push(password.slice(0, slash))
   for (const candidate of candidates) {
+    let config
     try {
-      await readConfig({ ...where, password: candidate })
+      config = await readConfig({ ...where, password: candidate })
     } catch {
       continue
     }
@@ -108,6 +121,8 @@ async function rememberAccess(prisma, encrypt, person, { probe, password }) {
         where: { id: person.id },
         data: { aioConfigId: where.uuid, aioConfigPassword: encrypt(candidate, { appAccountId: person.accountId || 'default' }) },
       })
+      // The first version for the history, so it isn't empty until the next look.
+      await require('./aiometadataConfig').rebaseline(prisma, { ...person, jellyfinServerUrl: probe.serverUrl, aioConfigId: where.uuid }, config, 'seen').catch(() => {})
       return true
     } catch {
       return false // a failed save never fails the sign-in
@@ -169,7 +184,7 @@ async function addUser(prisma, decrypt, encrypt, owner, { name, pin }) {
   let id = clean.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'user'
   if (!ID.test(id) || users.some((u) => u?.id === id)) id = `${id.slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`.replace(/^-+/, '')
   config.jellyfinUsers = [...users, { id, name: clean, ...(lock ? { pin: lock } : {}) }]
-  await writeConfig(access, config)
+  await writeConfig(access, config, { prisma, owner })
 
   const tracked = await signInOnce(prisma, encrypt, owner, { jellyfinUserId: userIdFor(access.uuid, id), name: clean }, access.password, lock)
   return { tracked }
@@ -187,11 +202,11 @@ async function setUserPin(prisma, decrypt, encrypt, owner, profile, pin) {
   if (!user) throw fail(`${profile.name} isn't a profile in this AIOMetadata configuration any more.`, 409)
   if (lock) user.pin = lock
   else delete user.pin
-  await writeConfig(access, config)
+  await writeConfig(access, config, { prisma, owner })
 
   const tracked = await signInOnce(prisma, encrypt, owner, { jellyfinUserId: profile.jellyfinUserId, name: user.name }, access.password, lock)
   if (!tracked) await prisma.jellyfinProfile.update({ where: { id: profile.id }, data: { token: null, needsPin: !!lock } })
   return { tracked }
 }
 
-module.exports = { rememberAccess, canManage, hasPins, addUser, setUserPin, userIdFor, configOf, accessFor, readConfig, writeConfig }
+module.exports = { rememberAccess, canManage, hasPins, addUser, setUserPin, userIdFor, configOf, accessFor, readConfig, writeConfig, request }

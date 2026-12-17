@@ -26,7 +26,8 @@ const REASON: Record<string, string> = {
   unpause: 'Streaming back on',
 };
 
-const TITLE = (name: string) => `AIOStreams history for ${name}`;
+export type Kind = 'aiostreams' | 'aiometadata';
+const TITLE = (name: string, kind: Kind = 'aiostreams') => `${kind === 'aiometadata' ? 'AIOMetadata' : 'AIOStreams'} history for ${name}`;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const LINE = 'Every version of their configuration SlickSync has seen, newest first.';
 
@@ -45,15 +46,16 @@ export function useAioHistory(userId: string, open: boolean) {
   return { state, setState, error, retry: () => setAttempt((n) => n + 1) };
 }
 
-export function AioHistoryBody({ state, error, retry, onPutBack }: {
+export function AioHistoryBody({ state, error, retry, onPutBack, kind = 'aiostreams' }: {
   state: AioHistory | null;
   error: string | null;
   retry: () => void;
   onPutBack: (v: Version) => void;
+  kind?: Kind;
 }) {
   if (error) return <LoadErrorInline error={error} onRetry={retry} />;
   if (!state) return <div className="h-24 rounded-xl skeleton-fill" />;
-  if (!state.available) return <p className="text-xs text-default">Only for someone added with their AIOStreams configuration password.</p>;
+  if (!state.available) return <p className="text-xs text-default">Only for someone added with their {kind === 'aiometadata' ? 'AIOMetadata' : 'AIOStreams'} configuration password.</p>;
   if (state.versions.length === 0) return <p className="text-xs text-subtle">Nothing kept yet - the configuration is read every 30 minutes.</p>;
   return (
     <div className="space-y-2">
@@ -79,7 +81,11 @@ export function AioHistoryBody({ state, error, retry, onPutBack }: {
               </button>
             )}
           </div>
-          <p className="text-subtle">{plural(v.addons, 'addon')} · {plural(v.services, 'service')} · {plural(v.users, 'profile')}</p>
+          <p className="text-subtle">
+            {kind === 'aiometadata'
+              ? `${plural(v.catalogs ?? 0, 'catalog')} · ${plural(v.users, 'household user')}`
+              : `${plural(v.addons ?? 0, 'addon')} · ${plural(v.services ?? 0, 'service')} · ${plural(v.users, 'profile')}`}
+          </p>
           {v.changes.length > 0 && <p className="text-muted">Since the one before: {v.changes.join(', ')}</p>}
         </div>
       ))}
@@ -88,21 +94,23 @@ export function AioHistoryBody({ state, error, retry, onPutBack }: {
 }
 
 /** "Put it back?" - choosing what to keep as it is now, then putting the version back. */
-export function PutBackDialog({ userId, name, version, onClose, onDone }: {
+export function PutBackDialog({ userId, name, version, onClose, onDone, kind = 'aiostreams' }: {
   userId: string;
   name: string;
+  kind?: Kind;
   version: Version | null;
   onClose: () => void;
   onDone: (state: AioHistory) => void;
 }) {
-  const [keep, setKeep] = useState({ services: true, users: true, apiKeys: true });
+  const [keep, setKeep] = useState({ services: true, users: true, apiKeys: true, signins: true });
+  const aiom = kind === 'aiometadata';
   const [busy, setBusy] = useState(false);
   const doRestore = async () => {
     if (!version) return;
     setBusy(true);
     try {
       onDone(await api.restoreAioVersion(userId, version.id, keep));
-      toast.success(`${name}'s AIOStreams configuration is back to how it was`);
+      toast.success(`${name}'s ${aiom ? 'AIOMetadata' : 'AIOStreams'} configuration is back to how it was`);
       onClose();
     } catch (e: any) {
       toast.error(e?.message || 'Could not put that version back');
@@ -114,12 +122,15 @@ export function PutBackDialog({ userId, name, version, onClose, onDone }: {
     <Modal
       isOpen={!!version}
       onClose={() => { if (!busy) onClose(); }}
-      title={version ? `Put ${name}'s configuration back to ${new Date(version.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}?` : ''}
+      title={version ? `Put ${name}${aiom ? '’s AIOMetadata' : "'s"} configuration back to ${new Date(version.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}?` : ''}
     >
       <div className="space-y-4">
-        <p className="text-sm text-muted">Its addons, filters and settings come back. Keep what is there now for:</p>
+        <p className="text-sm text-muted">{aiom ? 'Its catalogs, language and settings come back.' : 'Its addons, filters and settings come back.'} Keep what is there now for:</p>
         <div className="space-y-2">
-          {([['services', 'Debrid services and their keys'], ['users', 'Profiles and PINs'], ['apiKeys', 'API keys']] as const).map(([k, label]) => (
+          {(aiom
+            ? ([['users', 'Household users and their PINs'], ['signins', 'Other apps’ sign-ins to it'], ['apiKeys', 'API keys (TMDb, TVDB and others)']] as const)
+            : ([['services', 'Debrid services and their keys'], ['users', 'Profiles and PINs'], ['apiKeys', 'API keys']] as const)
+          ).map(([k, label]) => (
             <label key={k} className="flex items-center gap-2 text-sm text-default">
               <input type="checkbox" checked={keep[k]} onChange={(e) => setKeep((cur) => ({ ...cur, [k]: e.target.checked }))} />
               {label}
@@ -139,7 +150,7 @@ export function PutBackDialog({ userId, name, version, onClose, onDone }: {
  * "History" on an AIOStreams person's Users card: the same pill and box as
  * Sync history on the other cards, between Limits and Caught up.
  */
-export function AioHistoryPill({ userId, name }: { userId: string; name: string }) {
+export function AioHistoryPill({ userId, name, kind = 'aiostreams' }: { userId: string; name: string; kind?: Kind }) {
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [restoring, setRestoring] = useState<Version | null>(null);
@@ -166,13 +177,13 @@ export function AioHistoryPill({ userId, name }: { userId: string; name: string 
         anchor={() => button.current?.getBoundingClientRect() ?? null}
         pointer="start"
         onClose={() => setOpen(false)}
-        title={TITLE(name)}
+        title={TITLE(name, kind)}
         line={LINE}
         note={hasVersions ? 'Read every 30 minutes.' : undefined}
       >
-        <AioHistoryBody {...history} onPutBack={(v) => { setRestoring(v); setOpen(false); }} />
+        <AioHistoryBody {...history} kind={kind} onPutBack={(v) => { setRestoring(v); setOpen(false); }} />
       </HistoryPopup>
-      <PutBackDialog userId={userId} name={name} version={restoring} onClose={() => setRestoring(null)} onDone={history.setState} />
+      <PutBackDialog userId={userId} name={name} kind={kind} version={restoring} onClose={() => setRestoring(null)} onDone={history.setState} />
     </span>
   );
 }

@@ -476,6 +476,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup })
         keepServices: keep.services !== false,
         keepPersonas: keep.users !== false,
         keepApiKeys: keep.apiKeys !== false,
+        keepSignins: keep.signins !== false, // AIOMetadata only
       });
       res.json(await require('../utils/aioConfigHistory').historyFor(prisma, getAccountId(req), String(req.params.id)));
     } catch (error) {

@@ -118,6 +118,16 @@ function makeData() {
         if (!dismissals.some((d) => d.accountId === k.accountId && d.userId === k.userId && d.showId === k.showId)) dismissals.push({ ...create })
       },
     },
+    // Already finished marks (server/utils/watchedMarks.js).
+    watchedMark: Object.assign(table([]), {
+      upsert: async function ({ where, create, update }) {
+        const k = where.accountId_userId_videoId
+        const found = this.rows.find((r) => r.accountId === k.accountId && r.userId === k.userId && r.videoId === k.videoId)
+        if (found) { Object.assign(found, update); return found }
+        this.rows.push({ ...create })
+        return create
+      },
+    }),
     personPushSubscription: table([
       { id: 'd1', accountId: 'acc1', userId: 'sA', endpoint: 'https://push.example.com/a1', p256dh: 'x', auth: 'y', userAgent: 'Mozilla/5.0 (iPhone) Safari', label: null, lastSeenAt: null, createdAt: hoursAgo(30) },
       { id: 'd2', accountId: 'acc1', userId: 'sA', endpoint: 'https://push.example.com/a2', p256dh: 'x', auth: 'y', userAgent: 'Mozilla/5.0 (Windows) Chrome', label: 'Work laptop', lastSeenAt: hoursAgo(2), createdAt: hoursAgo(20) },
@@ -172,6 +182,7 @@ const NEW_ROUTES = [
   ['POST', '/switch-nuvio-profile', 'body', { targetId: 'nP2' }],
   ['GET', '/continue-watching', 'query'],
   ['POST', '/continue-watching/dismiss', 'body', { showId: 'tt0000001' }],
+  ['POST', '/continue-watching/finished', 'body', { showId: 'tt0000001', season: 1, episode: 1 }],
   ['POST', '/push/devices', 'body'],
   ['PATCH', '/push/devices/d1', 'body', { label: 'Taken over' }],
   ['DELETE', '/push/devices/d1', 'body'],
@@ -423,6 +434,29 @@ test('continue watching: only a title from their own history can be removed, and
   // A housemate's row is unaffected (the same show, if they had it, stays).
   const theirs = await call('GET', '/continue-watching', { key: stremioKey('b@example.com'), query: { userId: 'sB' } })
   assert.deepEqual(theirs.body.items.map((i) => i.showId), ['tt0000003'])
+})
+
+test('continue watching: Already finished marks only their own card, and Undo takes it back', async () => {
+  const key = stremioKey('a@example.com')
+  const finished = (body) => call('POST', '/continue-watching/finished', { key, body: { userId: 'sA', ...body } })
+  // A housemate's show, one nobody watched, and bad numbers.
+  assert.equal((await finished({ showId: 'tt0000003', season: 1, episode: 1 })).status, 404)
+  assert.equal((await finished({ showId: 'tt9999999', season: 1, episode: 1 })).status, 404)
+  assert.equal((await finished({ showId: 'tt0000001', season: 1 })).status, 400)
+  assert.equal((await finished({ showId: 'tt0000001', season: 1, episode: 0.5 })).status, 400)
+  assert.equal(data.watchedMark.rows.length, 0)
+
+  const ok = await finished({ showId: 'tt0000001', season: 1, episode: 1 })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.previousAt, null)
+  assert.deepEqual(data.watchedMark.rows.map((m) => [m.accountId, m.userId, m.videoId]), [['acc1', 'sA', 'tt0000001:1:1']])
+  // Asking as someone else for sA's card is refused, and changes nothing.
+  assert.equal((await call('POST', '/continue-watching/finished', { key: stremioKey('b@example.com'), body: { userId: 'sA', showId: 'tt0000001', season: 1, episode: 1, undo: true } })).status, 401)
+  assert.equal(data.watchedMark.rows.length, 1)
+
+  const undo = await finished({ showId: 'tt0000001', season: 1, episode: 1, undo: true })
+  assert.equal(undo.status, 200)
+  assert.equal(data.watchedMark.rows.length, 0)
 })
 
 // ---- notification devices ---------------------------------------------------

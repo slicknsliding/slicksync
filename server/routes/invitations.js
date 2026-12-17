@@ -40,6 +40,53 @@ async function tellGroupMissing(prisma, accountId, { username, userId, groupName
   }
 }
 
+// Which app joining put addons in ('stremio' or 'nuvio'), or null when it sent
+// none: no group, Sync on join off, a group with no addons, a Jellyfin sign-in,
+// or a sync that failed. Read back from the sync history, so the join page
+// only says the addons arrived when they did.
+// The app a person joined with, for the joining page's "Next, in <app>" line:
+// 'stremio' | 'nuvio' | 'jellyfin' | 'aiostreams', or null when there is no
+// step to name (an AIOMetadata sign-in).
+function joinedAppOf(request) {
+  const kind = request?.providerType || 'stremio'
+  if (kind === 'nuvio') return 'nuvio'
+  if (kind === 'jellyfin') {
+    const server = request?.jellyfinServerKind || 'jellyfin'
+    return server === 'aiostreams' ? 'aiostreams' : server === 'jellyfin' ? 'jellyfin' : null
+  }
+  return kind === 'stremio' ? 'stremio' : null
+}
+
+// An invitation's welcome line: plain text on one line, 200 characters at most.
+const WELCOME_LINE_MAX = 200
+function cleanWelcomeLine(value) {
+  if (typeof value !== 'string') return null
+  const plain = Array.from(value, (ch) => { const c = ch.codePointAt(0); return c < 32 || c === 127 ? ' ' : ch }).join('')
+  const line = plain.replace(/\s+/g, ' ').trim()
+  return line ? Array.from(line).slice(0, WELCOME_LINE_MAX).join('') : null
+}
+
+async function addonsSentTo(prisma, request) {
+  try {
+    if (request?.status !== 'completed' || !prisma?.syncLog) return null
+    const kind = request.providerType || 'stremio'
+    if (kind !== 'stremio' && kind !== 'nuvio') return null
+    const user = await prisma.user.findFirst({
+      where: { accountId: request.accountId || request.invitation?.accountId, email: request.email, providerType: kind },
+      select: { id: true },
+    })
+    if (!user) return null
+    const sent = await prisma.syncLog.findFirst({
+      where: { userId: user.id, provider: kind, source: 'invite', ok: true, added: { not: null } },
+      select: { id: true },
+    })
+    return sent ? kind : null
+  } catch (e) {
+    console.warn('[invitations] could not tell whether addons were sent:', e?.message)
+    return null
+  }
+}
+
 // Approving a sign-in request: the one code path behind the Approve button and
 // behind an invitation that lets people in right away (autoApprove). Returns
 // { status, body } for the route to send; throws only on an unexpected failure.
@@ -58,6 +105,19 @@ function oneAtATime(key, fn) {
   approvalQueues.set(key, settled)
   settled.then(() => { if (approvalQueues.get(key) === settled) approvalQueues.delete(key) })
   return run
+}
+
+// /complete: takes the invitation's seat in the same queue approvals use,
+// after checking it is still usable. Returns null, or why it can't be used.
+function takeInviteSeat(prisma, invitationId) {
+  return oneAtATime(invitationId, async () => {
+    const inv = await prisma.invitation.findUnique({ where: { id: invitationId } })
+    if (!inv || !inv.isActive) return 'Invitation is not active'
+    if (inv.expiresAt && new Date(inv.expiresAt) < new Date()) return 'Invitation has expired'
+    if (inv.maxUses != null && inv.maxUses > 0 && inv.currentUses >= inv.maxUses) return 'Invitation has reached maximum uses'
+    await prisma.invitation.update({ where: { id: invitationId }, data: { currentUses: { increment: 1 } } })
+    return null
+  })
 }
 
 async function acceptInviteRequest(prisma, decrypt, args) {
@@ -311,6 +371,10 @@ async function acceptInviteRequestNow(prisma, decrypt, { requestId, accountId, g
   }
 
   // LEGACY FLOW: No stremioAuthKey — just mark as accepted (user will do OAuth separately)
+  // Such a request takes its seat only at /complete, so it is never let in
+  // automatically: accepted without a seat, any number of them could be
+  // completed past the invitation's use limit. It waits for the admin.
+  if (auto) return { status: 409, body: { error: 'This request waits for the admin' } }
   const updatedRequest = await prisma.inviteRequest.update({
     where: { id: requestId },
     data: {
@@ -404,7 +468,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
       const accountId = getAccountId(req)
       if (!accountId) return res.status(401).json({ error: 'Unauthorized' })
 
-      const { name, maxUses, expiresAt, groupName, syncOnJoin, autoApprove, membershipDurationDays } = req.body
+      const { name, maxUses, expiresAt, groupName, syncOnJoin, autoApprove, membershipDurationDays, welcomeLine } = req.body
 
       // make sure code is unique
       let inviteCode
@@ -448,7 +512,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
           membershipDurationDays: parsedMembershipDuration,
           isActive: true,
           syncOnJoin: syncOnJoin === true,
-          autoApprove: autoApprove === true
+          autoApprove: autoApprove === true,
+          welcomeLine: cleanWelcomeLine(welcomeLine)
         }
       })
 
@@ -569,6 +634,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, encrypt, decrypt, assig
 
       const updateData = {}
       if (name !== undefined) updateData.name = name || null
+      if (req.body.welcomeLine !== undefined) updateData.welcomeLine = cleanWelcomeLine(req.body.welcomeLine)
       if (groupName !== undefined) updateData.groupName = groupName || null
       if (syncOnJoin !== undefined) updateData.syncOnJoin = syncOnJoin === true
       if (autoApprove !== undefined) updateData.autoApprove = autoApprove === true
@@ -913,6 +979,8 @@ async function getStremioUserInfo(authKey, username, email) {
 module.exports.generateInviteCode = generateInviteCode
 module.exports.INVITE_CODE_ALPHABET = INVITE_CODE_ALPHABET
 module.exports.INVITE_CODE_LENGTH = INVITE_CODE_LENGTH
+module.exports.joinedAppOf = joinedAppOf
+module.exports.cleanWelcomeLine = cleanWelcomeLine
 
 // Public invite routes (no auth required)
 // These routes are mounted at /invite/:inviteCode/*
@@ -1468,7 +1536,13 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
 
       // The stored sign-in stays on the server.
       const { jellyfinToken: _token, stremioAuthKey: _key, nuvioRefreshToken: _refresh, ...safeRequest } = shown
-      res.json(safeRequest)
+      const inNow = shown.status === 'completed'
+      res.json({
+        ...safeRequest,
+        addonsIn: await addonsSentTo(prisma, shown),
+        joinedWith: inNow ? joinedAppOf(shown) : null,
+        welcomeLine: inNow ? invitation.welcomeLine || null : null,
+      })
     } catch (error) {
       await discardMade()
       console.error('Error submitting invite request:', error)
@@ -1520,7 +1594,13 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
       res.json({
         status: request.status,
         groupName: request.groupName || request.invitation.groupName || null,
-        createdAt: request.createdAt
+        createdAt: request.createdAt,
+        // 'stremio' or 'nuvio' once joining put addons there, else null.
+        addonsIn: await addonsSentTo(prisma, request),
+        // Once they are in: the app they joined with, and the invitation's
+        // welcome line, for the "You're in" card.
+        joinedWith: request.status === 'completed' ? joinedAppOf(request) : null,
+        welcomeLine: request.status === 'completed' ? request.invitation.welcomeLine || null : null,
       })
     } catch (error) {
       console.error('Error checking request status:', error)
@@ -1844,7 +1924,11 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
         }
       }
 
-      const newUser = await prisma.user.create({
+      const seatRefused = await takeInviteSeat(prisma, invitation.id)
+      if (seatRefused) return res.status(400).json({ error: seatRefused })
+      let newUser
+      try {
+        newUser = await prisma.user.create({
         data: {
           accountId: invitation.accountId,
           email: email.trim().toLowerCase(),
@@ -1855,6 +1939,11 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
           inviteCode: invitation.inviteCode
         }
       })
+      } catch (createError) {
+        // Give the seat back: nobody joined.
+        await prisma.invitation.update({ where: { id: invitation.id }, data: { currentUses: { decrement: 1 } } }).catch(() => {})
+        throw createError
+      }
 
       try {
         const { emitAutomationEvent } = require('../utils/automation/engine')
@@ -1908,11 +1997,8 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
         }
       }
 
-      // bump the use count
-      const updatedInvitation = await prisma.invitation.update({
-        where: { id: invitation.id },
-        data: { currentUses: invitation.currentUses + 1 }
-      })
+      // The seat was taken before the person was added (takeInviteSeat).
+      const updatedInvitation = await prisma.invitation.findUnique({ where: { id: invitation.id } }) || invitation
 
       // mark request as completed
       await prisma.inviteRequest.update({

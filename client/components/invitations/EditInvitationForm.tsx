@@ -25,7 +25,12 @@ export interface EditableInvitation {
   /** Its end date - this form does not change it, but the switch depends on it. */
   expiresAt?: string;
   jellyfinServerKey?: string | null;
+  /** Quoted on the joining page's "You're in" card. */
+  welcomeLine?: string | null;
 }
+
+// The joining page quotes it; the server keeps 200 characters at most too.
+const WELCOME_LINE_MAX = 200;
 
 export function EditInvitationForm({
   invitation,
@@ -39,6 +44,7 @@ export function EditInvitationForm({
   const [isLoading, setIsLoading] = useState(false);
   const [formData, setFormData] = useState({
     name: invitation.name || '',
+    welcomeLine: invitation.welcomeLine || '',
     groupId: invitation.groupId || '',
     maxUses: invitation.maxUses?.toString() || '',
     membershipDuration: invitation.membershipDuration?.toString() || '',
@@ -59,6 +65,8 @@ export function EditInvitationForm({
       await api.updateInvitation(invitation.id, {
         jellyfinServerKey,
         name: formData.name || undefined,
+        // Sent even when empty, so clearing it takes it off.
+        welcomeLine: formData.welcomeLine.trim(),
         groupId: formData.groupId || undefined,
         groupName: selectedGroup?.name || undefined,
         maxUses: formData.maxUses ? parseInt(formData.maxUses) : undefined,
@@ -91,6 +99,20 @@ export function EditInvitationForm({
         onChange={(e) => setFormData({ ...formData, name: e.target.value })}
         hint="Optional. If empty, the invite code will be used as the name."
       />
+
+      <div>
+        <label htmlFor="edit-invite-welcome-line" className="block text-sm font-medium mb-2 text-muted">Welcome line</label>
+        <textarea
+          id="edit-invite-welcome-line"
+          rows={2}
+          maxLength={WELCOME_LINE_MAX}
+          placeholder="e.g., Welcome! Movie night is Fridays."
+          value={formData.welcomeLine}
+          onChange={(e) => setFormData({ ...formData, welcomeLine: e.target.value.replace(/[\r\n]+/g, ' ') })}
+          className="w-full px-4 py-3 rounded-xl bg-subtle border border-default text-default focus:outline-none focus:border-primary resize-none"
+        />
+        <p className="mt-1.5 text-xs text-subtle">Optional. Shown on the “You’re in” card after someone joins.</p>
+      </div>
 
       <Select
         label="Assign to Group"

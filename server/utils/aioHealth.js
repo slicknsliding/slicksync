@@ -68,7 +68,7 @@ async function call(base, path, { auth, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
     const refused = /^(blocked host|unsupported protocol|invalid url|too many redirects)$/.test(e?.message || '')
     throw fail(timedOut ? 'AIOStreams did not answer in time' : refused ? 'AIOStreams sent this server to an address it does not connect to' : `Could not reach AIOStreams: ${e?.cause?.code || e?.message || 'network error'}`, 502)
   }
-  const body = await res.json().catch(() => null)
+  const body = await require('./boundedBody').readJsonBounded(res)
   if (!res.ok || body?.success === false) {
     const message = body?.error?.message || `AIOStreams answered ${res.status}`
     throw fail(message, res.status === 401 || res.status === 403 ? res.status : res.status >= 500 ? 502 : 400)
