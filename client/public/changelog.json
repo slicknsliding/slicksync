@@ -1,8 +1,8 @@
 [
   {
-    "version": "1.115.0",
+    "version": "1.115.1",
     "date": "2026-12-17",
-    "title": "1.115.0 - Already finished, Remove from Activity in every app, a person’s own new-episode alerts, and merges that keep every sign-in",
+    "title": "1.115.1 - Already finished, Remove from Activity in every app, a person’s own new-episode alerts, and merges that keep every sign-in",
     "features": [
       "Continue Watching cards have Already finished (Already watched on an Up next card): the episode counts as watched for that person and the card moves on to the next one, or leaves when nothing newer has aired. It’s on the Dashboard and on a person’s own Home, with Undo. It’s SlickSync’s own mark: watch history stays as it is and nothing is sent to their app.",
       "In a show’s details, right-click an episode (hold it on a phone) for Mark watched or Mark not watched, plus a catch-up such as “Mark E1-E3 watched”.",
@@ -24,6 +24,7 @@
       "Public hosts: a start whose database update didn’t finish raises a Superadmin alert and a warning at the top of the panel until a start goes clean. If the update helper can’t start, Roll back still returns to the version before."
     ],
     "bugFixes": [
+      "Someone added to AIOMetadata from SlickSync no longer stops AIOMetadata’s People page from opening, and anyone added before is put right on their own a few minutes after updating.",
       "A rewatched film’s watch time counts from the rewatch’s own start, instead of only once it passed where the first viewing stopped.",
       "On a private install with no sign-in, a person’s scrobbling app is heard again (their API key was refused).",
       "Health no longer keeps alerts about people who were deleted or merged.",
