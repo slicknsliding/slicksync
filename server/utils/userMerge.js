@@ -42,8 +42,8 @@ async function getMergePreview(prisma, survivorId, donorId, accountId) {
   // let one household read or absorb another's people.
   if (!accountId) throw new Error('Account not found')
   const [survivor, donor] = await Promise.all([
-    prisma.user.findFirst({ where: { id: survivorId, accountId }, select: { id: true, username: true, providerType: true, accountId: true } }),
-    prisma.user.findFirst({ where: { id: donorId, accountId }, select: { id: true, username: true, providerType: true, accountId: true } }),
+    prisma.user.findFirst({ where: { id: survivorId, accountId }, select: { id: true, username: true, providerType: true, jellyfinServerKind: true, accountId: true } }),
+    prisma.user.findFirst({ where: { id: donorId, accountId }, select: { id: true, username: true, providerType: true, jellyfinServerKind: true, accountId: true } }),
   ])
   if (!survivor) throw new Error('Survivor user not found')
   if (!donor) throw new Error('Donor user not found')
@@ -57,6 +57,14 @@ async function getMergePreview(prisma, survivorId, donorId, accountId) {
   const donorProfile = await prisma.user.findFirst({ where: { id: donorId, accountId }, select: { nuvioProfileId: true } })
   if (donor.providerType === 'nuvio' && Number(donorProfile?.nuvioProfileId || 1) > 1) {
     throw new Error('This is one profile of a shared Nuvio account. Combine profiles from Nuvio profiles on the Users page instead')
+  }
+  // A person holds one sign-in per app. The donor brings every sign-in it
+  // has - its own and any an earlier merge gave it - so none may already be
+  // on the survivor.
+  const [survivorSignIns, donorSignIns] = await Promise.all([signInsOf(prisma, survivor), signInsOf(prisma, donor)])
+  const clash = [...donorSignIns.keys()].find((type) => survivorSignIns.has(type))
+  if (clash) {
+    throw new Error(`Both people already have a ${survivorSignIns.get(clash)} sign-in. A person keeps one sign-in per app: undo one of the earlier merges first`)
   }
 
   const [movieCount, episodeCount, sessionCount, snapshotCount, survivorGroup, donorGroup] = await Promise.all([
@@ -82,7 +90,90 @@ async function getMergePreview(prisma, survivorId, donorId, accountId) {
     // receives. Surfaced here so the admin can decide via normal group
     // management afterward instead.
     groupsDiffer: !!(donorGroup && (!survivorGroup || donorGroup.id !== survivorGroup.id)),
+    // Every sign-in the survivor ends up with.
+    signIns: [...new Set([...survivorSignIns.values(), ...donorSignIns.values()])],
   }
+}
+
+const APP_NAME = { stremio: 'Stremio', nuvio: 'Nuvio', jellyfin: 'Jellyfin' }
+const KIND_NAME = { aiostreams: 'AIOStreams', aiometadata: 'AIOMetadata' }
+const appName = (type, kind) => (type === 'jellyfin' && KIND_NAME[kind]) || APP_NAME[type] || type
+
+/**
+ * A person's sign-ins, app -> name: their own login and each one a merge gave
+ * them. A sign-in SlickSync made for a household Jellyfin server isn't
+ * counted - a merged-in login of the same app takes its place.
+ */
+async function signInsOf(prisma, user) {
+  const out = new Map([[user.providerType || 'stremio', appName(user.providerType || 'stremio', user.jellyfinServerKind)]])
+  const credentials = await prisma.userProviderCredential.findMany({ where: { userId: user.id } }).catch(() => [])
+  for (const c of credentials) if (!c.origin && !out.has(c.providerType)) out.set(c.providerType, appName(c.providerType, c.jellyfinServerKind))
+  return out
+}
+
+/**
+ * The merge Undo reverses: the newest one. A sign-in the donor brought along
+ * from an earlier merge of its own is older, and goes back with its donor.
+ */
+function newestMerge(prisma, survivorId) {
+  return prisma.userProviderCredential.findFirst({ where: { userId: survivorId, origin: null }, orderBy: { createdAt: 'desc' } })
+}
+
+function readArchive(dataDir, file) {
+  try { return JSON.parse(fs.readFileSync(path.join(dataDir, 'backup', 'merges', file), 'utf8')) } catch { return null }
+}
+
+/**
+ * Merges made before Dec 16 2026 left the donor's own merged-in sign-ins,
+ * and its AIOStreams/AIOMetadata household, under the donor's id - which no
+ * longer exists, so nothing read them again: merging a Stremio+Nuvio person
+ * into their Jellyfin person lost the Stremio sign-in. Each goes to the
+ * person the donor was merged into (following merges of merges), unless that
+ * person already has a sign-in for that app. Safe to run at every start.
+ */
+async function rehomeLeftSignIns(prisma) {
+  const credentials = await prisma.userProviderCredential.findMany()
+  const profiles = prisma.jellyfinProfile ? await prisma.jellyfinProfile.findMany({ select: { id: true, ownerUserId: true, ownUserId: true, jellyfinUserId: true } }) : []
+  const ids = new Set([...credentials.map((c) => c.userId), ...profiles.flatMap((p) => [p.ownerUserId, p.ownUserId].filter(Boolean))])
+  const people = new Map((await prisma.user.findMany({ where: { id: { in: [...ids] } }, select: { id: true, providerType: true } })).map((u) => [u.id, u]))
+  // Who absorbed whom: a merge's credential names its donor.
+  const absorbedBy = new Map(credentials.filter((c) => !c.origin && c.donorId).map((c) => [c.donorId, c.userId]))
+  const resolve = (id) => {
+    const seen = new Set()
+    let at = id
+    while (!people.has(at)) {
+      if (seen.has(at) || !absorbedBy.has(at)) return null
+      seen.add(at)
+      at = absorbedBy.get(at)
+    }
+    return at === id ? null : at
+  }
+  const held = (userId) => new Set([people.get(userId)?.providerType, ...credentials.filter((c) => c.userId === userId).map((c) => c.providerType)])
+  let moved = 0
+  for (const c of credentials) {
+    if (people.has(c.userId)) continue
+    const to = resolve(c.userId)
+    if (!to) continue
+    if (held(to).has(c.providerType)) {
+      console.warn(`[merge] A left-behind ${c.providerType} sign-in wasn't put back: that person already has one`)
+      continue
+    }
+    await prisma.userProviderCredential.update({ where: { id: c.id }, data: { userId: to } })
+    c.userId = to
+    moved += 1
+  }
+  for (const p of profiles) {
+    const owner = people.has(p.ownerUserId) ? null : resolve(p.ownerUserId)
+    const own = p.ownUserId && !people.has(p.ownUserId) ? resolve(p.ownUserId) : null
+    if (owner && profiles.some((q) => q.ownerUserId === owner && q.jellyfinUserId === p.jellyfinUserId)) continue
+    if (!owner && !own) continue
+    await prisma.jellyfinProfile.update({ where: { id: p.id }, data: { ...(owner ? { ownerUserId: owner } : {}), ...(own ? { ownUserId: own } : {}) } })
+    if (owner) p.ownerUserId = owner
+    if (own) p.ownUserId = own
+    moved += 1
+  }
+  if (moved) console.log(`[merge] Put ${moved} left-behind sign-in(s) and profile(s) back on the people they were merged into`)
+  return moved
 }
 
 /**
@@ -92,7 +183,7 @@ async function getMergePreview(prisma, survivorId, donorId, accountId) {
 async function getUndoInfo(prisma, survivorId, accountId, { dataDir = path.join(process.cwd(), 'data') } = {}) {
   if (!accountId || !await prisma.user.findFirst({ where: { id: survivorId, accountId }, select: { id: true } })) return null
   // A sign-in made for a Jellyfin server on the Addons page isn't a merge.
-  const credential = await prisma.userProviderCredential.findFirst({ where: { userId: survivorId, origin: null } })
+  const credential = await newestMerge(prisma, survivorId)
   if (!credential) return null
   // The donor's User row is gone by the time this is called (that's the
   // whole point of the merge) - its username only still exists in the
@@ -201,9 +292,11 @@ async function mergeUsers(prisma, survivorId, donorId, accountId, { dataDir = pa
   // Filled in by migrateTable/the dismissed/activity passes below as they
   // run, then written to disk once the transaction has actually committed -
   // this IS the recovery data undoMerge() reads back, not just a debug log.
-  const archive = { donorRows: {}, overwrittenSurvivorRows: {}, donorGroupIds: [] }
+  const archive = { donorRows: {}, overwrittenSurvivorRows: {}, donorGroupIds: [], movedCredentialIds: [], droppedDonorCredentials: [], movedProfileIds: [], separatedProfileIds: [] }
 
   await runMembershipTransaction(prisma, donorFull.accountId, async (tx) => {
+    const survivorCredentials = await tx.userProviderCredential.findMany({ where: { userId: survivorId } })
+    const donorCredentials = await tx.userProviderCredential.findMany({ where: { userId: donorId } })
     // A sign-in SlickSync made for a household Jellyfin server gives way to
     // the person's own login being merged in; the server's next sync sees
     // they have one and doesn't make it again.
@@ -226,6 +319,39 @@ async function mergeUsers(prisma, survivorId, donorId, accountId, { dataDir = pa
         mergeArchivePath: archiveFilename,
       },
     })
+
+    // 1b. The sign-ins the donor holds from merges of its own come along.
+    // Left on the donor's id they were never read again - a Stremio+Nuvio
+    // person merged into their Jellyfin person lost the Stremio sign-in. One
+    // per app: a sign-in SlickSync made for a household server gives way on
+    // either side (getMergePreview already refused two real ones).
+    for (const c of donorCredentials) {
+      const mine = survivorCredentials.find((s) => s.providerType === c.providerType)
+      const survivorHasOne = preview.survivor.providerType === c.providerType || (mine && !mine.origin)
+      if (c.origin && (survivorHasOne || mine)) {
+        archive.droppedDonorCredentials.push(c)
+        await tx.userProviderCredential.delete({ where: { id: c.id } })
+        continue
+      }
+      if (survivorHasOne) throw new Error(`Both people already have a ${appName(c.providerType, c.jellyfinServerKind)} sign-in`)
+      if (mine?.origin) await tx.userProviderCredential.delete({ where: { id: mine.id } })
+      await tx.userProviderCredential.update({ where: { id: c.id }, data: { userId: survivorId } })
+      archive.movedCredentialIds.push(c.id)
+    }
+
+    // 1c. The household on the donor's AIOStreams/AIOMetadata sign-in
+    // follows that sign-in, and a household profile that was separated into
+    // the donor is now the survivor's.
+    const donorHoldsJellyfin = donorFull.providerType === 'jellyfin' || donorCredentials.some((c) => c.providerType === 'jellyfin' && !c.origin)
+    if (donorHoldsJellyfin && tx.jellyfinProfile) {
+      const taken = new Set((await tx.jellyfinProfile.findMany({ where: { ownerUserId: survivorId }, select: { jellyfinUserId: true } })).map((r) => r.jellyfinUserId))
+      const owned = (await tx.jellyfinProfile.findMany({ where: { ownerUserId: donorId }, select: { id: true, jellyfinUserId: true } })).filter((r) => !taken.has(r.jellyfinUserId))
+      const separated = await tx.jellyfinProfile.findMany({ where: { ownUserId: donorId }, select: { id: true } })
+      archive.movedProfileIds = owned.map((r) => r.id)
+      archive.separatedProfileIds = separated.map((r) => r.id)
+      if (owned.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.movedProfileIds } }, data: { ownerUserId: survivorId } })
+      if (separated.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.separatedProfileIds } }, data: { ownUserId: survivorId } })
+    }
 
     // 2. WatchActivity has no unique constraint - straight re-point, no collisions possible.
     const donorActivityRows = await tx.watchActivity.findMany({ where: { userId: donorId } })
@@ -306,7 +432,7 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
   if (!accountId || !await prisma.user.findFirst({ where: { id: survivorId, accountId }, select: { id: true } })) {
     throw new Error('No merged account found on this user to undo')
   }
-  const credential = await prisma.userProviderCredential.findFirst({ where: { userId: survivorId, origin: null } })
+  const credential = await newestMerge(prisma, survivorId)
   if (!credential) throw new Error('No merged account found on this user to undo')
   if (!credential.donorId || !credential.mergeArchivePath) {
     throw new Error('This merge predates undo support and has no archive to reverse it from')
@@ -329,10 +455,47 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
     throw new Error('A user with the original donor id already exists - cannot undo safely')
   }
 
+  // The sign-ins the donor brought along from merges of its own go back with
+  // it. Merges made before Dec 16 2026 didn't list them (they were left
+  // behind, and put back on the survivor later): a sign-in whose own merge
+  // was into the donor is the donor's.
+  const giveBack = new Set(archive.movedCredentialIds || [])
+  for (const c of await prisma.userProviderCredential.findMany({ where: { userId: survivorId, origin: null } })) {
+    if (c.id !== credential.id && c.mergeArchivePath && readArchive(dataDir, c.mergeArchivePath)?.survivorId === donorId) giveBack.add(c.id)
+  }
+
   await runMembershipTransaction(prisma, donor.accountId, async (tx) => {
     // 1. Recreate the donor's own User row exactly as it was.
     const { id: _donorId, ...donorFields } = donor
     await tx.user.create({ data: { id: donorId, ...donorFields } })
+
+    // 1b. Its other sign-ins go back to it; one SlickSync had made for a
+    // household server is made again, unless it has one for that app now.
+    const given = giveBack.size ? await tx.userProviderCredential.findMany({ where: { id: { in: [...giveBack] }, userId: survivorId } }) : []
+    if (given.length) await tx.userProviderCredential.updateMany({ where: { id: { in: given.map((c) => c.id) } }, data: { userId: donorId } })
+    for (const c of archive.droppedDonorCredentials || []) {
+      if (await tx.userProviderCredential.findFirst({ where: { OR: [{ id: c.id }, { userId: donorId, providerType: c.providerType }] } })) continue
+      await tx.userProviderCredential.create({ data: { ...c, userId: donorId } })
+    }
+
+    // 1c. The household follows the AIOStreams/AIOMetadata sign-in back.
+    // Older merges didn't list it: when the survivor is left without a
+    // Jellyfin sign-in of any kind, whatever household it holds is the donor's.
+    const donorHoldsJellyfin = donor.providerType === 'jellyfin' || given.some((c) => c.providerType === 'jellyfin')
+    if (donorHoldsJellyfin && tx.jellyfinProfile) {
+      if (archive.movedProfileIds) {
+        if (archive.movedProfileIds.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.movedProfileIds }, ownerUserId: survivorId }, data: { ownerUserId: donorId } })
+        if (archive.separatedProfileIds?.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.separatedProfileIds }, ownUserId: survivorId }, data: { ownUserId: donorId } })
+      } else {
+        const survivorRow = await tx.user.findUnique({ where: { id: survivorId }, select: { providerType: true } })
+        const keepsOne = survivorRow?.providerType === 'jellyfin' ||
+          await tx.userProviderCredential.findFirst({ where: { userId: survivorId, providerType: 'jellyfin', NOT: { id: credential.id } } })
+        if (!keepsOne) {
+          await tx.jellyfinProfile.updateMany({ where: { ownerUserId: survivorId }, data: { ownerUserId: donorId } })
+          await tx.jellyfinProfile.updateMany({ where: { ownUserId: survivorId }, data: { ownUserId: donorId } })
+        }
+      }
+    }
 
     // 2. Every donor-owned row from the collision-prone tables + dismissed:
     // still live under the survivor (it won its collision, or had none) ->
@@ -400,4 +563,5 @@ module.exports = {
   getMergePreview, getUndoInfo, mergeUsers, undoMerge,
   // Shared with nuvioProfiles.js, which merges profile people the same way.
   pickSurvivorRow, migrateTable, runLongTransaction, NATURAL_KEY,
+  rehomeLeftSignIns, signInsOf,
 }

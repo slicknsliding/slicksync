@@ -70,7 +70,7 @@ test('the all-logs route returns only the callers account, including old entries
 function mergeDb(users) {
   return {
     user: { findFirst: async ({ where }) => users.find((u) => u.id === where.id && (!where.accountId || u.accountId === where.accountId)) || null },
-    userProviderCredential: { findFirst: async () => null, findUnique: async () => null },
+    userProviderCredential: { findFirst: async () => null, findUnique: async () => null, findMany: async () => [] },
     movieWatchHistory: { count: async () => 0 },
     episodeWatchHistory: { count: async () => 0 },
     watchSession: { count: async () => 0 },

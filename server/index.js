@@ -793,6 +793,9 @@ async function bootstrap() {
       const fs = require('fs')
       require('./utils/debugLogFile').appendCapped('/app/data/activity-monitor-debug.log', `[${new Date().toISOString()}] index.js:about_to_call_scheduleActivityMonitor {}\n`)
     } catch {}
+    // Sign-ins an older merge left on a person that no longer exists go back
+    // on the person they were merged into (utils/userMerge.js).
+    require('./utils/userMerge').rehomeLeftSignIns(prisma).catch((err) => console.warn('[merge] Could not check for left-behind sign-ins:', err?.message))
     try {
       scheduleActivityMonitor(prisma, decrypt, getAccountId, INSTANCE_TYPE)
     } catch (err) {
