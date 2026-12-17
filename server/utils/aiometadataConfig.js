@@ -268,8 +268,9 @@ async function checkConfigs(prisma, decrypt, notify) {
     let before = {}
     try { before = JSON.parse(person.aioConfigStateJson || '{}') || {} } catch { before = {} }
     let config
+    let access
     try {
-      const access = accessOf(person, decrypt)
+      access = accessOf(person, decrypt)
       if (!access) continue
       config = await readConfig(access)
     } catch (e) {
@@ -281,8 +282,27 @@ async function checkConfigs(prisma, decrypt, notify) {
     } catch (e) {
       console.warn('[AIOMetadataConfig] could not compare a configuration:', e?.message)
     }
+    await mendTagLists(prisma, person, access, config, key)
   }
   return people.length
+}
+
+// Household users SlickSync used to add were saved without a tag list, which
+// keeps AIOMetadata's People page from opening. Saved back with one, once
+// per configuration while SlickSync runs, so an AIOMetadata that drops the list
+// again isn't written every look.
+const mendedOnce = new Set()
+async function mendTagLists(prisma, person, access, config, key) {
+  const { withTagLists, writeConfig } = require('./aiometadataHousehold')
+  if (mendedOnce.has(key) || !withTagLists(config).mended) return false
+  mendedOnce.add(key)
+  try {
+    await writeConfig(access, config, { prisma, owner: person })
+    return true
+  } catch (e) {
+    console.warn('[AIOMetadataConfig] could not give household users a tag list:', e?.message)
+    return false
+  }
 }
 
 module.exports = {
@@ -298,4 +318,5 @@ module.exports = {
   rebaseline,
   noteOutsideChanges,
   checkConfigs,
+  mendTagLists,
 }

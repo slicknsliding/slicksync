@@ -428,7 +428,9 @@ function loadApiClient(pathname) {
   const source = fs.readFileSync(nodePath.join(clientDir, 'lib', 'api.ts'), 'utf8')
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } })
 
-  const stored = { slicksync_token: 'held-token' }
+  // Signed in: the session is in cookies, and this device keeps the snapshot
+  // that says so (api.wasSignedIn). A 401 that signs someone out clears it.
+  const stored = { 'slicksync-last-known': '[]' }
   const location = { pathname, search: '', href: pathname }
   const sandbox = {
     window: { location, addEventListener() {} },
@@ -464,7 +466,7 @@ const BROWSER_TESTS_SKIP = loadApiClient('/') ? false : 'client packages are not
 async function sendRequest(pathname, call) {
   const env = loadApiClient(pathname)
   const error = await call(env.api).then(() => null, (e) => e)
-  return { error, sentTo: env.location.href, keptSignIn: 'slicksync_token' in env.stored }
+  return { error, sentTo: env.location.href, keptSignIn: 'slicksync-last-known' in env.stored }
 }
 
 test('browser: the theme preference asked for on every page never moves anyone', { skip: BROWSER_TESTS_SKIP }, async () => {

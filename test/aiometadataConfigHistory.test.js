@@ -47,7 +47,7 @@ const cfg = (extra = {}) => ({
   catalogs: [cat('trending', 'Trending Movies'), cat('popular', 'Popular Movies')],
   apiKeys: { tmdb: 'OLDTMDB' },
   jellyfinUserName: 'Lee',
-  jellyfinUsers: [{ id: 'gran', name: 'Grandma', pin: 'hash1' }],
+  jellyfinUsers: [{ id: 'gran', name: 'Grandma', pin: 'hash1', tags: [] }],
   ...extra,
 })
 
@@ -61,7 +61,7 @@ test('what changed is said in plain words, in both voices', () => {
   assert.deepEqual(more, ['removed Grandma as a household user', 'changed the API keys'])
   assert.deepEqual(aiom.describeChanges(before, aiom.summarize(cfg({ catalogs: cfg().catalogs.slice().reverse() }))), ['changed the catalog order'])
   assert.deepEqual(aiom.describeChanges(before, aiom.summarize(cfg({ somethingElse: 1 }))), ['changed other settings'])
-  assert.equal(aiom.isSameVersion(before.hash, cfg({ jellyfinUsers: [{ id: 'gran', name: 'Grandma', pin: 'rehashed' }] })), true, 'a PIN AIOMetadata hashes again is not a change')
+  assert.equal(aiom.isSameVersion(before.hash, cfg({ jellyfinUsers: [{ id: 'gran', name: 'Grandma', pin: 'rehashed', tags: [] }] })), true, 'a PIN AIOMetadata hashes again is not a change')
 })
 
 test('versions are kept once, encrypted, listed newest first with their changes', async () => {
