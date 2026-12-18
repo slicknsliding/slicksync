@@ -375,8 +375,8 @@ In the app, `/guides` explains each one.
 
 Built on [Syncio](https://github.com/iamneur0/syncio) by iamneur0. Thanks to [Avangelista](https://github.com/Avangelista) (Nuvio integration), [Sonicx161](https://github.com/Sonicx161/AIOManager) (Vault inspiration), [0xConstant1](https://github.com/0xConstant1) (LumiereDB) and [cedya77](https://github.com/cedya77/aiometadata) (AIOMetadata). [Original README](./docs/README.upstream.md) · [MIT license](./LICENSE)
 
-<sub>With LumiereDB connected, some titles come from IMDb's public datasets. This product uses the TMDB API but is not endorsed or certified by TMDB.
+<sub>With LumiereDB connected, some titles come from IMDb's public datasets. This product uses the TMDB API but is not endorsed or certified by TMDB.</sub>
 
-SlickSync isn't affiliated with or endorsed by any project, service or person named here.</sub>
+</sub>SlickSync isn't affiliated with or endorsed by any project, service or person named here.</sub>
 
 [Report a bug](https://github.com/slicknsliding/slicksync/issues/new?template=bug_report.yml) · [Suggest an improvement](https://github.com/slicknsliding/slicksync/issues/new?template=feature_request.yml) · [Ask a question](https://github.com/slicknsliding/slicksync/issues/new?template=question.yml)
