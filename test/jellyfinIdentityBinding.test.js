@@ -172,13 +172,13 @@ const bothTake = (token) => ({
 })
 const bothKeep = () => bothTake('old-token')
 
-test('serverMatch: the address (and proven other names) on a household install; strangers only by the address, under either scheme', (t) => {
+test('serverMatch: the address under either scheme, and proven other names on a household install', (t) => {
   instanceType(t, 'private')
   assert.deepEqual(connect.serverMatch(probeOf('https://jelly.example.com', 'server-1'), loginOf('server-1')), {
-    OR: [{ jellyfinServerUrl: 'https://jelly.example.com' }],
+    OR: [{ jellyfinServerUrl: 'https://jelly.example.com' }, { jellyfinServerUrl: 'http://jelly.example.com' }],
   }, 'the id a server reports is never matched on its own')
   assert.deepEqual(connect.serverMatch(probeOf('http://192.168.1.20:8096', 'server-1'), loginOf('server-1'), ['https://jelly.example.com']), {
-    OR: [{ jellyfinServerUrl: 'http://192.168.1.20:8096' }, { jellyfinServerUrl: 'https://jelly.example.com' }],
+    OR: [{ jellyfinServerUrl: 'http://192.168.1.20:8096' }, { jellyfinServerUrl: 'https://192.168.1.20:8096' }, { jellyfinServerUrl: 'https://jelly.example.com' }],
   })
   instanceType(t, 'public')
   const spellings = { OR: [{ jellyfinServerUrl: 'https://jelly.example.com' }, { jellyfinServerUrl: 'http://jelly.example.com' }] }
@@ -354,6 +354,87 @@ test('household install: someone who joined by invitation is still found under a
     const held = db.user.rows.filter((r) => r.jellyfinUserId === loginOf('server-1').userId)
     assert.ok(held.length > 0 && held.every((r) => r.jellyfinToken.endsWith(':fresh-token')), `${before} -> ${now}`)
   }
+})
+
+// A server at several addresses: every one of them knows the same tokens.
+function oneServerAt(t, addresses, tokens, reached = []) {
+  const down = new Set()
+  global.fetch = async (input, init = {}) => {
+    const url = new URL(String(input))
+    const token = /Token="([^"]+)"/.exec(init.headers?.Authorization || '')?.[1]
+    reached.push({ origin: url.origin, token })
+    if (!addresses.includes(url.origin) || down.has(url.origin)) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })
+    const user = url.pathname === '/Users/Me' ? tokens[token] : null
+    return new Response(JSON.stringify(user ? { Id: user, Name: 'x' } : {}), { status: user ? 200 : 401, headers: { 'content-type': 'application/json' } })
+  }
+  t.after(() => { global.fetch = realFetch })
+  return { reached, down }
+}
+// Reads back what this file's encrypt sealed.
+function openSealed(t) {
+  const encryption = require('../server/utils/encryption')
+  const original = encryption.decrypt
+  encryption.decrypt = (v) => String(v).split(':').slice(2).join(':')
+  t.after(() => { encryption.decrypt = original })
+}
+
+const LAN = 'http://192.168.1.20:8096'
+const DOMAIN = 'https://jelly.example.com'
+
+// The household added someone at the LAN address; Vic joined by invitation at the domain.
+function invitedAtTheDomain(extra = {}) {
+  const { identityEmail } = require('../server/providers/jellyfinAuth')
+  const only = { user: table([
+    jfPerson('mum', 'acc1', { jellyfinServerUrl: LAN, jellyfinUserId: 'mum-id', email: identityEmail(LAN, 'mum-id'), jellyfinToken: 'sealed:acc1:mum-token' }),
+    jfPerson('vic', 'acc1', { jellyfinServerUrl: DOMAIN, inviteCode: 'INVITE123', jellyfinToken: 'sealed:acc1:vic-token', ...extra }),
+  ]), userProviderCredential: table([]), inviteRequest: table([]), jellyfinProfile: table([]) }
+  return only
+}
+
+test('household install: someone who joined by invitation is found at the server\'s other address, vouched for by an address the household entered', async (t) => {
+  instanceType(t, 'private'); quietRecoveryNotice(t); openSealed(t)
+  const tokens = { 'fresh-token': SERVER_USER_ID, 'vic-token': SERVER_USER_ID, 'mum-token': 'mum-id' }
+  // At the LAN address itself, and at a third name of the server.
+  for (const now of [LAN, 'http://nas.local:8096']) {
+    const { reached } = oneServerAt(t, [LAN, DOMAIN, 'http://nas.local:8096'], tokens)
+    const db = invitedAtTheDomain()
+    await connect.rememberSignIn(db, encrypt, probeOf(now, 'server-1'), loginOf('server-1'))
+    assert.equal(tokenOf(db, 'vic'), 'sealed:acc1:fresh-token', now)
+    assert.equal(tokenOf(db, 'mum'), 'sealed:acc1:mum-token', now)
+    assert.equal((await connect.findJellyfinUser(db, 'acc1', loginOf('server-1'), probeOf(now, 'server-1')))?.id, 'vic', now)
+    assert.deepEqual(reached.filter((r) => r.origin === DOMAIN), [], 'the address from the invitation is never asked')
+  }
+})
+
+test('household install: an invitation row naming someone else\'s server user is not vouched for', async (t) => {
+  instanceType(t, 'private'); quietRecoveryNotice(t); openSealed(t)
+  // The invitee's own server claimed Vic's user id; the household's server has never seen the token it gave, or says it is the invitee's own.
+  for (const tokens of [{ 'fresh-token': SERVER_USER_ID }, { 'fresh-token': SERVER_USER_ID, 'vic-token': 'invitee-id' }]) {
+    const { reached } = oneServerAt(t, [LAN, DOMAIN], tokens)
+    const db = invitedAtTheDomain()
+    await connect.rememberSignIn(db, encrypt, probeOf('http://nas.local:8096', 'server-1'), loginOf('server-1'))
+    assert.equal(tokenOf(db, 'vic'), 'sealed:acc1:vic-token')
+    assert.equal(await connect.findJellyfinUser(db, 'acc1', loginOf('server-1'), probeOf('http://nas.local:8096', 'server-1')), null)
+    assert.deepEqual(reached.filter((r) => r.origin === DOMAIN), [], 'and its server is never asked')
+  }
+  // The household's address not answering proves nothing either way.
+  const { down } = oneServerAt(t, [LAN, DOMAIN], { 'fresh-token': SERVER_USER_ID, 'vic-token': SERVER_USER_ID })
+  down.add(LAN)
+  const db = invitedAtTheDomain()
+  assert.equal(await connect.findJellyfinUser(db, 'acc1', loginOf('server-1'), probeOf('http://nas.local:8096', 'server-1')), null)
+})
+
+test('household install: an address someone moved themselves to is not asked about anyone else, nor trusted to vouch', async (t) => {
+  instanceType(t, 'private'); quietRecoveryNotice(t); openSealed(t)
+  const { reached } = oneServerAt(t, [LAN, DOMAIN, 'http://moved.example.com'], { 'fresh-token': SERVER_USER_ID, 'vic-token': SERVER_USER_ID })
+  const db = invitedAtTheDomain()
+  // Added at the LAN address; signing in on their own page has since moved them to a server of their own.
+  db.user.rows[0].jellyfinServerUrl = 'http://moved.example.com'
+  await connect.rememberSignIn(db, encrypt, probeOf('http://nas.local:8096', 'server-1'), loginOf('server-1'))
+  assert.deepEqual(reached.filter((r) => r.origin === 'http://moved.example.com'), [])
+  // Their own sign-in may still be asked about there.
+  await connect.rememberSignIn(db, encrypt, probeOf('http://nas.local:8096', 'server-1'), { ...loginOf('server-1'), userId: 'mum-id', token: 'mums-new' })
+  assert.deepEqual(reached.filter((r) => r.origin === 'http://moved.example.com').map((r) => r.token), ['mums-new'])
 })
 
 test('findJellyfinUser: the same address (either scheme) on an instance serving strangers; a proven other name as well on a household install', async (t) => {
@@ -692,14 +773,60 @@ test('instance serving strangers: a redirect to another public address is still 
     const url = new URL(String(input))
     if (url.origin === 'http://jelly.example.com') return new Response(null, { status: 301, headers: { location: `https://media.example.com${url.pathname}` } })
     if (url.pathname === '/System/Info/Public') {
-      return new Response(JSON.stringify({ Id: 'server-1', ServerName: 'Example', ProductName: 'Jellyfin Server' }), { status: 200, headers: { 'content-type': 'application/json' } })
+      return Object.defineProperty(new Response(JSON.stringify({ Id: 'server-1', ServerName: 'Example', ProductName: 'Jellyfin Server' }), { status: 200, headers: { 'content-type': 'application/json' } }), 'url', { value: url.href })
     }
     return new Response('{}', { status: 404 })
   }
   t.after(() => { global.fetch = realFetch })
   const probe = await jfAuth.probeServer('http://jelly.example.com')
   assert.equal(probe.serverId, 'server-1')
-  assert.equal(probe.serverUrl, 'http://jelly.example.com', 'the address stays the one that was typed')
+  assert.equal(probe.serverUrl, 'https://media.example.com', 'signing in happens where the server really is')
+  assert.equal(probe.askedUrl, 'http://jelly.example.com')
+})
+
+test('an address the server sends on elsewhere signs in where it lands, and finds whoever was added at either', async (t) => {
+  for (const type of ['private', 'public']) {
+    instanceType(t, type); quietRecoveryNotice(t)
+    publicNames(t, ['jelly.example.com', 'www.example.com'])
+    const posted = []
+    // http goes to https, and the bare name to the path Jellyfin lives under.
+    global.fetch = async (input, init = {}) => {
+      const url = new URL(String(input))
+      const to = url.protocol === 'http:' ? `https://${url.host}${url.pathname}` : url.host === 'www.example.com' && !url.pathname.startsWith('/media') ? `https://www.example.com/media${url.pathname}` : null
+      if (to) return Object.defineProperty(new Response(null, { status: 301, headers: { location: to } }), 'url', { value: url.href })
+      const path = url.pathname.replace(/^\/media/, '')
+      const body = path === '/System/Info/Public' ? { Id: 'server-1', ServerName: 'Example', ProductName: 'Jellyfin Server' }
+        : path === '/Users/AuthenticateByName' && init.method === 'POST' && init.body ? (posted.push(url.href), { AccessToken: 'fresh-token', User: { Id: SERVER_USER, ServerId: 'server-1', Name: 'Vic' } })
+        : null
+      return Object.defineProperty(new Response(JSON.stringify(body || {}), { status: body ? 200 : 401, headers: { 'content-type': 'application/json' } }), 'url', { value: url.href })
+    }
+    for (const [typed, lands] of [['http://jelly.example.com', 'https://jelly.example.com'], ['jelly.example.com', 'https://jelly.example.com'], ['http://www.example.com', 'https://www.example.com/media']]) {
+      posted.length = 0
+      const { probe, login } = await connect.signInFromBody({ serverUrl: typed, jellyfinUsername: 'Vic', password: 'pw' })
+      assert.equal(probe.serverUrl, lands, typed)
+      assert.deepEqual(posted, [`${lands}/Users/AuthenticateByName`], typed)
+      for (const storedAt of [lands, 'http://' + new URL(lands).host]) {
+        const db = twoHouseholds()
+        for (const row of db.user.rows) row.jellyfinServerUrl = storedAt
+        const found = await connect.findJellyfinUser(db, 'acc1', login, probe)
+        // Typing the address without http:// asks https first, so nothing says http was ever this server's bare name.
+        if (storedAt === 'http://www.example.com' && typed !== storedAt) continue
+        assert.equal(found?.id, 'vic1', `${type}: typed ${typed}, added at ${storedAt}`)
+      }
+    }
+  }
+  t.after(() => { global.fetch = realFetch })
+})
+
+test('a server that sends https down to http keeps the address that was typed', async (t) => {
+  instanceType(t, 'private')
+  global.fetch = async (input) => {
+    const url = new URL(String(input))
+    if (url.protocol === 'https:') return new Response(null, { status: 302, headers: { location: `http://${url.host}${url.pathname}` } })
+    return Object.defineProperty(new Response(JSON.stringify({ Id: 'server-1', ProductName: 'Jellyfin Server' }), { status: 200 }), 'url', { value: url.href })
+  }
+  t.after(() => { global.fetch = realFetch })
+  assert.equal((await jfAuth.probeServer('https://jelly.example.com')).serverUrl, 'https://jelly.example.com')
 })
 
 test('instance serving strangers: an internal address itself is still refused', async (t) => {
@@ -729,6 +856,7 @@ test('household install: a server on its own network, and a redirect to another 
   assert.equal(redirected.Id, 'server-1')
   const probe = await jfAuth.probeServer(`http://127.0.0.1:${front.address().port}`)
   assert.equal(probe.serverId, 'server-1')
+  assert.equal(probe.serverUrl, `http://127.0.0.1:${target.address().port}`, 'through the real fetch too')
 })
 
 // AIOStreams gives one configuration several sign-in addresses (plain, a picker

@@ -73,9 +73,11 @@ function jellyfinFields(probe, login, encrypt, req) {
  * it let anyone run a server that claimed a household's and sign in as its
  * people. Stored addresses are the normalised ones a probe produced, and so
  * is probe.serverUrl, so that is a comparison of normalised addresses - under
- * either scheme on an instance serving strangers, so a person who types the
- * other one is still found.
+ * either scheme, so a person who types the other one is still found, and so is
+ * someone added before their server started sending http on to https. An
+ * address the server redirects from (probe.askedUrl) is the server's as well.
  */
+const otherScheme = (url) => (/^https:\/\//i.test(url) ? url.replace(/^https:/i, 'http:') : url.replace(/^http:/i, 'https:'))
 function serverMatch(probe, login, aliases = []) {
   // Every sign-in address of one AIOStreams configuration is the same server
   // (jellyfinAuth.aioConfigAddress): its plain address, and everything under it.
@@ -88,14 +90,16 @@ function serverMatch(probe, login, aliases = []) {
     // jellyfinAuth.deviceIdFor), so a path typed in another case is the same
     // device, and its sign-in just retired the token stored under the
     // spelling it was added with. Those rows are the ones to refresh.
-    const spellings = [...new Set([rest, rest.toLowerCase()])]
+    const asked = /^https?:\/\/(.+)$/i.exec(String(probe.askedUrl || ''))?.[1]
+    const spellings = [...new Set([rest, rest.toLowerCase(), ...(asked ? [asked, asked.toLowerCase()] : [])])]
     const OR = spellings.flatMap((r) => [{ jellyfinServerUrl: `https://${r}` }, { jellyfinServerUrl: `http://${r}` }])
     const configRest = config && config !== probe.serverUrl ? /^https?:\/\/(.+)$/i.exec(config)?.[1] : null
     if (configRest) OR.push(...sameConfig(`https://${configRest}`), ...sameConfig(`http://${configRest}`))
     else if (config) OR.push(...[`https://${rest}`, `http://${rest}`].map((u) => ({ jellyfinServerUrl: { startsWith: `${u}/` } })))
     return { OR }
   }
-  const urls = [...new Set([probe.serverUrl, ...aliases].filter(Boolean))]
+  const own = [probe.serverUrl, probe.askedUrl].filter(Boolean)
+  const urls = [...new Set([...own, ...own.map(otherScheme), ...aliases])]
   const OR = urls.map((u) => ({ jellyfinServerUrl: u }))
   if (config) OR.push(...sameConfig(config).filter((m) => !urls.includes(m.jellyfinServerUrl)))
   return { OR }
@@ -112,16 +116,26 @@ async function provenServerMatch(prisma, probe, login) {
   if (jfAuth.restrictsPrivateAddresses() || !login.serverId || !login.token) return serverMatch(probe, login)
   const rows = await prisma.user.findMany({
     where: { providerType: 'jellyfin', jellyfinServerId: login.serverId },
-    select: { jellyfinServerUrl: true, inviteCode: true, accountId: true },
+    select: { jellyfinServerUrl: true, inviteCode: true, accountId: true, jellyfinUserId: true, jellyfinToken: true, jellyfinServerKind: true, email: true },
   }).catch(() => [])
   // Asking a stored address hands it this sign-in's token, so only an
   // address the household itself entered is asked: one it added a person at,
   // or one of its servers. An invitation holder types their own address, and
   // the id the server there reports is whatever it likes - asking that one
-  // would send everyone's later sign-ins to a server the invitee chose. The
-  // same host as the one just signed in to (another scheme or port) is fine:
-  // it already has this sign-in.
-  const entered = new Set(rows.filter((r) => !r.inviteCode).map((r) => r.jellyfinServerUrl))
+  // would send everyone's later sign-ins to a server the invitee chose.
+  // Someone the household added can move their own address by signing in at
+  // another; their email still names the one the household typed, so a moved
+  // one is asked about nobody but its own person (or, for AIOStreams and
+  // AIOMetadata, the household that lives on it). The same host as the one
+  // just signed in to (another scheme or port) is fine: it already has this
+  // sign-in.
+  const { hasHousehold } = require('./jellyfinProfiles')
+  const entered = new Set()
+  for (const r of rows) {
+    if (r.inviteCode || !r.jellyfinServerUrl) continue
+    const typed = [jfAuth.identityEmail, jfAuth.exactIdentityEmail, jfAuth.legacyIdentityEmail].some((email) => r.email === email(r.jellyfinServerUrl, r.jellyfinUserId))
+    if (typed) entered.add(r.jellyfinServerUrl)
+  }
   for (const accountId of new Set(rows.map((r) => r.accountId || 'default'))) {
     try {
       const servers = await require('./jellyfinHouseholdServers').readServers(prisma, accountId)
@@ -130,16 +144,36 @@ async function provenServerMatch(prisma, probe, login) {
   }
   const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase() } catch { return null } }
   const here = hostOf(probe.serverUrl)
-  const mayAsk = (u) => entered.has(u) || (!!here && hostOf(u) === here)
-  const aliases = []
+  const mayAsk = (r) => entered.has(r.jellyfinServerUrl) || (!!here && hostOf(r.jellyfinServerUrl) === here)
+    || (!r.inviteCode && (r.jellyfinUserId === login.userId || hasHousehold(r.jellyfinServerKind)))
   // Another sign-in address of the same AIOStreams configuration needs no asking (serverMatch has it).
   const config = jfAuth.aioConfigAddress(probe.serverUrl)
-  const others = [...new Set(rows.map((r) => r.jellyfinServerUrl).filter((u) => u && mayAsk(u) && u !== probe.serverUrl && !(config && jfAuth.aioConfigAddress(u) === config)))].slice(0, 10)
-  for (const url of others) {
-    try {
-      const me = await jfAuth.currentUser(url, login.token, { timeoutMs: 5000 })
-      if (me.userId === login.userId) aliases.push(url)
-    } catch { /* not the server that issued it, or not reachable: not proven */ }
+  const other = rows.filter((r) => r.jellyfinServerUrl && r.jellyfinServerUrl !== probe.serverUrl && !(config && jfAuth.aioConfigAddress(r.jellyfinServerUrl) === config))
+  const isTheirs = async (url, token) => {
+    try { return (await jfAuth.currentUser(url, token, { timeoutMs: 5000 })).userId === login.userId }
+    catch { return false /* not the server that issued it, or not reachable: not proven */ }
+  }
+  const asked = [...new Set(other.filter(mayAsk).map((r) => r.jellyfinServerUrl))].slice(0, 10)
+  const accepts = new Map(await Promise.all(asked.map(async (url) => [url, await isTheirs(url, login.token)])))
+  const aliases = asked.filter((url) => accepts.get(url))
+
+  // Someone who joined by invitation at the server's other address (the LAN
+  // one at home, its domain outside). Theirs is not asked; an address the
+  // household entered is, about both sign-ins: when the same server says the
+  // stored one and this one are the same user, it is the same person.
+  const invited = other.filter((r) => r.jellyfinUserId === login.userId && r.jellyfinToken && !mayAsk(r)).slice(0, 5)
+  if (invited.length) {
+    const vouchers = [...entered].slice(0, 10)
+    const knows = await Promise.all(vouchers.map(async (url) => url === probe.serverUrl || (accepts.has(url) ? accepts.get(url) : isTheirs(url, login.token))))
+    const voucher = vouchers.find((_, i) => knows[i])
+    if (voucher) {
+      const { decrypt } = require('./encryption')
+      await Promise.all(invited.map(async (r) => {
+        let token = null
+        try { token = decrypt(r.jellyfinToken, { appAccountId: r.accountId || 'default' }) } catch { return }
+        if (token && await isTheirs(voucher, token)) aliases.push(r.jellyfinServerUrl)
+      }))
+    }
   }
   return serverMatch(probe, login, aliases)
 }

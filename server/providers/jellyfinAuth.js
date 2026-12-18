@@ -182,8 +182,9 @@ function authorizationHeader({ token, deviceId, deviceName } = {}) {
 /**
  * One request to a server. Throws an Error carrying `.status` on an HTTP
  * failure, so callers can tell a rejected sign-in from a server that is down.
+ * `landed`, when given, is told the address that answered, redirects followed.
  */
-async function jfRequest(baseUrl, path, { method = 'GET', token, deviceId, deviceName, body, timeoutMs = REQUEST_TIMEOUT_MS, checkAddress = restrictsPrivateAddresses() } = {}) {
+async function jfRequest(baseUrl, path, { method = 'GET', token, deviceId, deviceName, body, timeoutMs = REQUEST_TIMEOUT_MS, checkAddress = restrictsPrivateAddresses(), landed } = {}) {
   if (!baseUrl) throw Object.assign(new Error('No server address'), { status: 400 })
   const headers = { Authorization: authorizationHeader({ token, deviceId, deviceName }), Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -209,6 +210,7 @@ async function jfRequest(baseUrl, path, { method = 'GET', token, deviceId, devic
     const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError'
     throw Object.assign(new Error(timedOut ? 'The server did not answer in time' : `Could not reach the server: ${e?.cause?.code || e?.message || 'network error'}`), { status: 502, unreachable: true })
   }
+  landed?.(res.url)
   const text = await res.text().catch(() => '')
   let data = null
   if (text) {
@@ -270,6 +272,24 @@ function serverKindLabel(kind) {
  * address typed without a scheme is tried over https first, then http, since
  * a server on the LAN often has no certificate.
  */
+/**
+ * The server address a probe of `asked` ended up at. Someone types
+ * http://jellyfin.example.com and the server sends them on to https (or to the
+ * path it lives under): reading follows that, but a sign-in is posted, and a
+ * redirected post arrives as a get with nothing in it - "Wrong user name or
+ * password". So the address that answered is the one used from there on.
+ * Never from https down to http: the password would travel in the open.
+ */
+const PROBE_PATH = '/System/Info/Public'
+function landedAddress(asked, landed) {
+  let url
+  try { url = new URL(String(landed || '')) } catch { return asked }
+  if (!url.pathname.toLowerCase().endsWith(PROBE_PATH.toLowerCase())) return asked
+  const at = normalizeServerUrl(`${url.origin}${url.pathname.slice(0, -PROBE_PATH.length)}`)
+  if (!at || (asked.startsWith('https://') && !at.startsWith('https://'))) return asked
+  return at
+}
+
 async function probeServer(rawUrl) {
   const normalized = normalizeServerUrl(rawUrl)
   if (!normalized) throw Object.assign(new Error('That is not a server address'), { status: 400 })
@@ -279,11 +299,13 @@ async function probeServer(rawUrl) {
   }
   let info = null
   let baseUrl = null
+  let askedUrl = null
   let lastError = null
   for (const candidate of candidates) {
     try {
-      info = await jfRequest(candidate, '/System/Info/Public')
-      if (info && typeof info === 'object' && (info.Id || info.ProductName)) { baseUrl = candidate; break }
+      let landed = null
+      info = await jfRequest(candidate, PROBE_PATH, { landed: (url) => { landed = url } })
+      if (info && typeof info === 'object' && (info.Id || info.ProductName)) { askedUrl = candidate; baseUrl = landedAddress(candidate, landed); break }
       lastError = Object.assign(new Error('That address answers, but not as a Jellyfin server'), { status: 400 })
     } catch (e) {
       lastError = e
@@ -310,6 +332,8 @@ async function probeServer(rawUrl) {
 
   return {
     serverUrl: baseUrl,
+    // What was typed, when the server sent it on somewhere else.
+    ...(askedUrl !== baseUrl ? { askedUrl } : {}),
     serverId: info.Id || null,
     serverName: info.ServerName || serverKindLabel(kind),
     version: info.Version || null,
