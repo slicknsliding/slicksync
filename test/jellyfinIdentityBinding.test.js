@@ -630,6 +630,44 @@ test('portal sign-in, instance serving strangers: the other scheme finds the sam
   assert.deepEqual(storedTokens(db), bothTake('plain-http-token'), 'the other port\'s token went nowhere')
 })
 
+test('portal sign-in, household install: the address someone joined at still works after theirs moved and that sign-in ended', async (t) => {
+  instanceType(t, 'private'); quietRecoveryNotice(t); openSealed(t)
+  const { identityEmail } = require('../server/providers/jellyfinAuth')
+  const db = twoHouseholds()
+  dropRows(db.user, (u) => u.id !== 'vic1')
+  const vic = db.user.rows[0]
+  const moved = () => Object.assign(vic, { inviteCode: 'INVITE123', email: identityEmail('https://jelly.example.com', SERVER_USER_ID), jellyfinServerUrl: 'http://192.168.1.20:8096', jellyfinToken: 'sealed:acc1:ended-token' })
+  moved()
+  const portal = await servePortal(t, db)
+  // No server knows the stored sign-in any more, as after a backup from before someone's last sign-in.
+  fakeServers(t, {
+    'https://jelly.example.com': { id: 'server-1', token: 'fresh-token' },
+    'https://jelly.example.com:8920': { id: 'server-1', token: 'other-port-token' },
+    'https://evil.example.com': { id: 'server-1', token: 'attackers-token' },
+  }, [portal.base])
+
+  // Neither another server claiming the id, nor another port of the same host.
+  for (const url of ['https://evil.example.com', 'https://jelly.example.com:8920']) {
+    const before = JSON.stringify(vic)
+    const refused = await portal.signIn(url)
+    assert.equal(refused.status, 403, url)
+    assert.equal(refused.body.error, 'USER_AT_OTHER_ADDRESS', url)
+    assert.equal(JSON.stringify(vic), before, url)
+  }
+  // An admin adding them again at that address is told who it is.
+  assert.equal((await connect.findJellyfinUser(db, 'acc1', loginOf('server-1'), probeOf('https://jelly.example.com', 'server-1')))?.id, 'vic1')
+  assert.equal(await connect.findJellyfinUser(db, 'acc1', loginOf('server-1'), probeOf('https://evil.example.com', 'server-1')), null)
+  // A new sign-in is not left next to the address it was never shown to belong to.
+  await connect.rememberSignIn(db, encrypt, probeOf('https://jelly.example.com', 'server-1'), loginOf('server-1'))
+  assert.equal(vic.jellyfinToken, 'sealed:acc1:ended-token')
+
+  const ok = await portal.signIn('https://jelly.example.com')
+  assert.equal(ok.status, 200, JSON.stringify(ok.body))
+  assert.equal(ok.body.user.id, 'vic1')
+  assert.equal(vic.jellyfinServerUrl, 'https://jelly.example.com')
+  assert.equal(vic.jellyfinToken, 'sealed:acc1:fresh-token')
+})
+
 test('portal sign-in, household install: a server claiming the household server\'s id signs nobody in and changes nothing', async (t) => {
   instanceType(t, 'private')
   const db = twoHouseholds()

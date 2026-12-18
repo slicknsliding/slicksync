@@ -379,7 +379,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
   // a typed-in address chooses to say. So someone whose server moves to a new
   // address is reconnected by their admin before signing in here.
   async function getPublicUserJellyfin(probe, login) {
-    const { provenServerMatch } = require('../utils/jellyfinConnect');
+    const { provenServerMatch, addedAtThisAddress } = require('../utils/jellyfinConnect');
     const { restrictsPrivateAddresses, addressToKeep } = require('../providers/jellyfinAuth');
     const personSelect = { id: true, username: true, email: true, accountId: true, isActive: true, colorIndex: true, createdAt: true, expiresAt: true };
     // The same server user can be a person in more than one household (a
@@ -406,11 +406,14 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       return { why: firstRefusal };
     };
     const match = await provenServerMatch(prisma, probe, login);
-    const candidates = await prisma.user.findMany({
-      where: { providerType: 'jellyfin', jellyfinUserId: login.userId, ...match },
+    const holding = (where) => prisma.user.findMany({
+      where: { providerType: 'jellyfin', jellyfinUserId: login.userId, ...where },
       select: personSelect,
       orderBy: { createdAt: 'asc' }
     });
+    let candidates = await holding(match);
+    const addedHere = candidates.length ? null : addedAtThisAddress(probe, login);
+    if (addedHere) candidates = await holding(addedHere);
     let chosen = candidates.length ? await choose(candidates) : null;
     // A household profile (utils/jellyfinProfiles.js) signs in as the person
     // it belongs to, the way a Nuvio profile does.

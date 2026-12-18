@@ -330,11 +330,30 @@ async function proveImportedSignIns(users, { limit = 4, max = 200 } = {}) {
   return { personUrl, profileProven }
 }
 
+/**
+ * Someone who signs in at the address they were added at, after a sign-in at
+ * another one moved theirs. Their email still names it (it was written from
+ * the sign-in that added them), so they are found even when the stored
+ * sign-in has ended and can no longer show that the two are one server - a
+ * restored backup, or sessions ended on the server. Null on an instance
+ * serving strangers, where a stored address never moves.
+ *
+ * Only for finding the person: rememberSignIn must not use it, as it would
+ * leave the new sign-in next to an address nothing has shown to be the same.
+ */
+function addedAtThisAddress(probe, login) {
+  if (jfAuth.restrictsPrivateAddresses()) return null
+  const addresses = [probe.serverUrl, probe.askedUrl].filter(Boolean)
+  const emails = addresses.flatMap((u) => [jfAuth.identityEmail(u, login.userId), jfAuth.exactIdentityEmail(u, login.userId)])
+  return { email: { in: [...new Set(emails)] } }
+}
+
 /** The SlickSync user already holding this server user, in one account. */
 async function findJellyfinUser(prisma, accountId, login, probe) {
-  return prisma.user.findFirst({
-    where: { accountId, providerType: 'jellyfin', jellyfinUserId: login.userId, ...(await provenServerMatch(prisma, probe, login)) },
-  })
+  const theirs = { accountId, providerType: 'jellyfin', jellyfinUserId: login.userId }
+  const found = await prisma.user.findFirst({ where: { ...theirs, ...(await provenServerMatch(prisma, probe, login)) } })
+  const addedHere = addedAtThisAddress(probe, login)
+  return found || (addedHere ? prisma.user.findFirst({ where: { ...theirs, ...addedHere } }) : null)
 }
 
 /** What a picker shows for a server, without anything secret. */
@@ -391,4 +410,4 @@ function mountSignInSteps(router, prefix = '') {
   })
 }
 
-module.exports = { signInFromBody, rememberSignIn, serverMatch, provenServerMatch, signInProven, proveImportedSignIns, jellyfinFields, findJellyfinUser, describeProbe, mountSignInSteps, sendError, httpError }
+module.exports = { signInFromBody, rememberSignIn, serverMatch, provenServerMatch, signInProven, proveImportedSignIns, jellyfinFields, findJellyfinUser, addedAtThisAddress, describeProbe, mountSignInSteps, sendError, httpError }
