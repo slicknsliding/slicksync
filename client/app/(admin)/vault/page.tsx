@@ -513,9 +513,14 @@ function VaultPageContent() {
   }, [allCostEntries]);
   const forecastTotal = upcomingRenewals.reduce((sum, r) => sum + r.amount, 0);
 
+  // Switching tabs asks again, and the answers can arrive out of order: only
+  // the newest one fills the page, or a tab would show another tab's keys.
+  const newestAsk = useRef(0);
   const load = useCallback(async () => {
+    const ask = ++newestAsk.current;
     try {
       const data = await api.getVaultEntries(activeCategory);
+      if (ask !== newestAsk.current) return;
       setEntries(data.entries);
       setCategoryCounts(data.categories);
       setTotal(data.total);
@@ -523,9 +528,9 @@ function VaultPageContent() {
       // triggered this reload.
       setCostRefreshKey((k) => k + 1);
     } catch (err: any) {
-      toast.error(err.message || 'Failed to load vault entries');
+      if (ask === newestAsk.current) toast.error(err.message || 'Failed to load vault entries');
     } finally {
-      setIsLoading(false);
+      if (ask === newestAsk.current) setIsLoading(false);
     }
   }, [activeCategory]);
 
@@ -534,7 +539,9 @@ function VaultPageContent() {
   // Pages and cards → Lists refresh when you come back: the entries again, quietly.
   // Nothing happens while the tab is hidden (the hook only runs when it is shown).
   useListRefresh(async () => {
+    const ask = newestAsk.current;
     const data = await api.getVaultEntries(activeCategory);
+    if (ask !== newestAsk.current) return;
     setEntries(data.entries);
     setCategoryCounts(data.categories);
     setTotal(data.total);
