@@ -37,7 +37,7 @@ sudo mkdir -p /opt/docker/apps/slicksync
 cd /opt/docker/apps/slicksync
 ```
 
-**3.** Create the `.env` with `sudo nano .env`. Put in your own subdomain and password, keeping the quotes:
+**3.** Create the `.env` with `sudo nano .env`. Put in your own subdomain, username and password, keeping the quotes:
 
 ```env
 SLICKSYNC_HOSTNAME=slicksync.example.com
@@ -94,7 +94,7 @@ docker compose up -d slicksync
 
 Point a subdomain at your server, then:
 
-**1.** Add these lines to your `.env`, with your own subdomain and password:
+**1.** Add these lines to your `.env`, with your own subdomain, username and password:
 
 ```env
 SLICKSYNC_HOSTNAME=slicksync.example.com
