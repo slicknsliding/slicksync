@@ -65,9 +65,17 @@ module.exports = ({ prisma, decrypt, buildConfigExportPayload }) => {
     try {
       const offer = consumeOffer(String(req.query.token || ''))
       if (!offer) return res.status(404).json({ error: 'No such offer - codes are single-use and expire after 15 minutes. Generate a fresh one.' })
+      const vaultAccess = require('../utils/vaultAccess')
+      if (!vaultAccess.takeMoveSlot(offer.accountId)) return res.status(429).json({ error: vaultAccess.MOVE_LIMIT_MESSAGE })
       const { buildKit } = require('../utils/disasterRecoveryKit')
-      const kit = await buildKit(prisma, offer.accountId, offer.passphrase, { appAccountId: offer.accountId }, { decrypt, buildConfigExportPayload })
-      await require('../utils/vaultAccess').wholeVaultLeft(prisma, { accountId: offer.accountId, kind: 'sent', req })
+      let kit
+      try {
+        kit = await buildKit(prisma, offer.accountId, offer.passphrase, { appAccountId: offer.accountId }, { decrypt, buildConfigExportPayload })
+      } catch (e) {
+        vaultAccess.giveBackMoveSlot(offer.accountId)
+        throw e
+      }
+      await vaultAccess.wholeVaultLeft(prisma, { accountId: offer.accountId, kind: 'sent', req })
       res.json({ kit })
     } catch (e) {
       console.error('[Migration] bundle failed:', e?.message)

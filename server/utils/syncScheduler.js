@@ -150,7 +150,9 @@ function scheduleSyncs(frequency, prisma, getAccountId, scopedWhere, decrypt, re
     retainedSlots = new Map()
     if (INSTANCE_TYPE === 'public') {
       {
-        const accounts = await prisma.appAccount.findMany({ where: { disabled: false }, select: { id: true, sync: true } })
+        // Switched-off accounts keep their place too: runOnceAccount passes
+        // over them, so one switched back on syncs at its next turn.
+        const accounts = await prisma.appAccount.findMany({ select: { id: true, sync: true } })
         for (const acc of accounts) {
           let syncCfg = acc.sync || null
           if (syncCfg && typeof syncCfg === 'string') { try { syncCfg = JSON.parse(syncCfg) } catch { syncCfg = null } }
@@ -225,12 +227,16 @@ function scheduleSyncs(frequency, prisma, getAccountId, scopedWhere, decrypt, re
         const accountReq = { appAccountId: accountIdOrNull, headers: {}, body: {} }
         let syncCfg = null
         let accountUuid = null
+        let switchedOff = false
         try {
-          const acc = await prisma.appAccount.findFirst({ where: { id: accountIdOrNull }, select: { sync: true, uuid: true } })
+          const acc = await prisma.appAccount.findFirst({ where: { id: accountIdOrNull }, select: { sync: true, uuid: true, disabled: true } })
+          switchedOff = !!acc?.disabled
           syncCfg = acc?.sync || null
           accountUuid = acc?.uuid || null
           if (typeof syncCfg === 'string') syncCfg = JSON.parse(syncCfg)
         } catch {}
+        // Switched off in the Superadmin panel: nothing runs until it is back on.
+        if (switchedOff) return 'skipped'
         const mode = (syncCfg && syncCfg.mode === 'advanced') ? 'advanced' : 'normal'
         const unsafe = (syncCfg && typeof syncCfg.safe === 'boolean') ? !syncCfg.safe : !!(syncCfg && syncCfg.unsafe)
         accountReq.headers = { 'x-sync-mode': mode }
@@ -388,7 +394,7 @@ function scheduleSyncs(frequency, prisma, getAccountId, scopedWhere, decrypt, re
         runningAccounts.add(accountKey)
         lastRunAtByAccount.set(accountKey, Date.now())
         runOnceAccount(due.accountId)
-          .then((r) => { if (r !== 'failed') require('./jobStatus').noteRun('scheduledSync', { ok: true }) })
+          .then((r) => { if (!r) require('./jobStatus').noteRun('scheduledSync', { ok: true }) })
           .catch(() => {})
           .finally(() => { runningAccounts.delete(accountKey); lastRunAtByAccount.set(accountKey, Date.now()) })
       }

@@ -24,7 +24,7 @@ const ADDRESS_LIMIT_MESSAGE = 'Too many key changes in a short time. Wait a few 
 const WHOLE_VAULT_LIMIT = 3
 const WHOLE_VAULT_WINDOW_MS = 60 * 60 * 1000
 const KIT_LIMIT_MESSAGE = `You’ve saved ${WHOLE_VAULT_LIMIT} recovery kits in the last hour. Wait a while, then try again.`
-const MOVE_LIMIT_MESSAGE = `You’ve made ${WHOLE_VAULT_LIMIT} move codes in the last hour. Wait a while, then try again.`
+const MOVE_LIMIT_MESSAGE = `You’ve used ${WHOLE_VAULT_LIMIT} move codes in the last hour. Wait a while, then try again.`
 
 // swapped: SlickSync traded it with its backup key (failover, and back).
 // address: the address its check sends it to was changed (result = the new host).
@@ -160,25 +160,30 @@ async function listVaultHistory(prisma, { accountId, entryId }) {
 // which is fine for limits this short.
 const windows = new Map()
 
-function takeSlot(kind, accountId, limit, windowMs, now) {
+function takeSlot(kind, accountId, limit, windowMs, now, { only = false } = {}) {
   const key = `${kind}:${accountId || 'default'}`
   const recent = (windows.get(key) || []).filter((t) => now - t < windowMs)
   const free = recent.length < limit
-  if (free) recent.push(now)
+  if (free && !only) recent.push(now)
   windows.set(key, recent)
   return free
 }
+const giveBack = (kind, accountId) => { windows.get(`${kind}:${accountId || 'default'}`)?.pop() }
 
 /** True when this account may show, copy, test or re-address one more key right now. */
 const takeRevealSlot = (accountId, now = Date.now()) => takeSlot('key', accountId, REVEAL_LIMIT, REVEAL_WINDOW_MS, now)
 /** True when this account may save one more recovery kit right now. */
 const takeKitSlot = (accountId, now = Date.now()) => takeSlot('kit', accountId, WHOLE_VAULT_LIMIT, WHOLE_VAULT_WINDOW_MS, now)
 /** A kit that could not be built was not saved: it does not count. */
-function giveBackKitSlot(accountId) {
-  windows.get(`kit:${accountId || 'default'}`)?.pop()
-}
-/** True when this account may make one more move code right now. */
+const giveBackKitSlot = (accountId) => giveBack('kit', accountId)
+/**
+ * Move codes count when a new server uses one, not when they are made: a code
+ * that never worked (the new server could not reach this one) took nothing.
+ */
 const takeMoveSlot = (accountId, now = Date.now()) => takeSlot('move', accountId, WHOLE_VAULT_LIMIT, WHOLE_VAULT_WINDOW_MS, now)
+const giveBackMoveSlot = (accountId) => giveBack('move', accountId)
+/** True when a code made now could still be used. Uses nothing up. */
+const moveSlotFree = (accountId, now = Date.now()) => takeSlot('move', accountId, WHOLE_VAULT_LIMIT, WHOLE_VAULT_WINDOW_MS, now, { only: true })
 
 function resetRevealSlots() {
   windows.clear()
@@ -196,6 +201,8 @@ module.exports = {
   takeKitSlot,
   giveBackKitSlot,
   takeMoveSlot,
+  giveBackMoveSlot,
+  moveSlotFree,
   resetRevealSlots,
   LIMIT_MESSAGE,
   ADDRESS_LIMIT_MESSAGE,

@@ -2836,7 +2836,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Receiving REPLACES the new instance\'s data - it is meant for a fresh install, and the confirmation says so before anything happens.',
       'The two servers must be able to reach each other directly - the new one fetches the bundle straight from the old.',
       'Treat the code like a password: whoever holds it holds the household, exactly as with a Disaster Recovery Kit file plus its passphrase. It stops working after one use or 15 minutes, whichever comes first.',
-      'When a code is used, the old server writes it in the History of every Vault key with the new server’s address, and sends a notice if Vault notifications are on. You can make 3 codes an hour.',
+      'When a code is used, the old server writes it in the History of every Vault key with the new server’s address, and sends a notice if Vault notifications are on. 3 codes an hour can be used; one that never reached the old server doesn’t count.',
       'If the old server cannot be reached (dead machine), the Disaster Recovery Kit file remains the offline path - this feature does not replace it.',
     ],
     related: ['backup-restore', 'migrate-from-syncio'],

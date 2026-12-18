@@ -17,6 +17,13 @@ test('both getClientIp helpers use req.ip only', () => {
   assert.equal(stream.getClientIp(forged), '10.0.0.5')
 })
 
+test('behind Cloudflare the log shows the visitor, not Cloudflare\'s server', () => {
+  const asked = (ip, cf) => ({ ip, headers: { 'cf-connecting-ip': cf, 'x-forwarded-for': '1.2.3.4' }, get: () => null })
+  assert.equal(proxy._test.getClientIp(asked('172.70.1.2', '203.0.113.9')), '203.0.113.9')
+  assert.equal(stream.getClientIp(asked('172.70.1.2', '203.0.113.9')), '203.0.113.9')
+  assert.equal(stream.getClientIp(asked('198.51.100.7', '203.0.113.9')), '198.51.100.7', 'the header alone is not believed')
+})
+
 test('log fields are capped', async () => {
   logProxyRequest({ addon: { name: 'x' }, path: 'p'.repeat(20000), url: 'u'.repeat(20000), ip: 'i'.repeat(500), method: 'GET' })
   await new Promise((r) => setTimeout(r, 100))

@@ -156,7 +156,7 @@ test('no notice with Vault notifications off, or with an empty Vault', async (t)
   assert.equal(empty.bell.length, 0)
 })
 
-test('a move code is written down when it is used, with the new server’s address; the fourth code in an hour is refused', async (t) => {
+test('a move code is written down when it is used, with the new server’s address; after three in an hour the next is refused', async (t) => {
   stubKit(t, okKit)
   const { call, logs, bell } = setup(t, { sync: { notifyOnVault: true, publicBaseUrl: 'https://old.example.com' }, entries: [{ id: 'e1', encryptedSecret: 'a' }] })
   const offer = () => call('POST', '/settings/migration/offer')
@@ -171,10 +171,33 @@ test('a move code is written down when it is used, with the new server’s addre
   assert.deepEqual([bell[0].title, bell[0].body], ['Vault sent to a new server', 'Every key in it, with a move code, to 127.0.0.1'])
   assert.equal((await call('GET', `/migration/bundle?token=${token}`)).status, 404, 'a used code gives nothing')
   assert.equal(logs.length, 1)
-  await offer(); await offer()
-  const fourth = await offer()
+  // Codes that never reached this server (it could not be reached) took nothing.
+  const codes = []
+  for (let i = 0; i < 6; i++) { const r = await offer(); assert.equal(r.status, 200); codes.push(JSON.parse(Buffer.from(r.body.code.split('.')[1], 'base64url').toString()).t) }
+  assert.equal((await call('GET', `/migration/bundle?token=${codes[0]}`)).status, 200)
+  assert.equal((await call('GET', `/migration/bundle?token=${codes[1]}`)).status, 200)
+  const fourth = await call('GET', `/migration/bundle?token=${codes[2]}`)
   assert.equal(fourth.status, 429)
-  assert.equal(fourth.body.message, 'You’ve made 3 move codes in the last hour. Wait a while, then try again.')
+  assert.equal(fourth.body.error, 'You’ve used 3 move codes in the last hour. Wait a while, then try again.')
+  assert.equal(logs.length, 3, 'the refused one took no keys')
+  const next = await offer()
+  assert.equal(next.status, 429)
+  assert.equal(next.body.message, 'You’ve used 3 move codes in the last hour. Wait a while, then try again.')
+})
+
+test('a move that fails while the old server packs the keys does not count', async (t) => {
+  let broken = true
+  stubKit(t, async (...a) => { if (broken) throw new Error('disk'); return okKit(...a) })
+  const { call, logs } = setup(t, { sync: { publicBaseUrl: 'https://old.example.com' }, entries: [{ id: 'e1', encryptedSecret: 'a' }] })
+  const go = async () => {
+    const made = await call('POST', '/settings/migration/offer')
+    if (made.status !== 200) return made.status
+    return (await call('GET', `/migration/bundle?token=${JSON.parse(Buffer.from(made.body.code.split('.')[1], 'base64url').toString()).t}`)).status
+  }
+  for (let i = 0; i < 4; i++) assert.equal(await go(), 500)
+  broken = false
+  assert.equal(await go(), 200)
+  assert.equal(logs.length, 1)
 })
 
 test('a move code works on an instance with a login: nothing is asked of a route that needs a session', async (t) => {

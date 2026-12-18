@@ -7,7 +7,7 @@ const { idsInAccount } = require('../utils/helpers/database');
 const { responseUtils, dbUtils } = require('../utils/routeUtils');
 const { readProxyLogs } = require('../utils/proxyLogger');
 const { assertSafeUrl, safeFetch, instancePolicy } = require('../utils/safeUrl');
-const { readBounded } = require('../utils/boundedBody');
+const { readBounded, parseJsonBytes } = require('../utils/boundedBody');
 
 // Every addon address is fetched by this server, so each fetch below goes
 // through safeFetch: an instance serving strangers refuses internal addresses,
@@ -174,7 +174,7 @@ async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestB
       const limitMs = timeoutMs > 0 ? timeoutMs : MANIFEST_RELOAD_MS
       const manifestResponse = await safeFetch(transportUrl, { signal: AbortSignal.timeout(limitMs) }, policy);
       if (!manifestResponse.ok) throw new Error(`HTTP ${manifestResponse.status}: ${manifestResponse.statusText}`)
-      manifestData = JSON.parse((await readBounded(manifestResponse, { maxBytes: MANIFEST_MAX_BYTES, timeoutMs: limitMs })).toString('utf8'));
+      manifestData = parseJsonBytes(await readBounded(manifestResponse, { maxBytes: MANIFEST_MAX_BYTES, timeoutMs: limitMs }));
       setCachedManifest(cacheKey, manifestData)
     } catch (e) {
       console.error(`❌ Failed to fetch manifest:`, e.message);

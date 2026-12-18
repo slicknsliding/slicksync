@@ -501,9 +501,10 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           if (require('../utils/streamGate').deviceReachable(reqBase)) base = reqBase
         }
         if (!base) return res.status(400).json({ message: 'No reachable address known for this instance - the new server must be able to fetch from this one. Set PUBLIC_APP_URL, or open this page via the address your devices use.' })
-        // A code hands over every Vault key, so only a few an hour.
+        // A code hands over every Vault key, so only a few an hour can be used
+        // (counted where one is, routes/migration.js).
         const vaultAccess = require('../utils/vaultAccess')
-        if (!vaultAccess.takeMoveSlot(accountId)) return res.status(429).json({ message: vaultAccess.MOVE_LIMIT_MESSAGE })
+        if (!vaultAccess.moveSlotFree(accountId)) return res.status(429).json({ message: vaultAccess.MOVE_LIMIT_MESSAGE })
         const { mintOffer, encodeCode } = require('./migration')
         const { token, passphrase } = mintOffer(accountId)
         return res.json({ code: encodeCode(base, token, passphrase), expiresInMinutes: 15 })

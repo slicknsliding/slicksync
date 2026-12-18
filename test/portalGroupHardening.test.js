@@ -252,6 +252,10 @@ test('Nuvio sign-in: profiles sharing one sign-in keep a working one after the h
 // ---- opting out ----------------------------------------------------------
 
 test('opting out deletes only people whose stored sign-in is the same Stremio account', async (t) => {
+  const config = require('../server/utils/config')
+  const instanceType = config.INSTANCE_TYPE
+  config.INSTANCE_TYPE = 'public'
+  t.after(() => { config.INSTANCE_TYPE = instanceType })
   const rows = [
     person('mine', 'acc1', { email: 'former@example.com', stremioAuthKey: 'key-ok' }),
     person('newerKey', 'acc2', { email: 'former@example.com', stremioAuthKey: 'older-key-same-account' }),
@@ -273,4 +277,28 @@ test('opting out deletes only people whose stored sign-in is the same Stremio ac
   const res = await call('POST', '/delete-user', { body: { authKey: 'key-ok' } })
   assert.equal(res.status, 200)
   assert.deepEqual(deleted.sort(), ['mine', 'newerKey'])
+})
+
+test('opting out on a household install works for someone whose stored sign-in has expired', async (t) => {
+  const config = require('../server/utils/config')
+  const originals = { type: config.INSTANCE_TYPE, validate: stremio.validateStremioAuthKey, client: stremioClient.StremioAPIClient, cascade: accountDeletion.deleteUserCascade }
+  config.INSTANCE_TYPE = 'private'
+  const accounts = { 'key-ok': 'acct-1', 'key-of-someone-else': 'acct-2' }
+  stremio.validateStremioAuthKey = async (key) => {
+    if (key === 'stremio-is-down') throw new Error('fetch failed')
+    if (!accounts[key]) { const e = new Error('Session does not exist'); e.code = 1; throw e }
+    return { user: { _id: accounts[key], email: 'former@example.com' } }
+  }
+  stremioClient.StremioAPIClient = class { async request(name) { return name === 'addonCollectionGet' ? { addons: [] } : {} } }
+  let deleted = []
+  accountDeletion.deleteUserCascade = async (_p, id) => { deleted.push(id) }
+  t.after(() => { config.INSTANCE_TYPE = originals.type; stremio.validateStremioAuthKey = originals.validate; stremioClient.StremioAPIClient = originals.client; accountDeletion.deleteUserCascade = originals.cascade })
+  for (const [key, expected] of [['dead-key', ['p']], [undefined, ['p']], ['key-of-someone-else', []], ['stremio-is-down', []]]) {
+    deleted = []
+    const rows = [person('p', null, { email: 'former@example.com', stremioAuthKey: key })]
+    const call = await serve(t, makeInvitationsRouter.createPublicRouter({ prisma: { user: table(rows) }, encrypt: (v) => v, decrypt: (v) => v, assignUserToGroup: async () => {} }), '/invite')
+    const res = await call('POST', '/delete-user', { body: { authKey: 'key-ok' } })
+    assert.equal(res.status, expected.length ? 200 : 404, String(key))
+    assert.deepEqual(deleted, expected, String(key))
+  }
 })

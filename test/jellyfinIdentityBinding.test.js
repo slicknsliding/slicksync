@@ -342,6 +342,20 @@ test('household install: an address an invitation holder typed is never handed a
   assert.equal(reached.length, 1, 'an address the household entered is asked')
 })
 
+test('household install: someone who joined by invitation is still found under another scheme or port of the same host', async (t) => {
+  instanceType(t, 'private')
+  quietRecoveryNotice(t)
+  // Everyone came in by invitation, at the address the server had then.
+  for (const [before, now] of [['http://jelly.example.com', 'https://jelly.example.com'], ['http://jelly.example.com:8096', 'https://jelly.example.com'], ['http://192.168.1.20:8096', 'http://192.168.1.20:8920']]) {
+    fakeServers(t, { [before]: { id: 'server-1' }, [now]: { id: 'server-1' } })
+    const db = twoHouseholds()
+    for (const row of db.user.rows) { row.jellyfinServerUrl = before; row.inviteCode = 'INVITE123' }
+    await connect.rememberSignIn(db, encrypt, probeOf(now, 'server-1'), loginOf('server-1'))
+    const held = db.user.rows.filter((r) => r.jellyfinUserId === loginOf('server-1').userId)
+    assert.ok(held.length > 0 && held.every((r) => r.jellyfinToken.endsWith(':fresh-token')), `${before} -> ${now}`)
+  }
+})
+
 test('findJellyfinUser: the same address (either scheme) on an instance serving strangers; a proven other name as well on a household install', async (t) => {
   fakeServers(t, { 'https://jelly.example.com': { id: 'server-1' } })
   const db = twoHouseholds()

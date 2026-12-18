@@ -1235,11 +1235,15 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
       // add a person under someone else's email. A row is this Stremio
       // account's only when the key it holds is the same account as the key
       // presented (the check the portal sign-in makes), never by email alone.
+      // A household's own install has no strangers, so there a row with no
+      // working key left to ask is taken by its email, as the portal sign-in
+      // does: an expired sign-in must not be what keeps someone from leaving.
+      const noStrangers = require('../utils/config').INSTANCE_TYPE !== 'public'
       const users = []
       for (const row of sameEmail) {
         let stored = null
         try { if (row.stremioAuthKey) stored = decrypt(row.stremioAuthKey, { appAccountId: row.accountId || DEFAULT_ACCOUNT_ID || 'default' }) || null } catch {}
-        if (!stored) continue
+        if (!stored) { if (noStrangers) users.push(row); continue }
         if (stored === authKey) { users.push(row); continue }
         try {
           const kept = (await validateStremioAuthKey(stored))?.user
@@ -1248,7 +1252,12 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
             ? String(kept._id) === String(signer._id)
             : !!kept.email && String(kept.email).toLowerCase() === String(signer.email || '').toLowerCase()
           if (sameAccount) users.push(row)
-        } catch { /* a key Stremio no longer accepts proves nothing */ }
+        } catch (e) {
+          // A key Stremio no longer accepts proves nothing. (Stremio not
+          // answering is not the same as refusing the key.)
+          const refused = e?.code === 1 || /session does not exist/i.test(String(e?.message || ''))
+          if (noStrangers && refused) users.push(row)
+        }
       }
 
       // Nothing is touched on their Stremio account unless there is someone

@@ -19,10 +19,12 @@ test('sync scheduler: a re-seed keeps an overdue account in place and skips disa
     appAccount: {
       findMany: async ({ where } = {}) => accounts.filter((a) => !(where && where.disabled === false) || !a.disabled),
       findFirst: async ({ where }) => accounts.find((a) => a.id === where.id) || null,
-      update: async () => ({}),
-      updateMany: async () => ({ count: 0 }),
+      findUnique: async ({ where }) => accounts.find((a) => a.id === where.id) || null,
+      update: async ({ where }) => { stamped.push(where.id); return {} },
+      updateMany: async ({ where }) => { stamped.push(where.id); return { count: 1 } },
     },
   }
+  const stamped = []
   const scopedWhere = (req) => ({ accountId: req.appAccountId })
   const seed = () => scheduleSyncs(1, prisma, () => null, scopedWhere, null, null, {}, 'public')
   seed()
@@ -34,6 +36,11 @@ test('sync scheduler: a re-seed keeps an overdue account in place and skips disa
   await flush()
   t.mock.timers.tick(2 * 60 * 1000); await flush()
   assert.deepEqual(runs, ['a1'], 'ran at its original time, and the disabled account never ran')
+  assert.ok(!stamped.includes('off'), 'and is not recorded as having run')
+  // Switched back on with nobody saving any settings since: it syncs again.
+  accounts[1].disabled = false
+  t.mock.timers.tick(61 * 60 * 1000); await flush()
+  assert.ok(runs.includes('off'), 'a household switched back on syncs at its next turn')
   clearSyncSchedule()
 })
 

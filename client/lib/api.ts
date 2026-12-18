@@ -342,6 +342,9 @@ class ApiClient {
       headers['Authorization'] = `Bearer ${token}`;
     }
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      // Says a file upload is the app's own (server/middleware/auth.js): a
+      // page on another site cannot add a header of its own.
+      headers['X-SlickSync-App'] = '1';
       const csrfToken = getCsrfToken();
       if (csrfToken) {
         headers['X-CSRF-Token'] = csrfToken;
@@ -3178,11 +3181,7 @@ class ApiClient {
     const formData = new FormData();
     formData.append('avatar', file);
 
-    const token = this.getToken();
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    const csrfToken = getCsrfToken();
-    if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+    const headers = this.getAuthHeaders('POST');
 
     // Deliberately NOT using this.fetch() here — it forces Content-Type: application/json,
     // which breaks multipart uploads (the browser needs to set its own boundary header).

@@ -199,6 +199,11 @@ test('opting out: a Stremio account SlickSync never held keeps its addons', asyn
 })
 
 test('opting out: their people are removed first, then the Stremio addons, and only Stremio people with that email go', async (t) => {
+  // Separate households on one server: an instance serving strangers.
+  const config = require('../server/utils/config')
+  const instanceType = config.INSTANCE_TYPE
+  config.INSTANCE_TYPE = 'public'
+  t.after(() => { config.INSTANCE_TYPE = instanceType })
   const rows = [
     { id: 'house1', email: 'former@example.com', providerType: 'stremio', accountId: 'acc1', stremioAuthKey: 'key-ok' },
     { id: 'house2', email: 'former@example.com', providerType: 'stremio', accountId: 'acc2', stremioAuthKey: 'key-ok' },

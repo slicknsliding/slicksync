@@ -118,7 +118,9 @@ async function provenServerMatch(prisma, probe, login) {
   // address the household itself entered is asked: one it added a person at,
   // or one of its servers. An invitation holder types their own address, and
   // the id the server there reports is whatever it likes - asking that one
-  // would send everyone's later sign-ins to a server the invitee chose.
+  // would send everyone's later sign-ins to a server the invitee chose. The
+  // same host as the one just signed in to (another scheme or port) is fine:
+  // it already has this sign-in.
   const entered = new Set(rows.filter((r) => !r.inviteCode).map((r) => r.jellyfinServerUrl))
   for (const accountId of new Set(rows.map((r) => r.accountId || 'default'))) {
     try {
@@ -126,10 +128,13 @@ async function provenServerMatch(prisma, probe, login) {
       for (const s of Object.values(servers || {})) if (s?.url) entered.add(s.url)
     } catch { /* no household servers to add */ }
   }
+  const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase() } catch { return null } }
+  const here = hostOf(probe.serverUrl)
+  const mayAsk = (u) => entered.has(u) || (!!here && hostOf(u) === here)
   const aliases = []
   // Another sign-in address of the same AIOStreams configuration needs no asking (serverMatch has it).
   const config = jfAuth.aioConfigAddress(probe.serverUrl)
-  const others = [...new Set(rows.map((r) => r.jellyfinServerUrl).filter((u) => u && entered.has(u) && u !== probe.serverUrl && !(config && jfAuth.aioConfigAddress(u) === config)))].slice(0, 10)
+  const others = [...new Set(rows.map((r) => r.jellyfinServerUrl).filter((u) => u && mayAsk(u) && u !== probe.serverUrl && !(config && jfAuth.aioConfigAddress(u) === config)))].slice(0, 10)
   for (const url of others) {
     try {
       const me = await jfAuth.currentUser(url, login.token, { timeoutMs: 5000 })

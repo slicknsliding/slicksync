@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { visitorAddress } = require('./clientIp');
 
 // Log file path
 const LOG_DIR = process.env.LOG_DIR || path.join(process.cwd(), 'logs');
@@ -46,11 +47,13 @@ const MAX_URL = 1000;
 const clip = (value, max) => (typeof value === 'string' ? value.substring(0, max) : value);
 
 /**
- * The address to log: Express's req.ip only. Its trust-proxy setting already decides
+ * The address to log: Express's req.ip. Its trust-proxy setting already decides
  * which forwarded hop to believe; caller-sent forwarding headers must not choose it.
+ * Behind Cloudflare and one more proxy that hop is Cloudflare's own server, so then
+ * - and only then - the visitor's address is the one Cloudflare passes on.
  */
 function clientIpOf(req) {
-  return req.ip;
+  return visitorAddress(req.ip, req.headers?.['cf-connecting-ip'], true);
 }
 
 /**

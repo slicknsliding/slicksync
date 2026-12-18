@@ -186,14 +186,22 @@ module.exports.createAuthGate = function createAuthGate({ INSTANCE_TYPE, PRIVATE
 }
 
 // Did a browser say this request comes from another site? Sec-Fetch-Site is
-// the browser's own word; older ones only send Origin, whose host must then
-// match the one asked for (or the one a reverse proxy forwarded).
+// the browser's own word. It is missing over plain http (and from older
+// browsers), where two things are left to go by:
+//   - a JSON body or the app's own header: another site cannot send either
+//     without the browser asking this server first, and CORS refuses that;
+//   - the Origin, whose host must match the one asked for (or the one a
+//     reverse proxy forwarded). This comes second because a proxy that drops
+//     the port, or puts in its own Host, makes the app's own pages look like
+//     another site.
 function isCrossSite(req) {
   const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
   if (site === 'cross-site') return true;
   if (site === 'same-origin' || site === 'none') return false;
   const origin = req.headers.origin;
   if (!origin) return false;
+  if (req.headers['x-slicksync-app']) return false;
+  if (/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return false;
   let originHost;
   try { originHost = new URL(String(origin)).host.toLowerCase(); } catch { return true; }
   const hosts = [req.headers.host, req.headers['x-forwarded-host']]
