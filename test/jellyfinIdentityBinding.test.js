@@ -518,6 +518,24 @@ test('portal sign-in, instance serving strangers: a server claiming another hous
   assert.equal(signIns[0].device, headDevice('https://evil.example.com', 'Vic'))
 })
 
+test('portal sign-in, household install: someone whose stored sign-in has ended is told to use the address they joined with', async (t) => {
+  instanceType(t, 'private'); openSealed(t)
+  const db = invitedAtTheDomain()
+  db.group = table([{ id: 'g1', accountId: 'acc1', isActive: true, userIds: JSON.stringify(['vic']) }])
+  const portal = await servePortal(t, db)
+  // Nothing vouches: the household's address no longer knows the stored token.
+  fakeServers(t, { 'http://nas.local:8096': { id: 'server-1' }, [LAN]: { id: 'server-1' }, [DOMAIN]: { id: 'server-1' } }, [portal.base])
+  const before = JSON.stringify(db)
+  const elsewhere = await portal.signIn('http://nas.local:8096')
+  assert.equal(elsewhere.status, 403)
+  assert.match(elsewhere.body.message, /different address for this server/)
+  assert.equal(JSON.stringify(db), before, 'nothing was changed')
+  // At the address they joined with it just works.
+  const there = await portal.signIn(DOMAIN)
+  assert.equal(there.status, 200, JSON.stringify(there.body))
+  assert.equal(there.body.user.id, 'vic')
+})
+
 test('portal sign-in, instance serving strangers: the address the person was added with signs them in, and every household holding that server user takes the token', async (t) => {
   instanceType(t, 'public')
   publicNames(t, ['jelly.example.com'])
@@ -572,7 +590,7 @@ test('portal sign-in, household install: a server claiming the household server\
 
   const refused = await portal.signIn('https://evil.example.com')
   assert.equal(refused.status, 403)
-  assert.equal(refused.body.error, 'USER_NOT_FOUND')
+  assert.equal(refused.body.error, 'USER_AT_OTHER_ADDRESS')
   assert.equal(refused.body.sessionToken, undefined)
   assert.equal(JSON.stringify(db), before, 'no address or token was rewritten')
 })

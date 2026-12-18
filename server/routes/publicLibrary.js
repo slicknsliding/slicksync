@@ -428,7 +428,16 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       }
       chosen = people.length ? await choose(people) : null;
     }
-    if (!chosen) throw new Error('USER_NOT_FOUND');
+    if (!chosen) {
+      // Added at another address of this server that could not be shown to be
+      // the same one (their stored sign-in has ended, say): signing in there
+      // still works, so say that instead of "not registered".
+      const elsewhere = !restrictsPrivateAddresses() && login.serverId && await prisma.user.findFirst({
+        where: { providerType: 'jellyfin', jellyfinServerId: login.serverId, jellyfinUserId: login.userId },
+        select: { id: true }
+      });
+      throw new Error(elsewhere ? 'USER_AT_OTHER_ADDRESS' : 'USER_NOT_FOUND');
+    }
     if (chosen.why) throw new Error(chosen.why);
     const user = chosen.user;
     if (user.viaProfile) return user;
@@ -1006,6 +1015,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     USER_NOT_FOUND: 'Your account is not registered with SlickSync. Please contact an administrator to be added to a SlickSync group first.',
     USER_NOT_ACTIVE: 'Your account has been disabled. Please contact an administrator to reactivate your account.',
     USER_NOT_IN_GROUP: 'Your account is not part of any SlickSync group. Please contact an administrator to be added to a group first.',
+    USER_AT_OTHER_ADDRESS: 'You joined SlickSync with a different address for this server. Sign in with that address.',
   };
 
   router.post('/authenticate-jellyfin', async (req, res) => {
