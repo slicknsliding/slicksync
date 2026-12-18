@@ -377,6 +377,6 @@ Built on [Syncio](https://github.com/iamneur0/syncio) by iamneur0. Thanks to [Av
 
 <sub>With LumiereDB connected, some titles come from IMDb's public datasets. This product uses the TMDB API but is not endorsed or certified by TMDB.</sub>
 
-</sub>SlickSync isn't affiliated with or endorsed by any project, service or person named here.</sub>
+SlickSync isn't affiliated with or endorsed by any project, service or person named here.
 
 [Report a bug](https://github.com/slicknsliding/slicksync/issues/new?template=bug_report.yml) · [Suggest an improvement](https://github.com/slicknsliding/slicksync/issues/new?template=feature_request.yml) · [Ask a question](https://github.com/slicknsliding/slicksync/issues/new?template=question.yml)
