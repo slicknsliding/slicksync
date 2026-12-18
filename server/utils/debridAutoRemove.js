@@ -11,13 +11,15 @@ const INTERVAL_HOURS = 24
 async function runDebridAutoRemove(prisma, decrypt) {
   try {
     const { listEligibleTorrents, deleteTorrent, wholeDays } = require('./debridUsage')
-    const entries = await prisma.vaultEntry.findMany({
+    // Accounts switched off in the Superadmin panel are left out.
+    const switchedOff = await require('./helpers/database').disabledAccountIds(prisma)
+    const entries = (await prisma.vaultEntry.findMany({
       where: {
         autoRemoveEnabled: true,
         isActive: true,
         testType: { in: ['real_debrid', 'torbox'] },
       },
-    })
+    })).filter((entry) => !switchedOff.has(entry.accountId))
 
     const removedByAccount = new Map() // accountId -> [{ name, count }]
     let removedTotal = 0

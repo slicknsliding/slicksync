@@ -85,7 +85,10 @@ async function fetchImage(url, headers = {}, { checkAddress = false } = {}) {
     if (!res.ok) return null
     const type = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
     if (!EXT_BY_TYPE[type]) return null
-    const buf = Buffer.from(await res.arrayBuffer())
+    // Read with the size cap and a deadline, not whole first: a server that streams without end must not fill memory.
+    const buf = res.body?.getReader
+      ? await require('./boundedBody').readBounded(res, { maxBytes: MAX_BYTES, timeoutMs: 10000 })
+      : Buffer.from(await res.arrayBuffer())
     if (!buf.length || buf.length > MAX_BYTES) return null
     return { buf, type }
   } catch {

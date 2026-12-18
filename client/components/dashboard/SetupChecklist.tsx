@@ -42,7 +42,7 @@ export function SetupChecklist() {
     try {
       const s = await api.getSetupStatus();
       setItems([
-        { key: 'users', label: 'Add a user', detail: 'Connect a Stremio or Nuvio account so there is something to sync.', href: '/users', done: s.users.done },
+        { key: 'users', label: 'Add a user', detail: 'Sign someone in to Stremio, Nuvio, Jellyfin, AIOStreams or AIOMetadata, so there is something to sync.', href: '/users', done: s.users.done },
         { key: 'addons', label: 'Add an addon', detail: 'Browse the directory or paste a manifest URL.', href: '/addons', done: s.addons.done },
         { key: 'notifications', label: 'Turn on notifications', detail: 'Otherwise nothing tells you when an addon goes down or a backup fails.', href: '/settings', done: s.notifications.done },
         { key: 'timezone', label: 'Set your timezone', detail: 'Watch Time Today and streaks bucket by day - this decides when "today" ends.', href: '/settings', done: s.timezone.done },

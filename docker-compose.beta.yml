@@ -6,10 +6,8 @@ services:
     image: ghcr.io/slicknsliding/slicksync:beta
     env_file:
       - .env
-    environment:
-      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set - copy env.example to .env and generate one with "openssl rand -base64 32"}
-      # Left unset on purpose: one generates itself on first boot and is kept
-      # in the data volume below.
+    # JWT_SECRET and ENCRYPTION_KEY are optional: left unset, the instance
+    # makes its own on first boot and keeps the key in the data volume below.
     user: "1001:1001"
     # Port 3000 is opened to this machine only, which is what a reverse proxy
     # on it (Traefik, Caddy, nginx) needs. To reach SlickSync straight from

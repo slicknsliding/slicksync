@@ -30,6 +30,7 @@ import { SETTINGS_INDEX } from '@/lib/settingsIndex';
 import { ThemesPanel } from '@/components/settings/ThemesPanel';
 import { invalidatePersonalFeatures } from '@/lib/hooks/usePersonalFeatures';
 import { openOnboardingWizard } from '@/components/onboarding/OnboardingWizard';
+import { PurposeSelect } from '@/components/in-step/PurposeSelect';
 import {
   CloudArrowUpIcon,
   ArrowPathIcon,
@@ -55,6 +56,7 @@ import {
   XMarkIcon,
   ArrowTopRightOnSquareIcon,
   InformationCircleIcon,
+  ArrowsRightLeftIcon,
 } from '@heroicons/react/24/outline';
 import { SETTINGS_TV_CONTENT, SettingsNavigation, collectSettingsEntries, settingRowByTitle, settingsTabTVKey, type SettingsTabDef } from '@/components/settings/SettingsNavigation';
 import { useIsTV } from '@/lib/hooks/useIsTV';
@@ -1429,6 +1431,25 @@ export default function SettingsPage() {
         </PageSection>
         </div>
 
+        <div hidden={activeTab !== 'general'} data-settings-pane="general">
+        <PageSection delay={0.05} className="mb-6">
+          <Card padding="lg">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0 flex-1 basis-60">
+                <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-primary-muted shrink-0">
+                  <ArrowsRightLeftIcon className="w-5 h-5 text-primary" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-semibold font-display text-default">What SlickSync is for</h3>
+                  <p className="text-xs text-muted">Keep my apps in step has a short menu, with everything else under More. Run a household has the whole menu.</p>
+                </div>
+              </div>
+              <PurposeSelect className="input-base w-full sm:w-auto px-3 py-2 text-sm" />
+            </div>
+          </Card>
+        </PageSection>
+        </div>
+
         {/* Welcome tour replay - low-key, one line, no card padding beyond
             the norm here so it doesn't stand out among the settings around
             it. Users kept accidentally clicking past a step with no way
@@ -1687,7 +1708,7 @@ export default function SettingsPage() {
 
                 <SettingRow
                   label="Vault notifications"
-                  description="Notify when a Vault entry is about to expire or an automated check starts failing"
+                  description="Notify when a Vault entry is about to expire, an automated check starts failing, or every key is saved in a kit or sent to a new server"
                 >
                   <ToggleSwitch
                     enabled={syncSettings.notifyOnVault || false}

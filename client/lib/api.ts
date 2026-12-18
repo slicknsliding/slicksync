@@ -342,6 +342,9 @@ class ApiClient {
       headers['Authorization'] = `Bearer ${token}`;
     }
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      // Says a file upload is the app's own (server/middleware/auth.js): a
+      // page on another site cannot add a header of its own.
+      headers['X-SlickSync-App'] = '1';
       const csrfToken = getCsrfToken();
       if (csrfToken) {
         headers['X-CSRF-Token'] = csrfToken;
@@ -2818,6 +2821,15 @@ class ApiClient {
     return this.fetch<KeepInStep>(`/users/${encodeURIComponent(userId)}/keep-in-step`, { method: 'PUT', body: JSON.stringify(body) });
   }
 
+  // Keep my apps in step (server/utils/watchCopy/inStep.js). `fresh`: read every app again.
+  async getInStep(fresh = false) {
+    return this.fetch<InStepState>(`/users/watch-sync/in-step${fresh ? '?fresh=1' : ''}`);
+  }
+
+  async saveInStep(rows: string[][]) {
+    return this.fetch<InStepState>('/users/watch-sync/in-step', { method: 'PUT', body: JSON.stringify({ rows }) });
+  }
+
   // What each sync changed on their accounts (server/utils/syncLog.js).
   async getSyncHistory(userId: string) {
     return this.fetch<{ entries: SyncHistoryEntry[] }>(`/users/${encodeURIComponent(userId)}/sync-history`);
@@ -3178,11 +3190,7 @@ class ApiClient {
     const formData = new FormData();
     formData.append('avatar', file);
 
-    const token = this.getToken();
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    const csrfToken = getCsrfToken();
-    if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+    const headers = this.getAuthHeaders('POST');
 
     // Deliberately NOT using this.fetch() here — it forces Content-Type: application/json,
     // which breaks multipart uploads (the browser needs to set its own boundary header).
@@ -4268,10 +4276,10 @@ export interface SyncHistoryEntry {
 export interface VaultHistoryEntry {
   id: string;
   at: string;
-  action: 'shown' | 'copied' | 'moved' | 'changed' | 'added' | 'swapped' | 'tested';
+  action: 'shown' | 'copied' | 'moved' | 'changed' | 'added' | 'swapped' | 'tested' | 'address' | 'kit' | 'sent';
   device: string | null;
   ip: string | null;
-  /** A Test's result: "ok", "rejected", "rejected:403" or "unknown". */
+  /** A Test's result: "ok", "rejected", "rejected:403" or "unknown". For 'address': the host the key is now checked at. */
   result?: string | null;
 }
 
@@ -4394,6 +4402,39 @@ export interface KeepInStep {
   lastError: string | null;
   places: { side: string; provider: string; kind: string; name: string; profile: string | null; first: boolean; mode: KeepInStepMode }[];
   moves: { at: string; title: string; what: string; from: string; to: string[] }[];
+}
+
+export type InStepApp = 'stremio' | 'nuvio' | 'jellyfin' | 'aiostreams' | 'aiometadata';
+
+/** One profile on one app, as the Keep my apps in step page shows it. */
+export interface InStepPlace {
+  key: string;
+  app: InStepApp;
+  name: string;
+  avatar: string | null;
+  color: string | null;
+  /** The person here this profile is; none for a profile that only counts under somebody. */
+  person: { id: string; username: string; email: string | null; avatarUrl: string | null; useGravatar: boolean; colorIndex: number } | null;
+  /** It can't be read until this is typed in once. */
+  locked: 'pin' | 'password' | null;
+  unlock: { app: 'stremio'; userId: string; index: number } | { app: 'aiostreams' | 'aiometadata'; profileId: string } | null;
+}
+
+export interface InStepRow {
+  /** The person who keeps the row's setting. */
+  id: string;
+  places: string[];
+  since: string | null;
+  lastPass: string | null;
+  error: string | null;
+  last: { at: string; title: string; what: string; from: string; to: string[] } | null;
+}
+
+export interface InStepState {
+  places: InStepPlace[];
+  rows: InStepRow[];
+  /** The rows it would make: the ones that are on, filled up, then everyone else by name. */
+  proposal: string[][];
 }
 
 /** One "Caught up to here" run, as it goes. */

@@ -94,9 +94,9 @@ async function runActions(prisma, accountId, rule, payload, { test = false } = {
         payload: payload || {},
         test,
       })
-      results.push({ type: action.type, ok: true, message: message || 'Done' })
+      results.push({ type: action.type, ok: true, message: String(message || 'Done').slice(0, MAX_RESULT_MESSAGE) })
     } catch (err) {
-      results.push({ type: action.type, ok: false, message: err?.message || 'Action failed' })
+      results.push({ type: action.type, ok: false, message: String(err?.message || 'Action failed').slice(0, MAX_RESULT_MESSAGE) })
     }
   }
 
@@ -185,6 +185,10 @@ async function emitAutomationEvent(prisma, accountId, triggerType, payload = {},
  * Validates a rule body coming from the API against the registry.
  * @returns {{ok: true, value: object} | {ok: false, error: string}}
  */
+// Far longer than any real title or message, short of the 10 MB body limit.
+const MAX_RULE_TEXT = 2000
+const MAX_RESULT_MESSAGE = 500
+
 function validateRule(body) {
   const name = typeof body?.name === 'string' ? body.name.trim() : ''
   if (!name) return { ok: false, error: 'A rule name is required' }
@@ -240,6 +244,9 @@ function validateRule(body) {
       const fallsBackToPayload = field.hint && field.hint.includes('Leave blank')
       if (field.required && !fallsBackToPayload && !config[field.name]) {
         return { ok: false, error: `"${definition.label}" needs ${field.label}` }
+      }
+      if (typeof config[field.name] === 'string' && config[field.name].length > MAX_RULE_TEXT) {
+        return { ok: false, error: `${field.label} is too long` }
       }
     }
   }

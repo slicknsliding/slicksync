@@ -174,6 +174,18 @@ test('private-login: a wrong name, a wrong password or a different length is ref
   }
 })
 
+test("private-login: the README's example password is refused, and only once it is the right one", async (t) => {
+  const printed = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'README.md'), 'utf8').match(/SLICKSYNC_PRIVATE_PASSWORD='([^']+)'/)[1]
+  const prisma = { appAccount: { findUnique: async () => ({ twoFactorEnabled: false }) } }
+  const base = await startApp(t, { prisma, instanceType: 'private', privateAuth: { username: 'admin', password: printed } })
+  const res = await post(base, '/private-login', { username: 'admin', password: printed })
+  assert.equal(res.status, 403)
+  assert.match((await res.json()).message, /your own password/)
+  assert.equal(res.headers.getSetCookie().length, 0)
+  const wrong = await post(base, '/private-login', { username: 'admin', password: 'nope' })
+  assert.equal(wrong.status, 401)
+})
+
 test('private-login: both answers are worked out even when the name is already wrong', async (t) => {
   const prisma = { appAccount: { findUnique: async () => ({ twoFactorEnabled: false }) } }
   const base = await startApp(t, { prisma, instanceType: 'private', privateAuth: { username: 'admin', password: 'correct horse' } })

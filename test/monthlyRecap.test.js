@@ -100,7 +100,7 @@ test('a Discord retry does not send the bell and push again', async (t) => {
 test('with posters, Discord gets the collage and the bell gets the recap', async () => {
   const { Jimp } = require('jimp')
   const png = await new Jimp({ width: 2, height: 3, color: 0x336699ff }).getBuffer('image/png')
-  posterAnswer = async () => ({ ok: true, arrayBuffer: async () => png })
+  posterAnswer = async () => new Response(png, { status: 200, headers: { 'content-type': 'image/png' } })
   try {
     const { prisma, rows } = store()
     const result = await generateAndPostMosaic(prisma, 'default', 'https://discord.example.com/api/webhooks/1/x', '2026-11', 'UTC')

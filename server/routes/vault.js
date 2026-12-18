@@ -443,7 +443,15 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt }) => {
         iptvBefore = { server: cfg.url || '', username: existing.provider || '', password: password || '' };
       }
 
+      // A new check address is where the key goes at the next check, so it is
+      // held to the show/copy limit and gets its own line in History.
+      const movedTo = testConfig !== undefined ? vaultAccess.newCheckAddress(existing.testConfig, testConfig) : null;
+      if (movedTo && !vaultAccess.takeRevealSlot(accountId)) return res.status(429).json({ error: vaultAccess.ADDRESS_LIMIT_MESSAGE });
+
       await prisma.vaultEntry.update({ where: { id: existing.id }, data });
+      if (movedTo) {
+        await vaultAccess.recordVaultAccess(prisma, { accountId, entryId: existing.id, action: 'address', req, result: movedTo.host });
+      }
       if (secret && oldSecret !== secret) {
         await vaultAccess.recordVaultAccess(prisma, { accountId, entryId: existing.id, action: 'changed', req });
       }

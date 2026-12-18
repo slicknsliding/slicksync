@@ -176,6 +176,17 @@ async function scheduledAccountIds(prisma, accountId) {
 }
 
 /**
+ * The accounts switched off in the Superadmin panel, for a job that reads rows
+ * of every account (catalogs, Vault keys) and leaves theirs alone. It asks for
+ * the switched-off ones rather than the rest: a household's rows can carry no
+ * account at all, and its own account row may not exist yet.
+ */
+async function disabledAccountIds(prisma) {
+  const rows = await prisma.appAccount.findMany({ where: { disabled: true }, select: { id: true } });
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
  * Create scoped where clause for account-based queries
  */
 function scopedWhere(req, extra = {}) {
@@ -535,6 +546,7 @@ module.exports = {
   getAccountId,
   idsInAccount,
   scheduledAccountIds,
+  disabledAccountIds,
   scopedWhere,
   getGroupAddons,
   assignUserToGroup,

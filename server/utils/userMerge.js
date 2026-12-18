@@ -400,6 +400,9 @@ async function mergeUsers(prisma, survivorId, donorId, accountId, { dataDir = pa
     // groupsDiffer comment.
     archive.donorGroupIds = await require('./helpers/database').dropFromAllGroups(tx, donorFull.accountId, donorId)
 
+    // What the donor was kept in step with goes along with their sign-in.
+    await require('./watchCopy/keepInStep').rehome(tx, accountId, donorId, survivorId)
+
     // 6. The donor row itself is retired - its full state is captured in
     // `donor` below, written to the archive file right after this commits.
     await tx.user.delete({ where: { id: donorId } })

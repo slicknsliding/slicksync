@@ -13,6 +13,10 @@
 // looks at titles touched since the later of the switch-on time and the last
 // pass (with a margin for clocks). Copying everything that came before is
 // what the one-time copy is for.
+//
+// A place can also be someone else's sign-in, "<their id>|<side>": that is how
+// the "Keep my apps in step" page (inStep.js) ties one person's Stremio, Nuvio
+// and Jellyfin together when each is its own person here.
 
 const { plan } = require('./plan')
 const { ADAPTERS } = require('./adapters')
@@ -31,7 +35,9 @@ function parse(json, fallback) {
 function placesOf(sides) {
   const out = []
   for (const s of sides) {
-    if (s.profiles?.length) for (const p of s.profiles) out.push({ side: p.side, provider: s.provider, kind: s.kind, name: s.name, profile: p.name, first: p === s.profiles[0] })
+    // Someone who is the second profile of a Nuvio account is that one, not the first.
+    const mine = s.profiles?.find((p) => p.own) || s.profiles?.[0]
+    if (s.profiles?.length) for (const p of s.profiles) out.push({ side: p.side, provider: s.provider, kind: s.kind, name: s.name, profile: p.name, first: p === mine })
     else out.push({ side: s.side, provider: s.provider, kind: s.kind, name: s.name, profile: null, first: true })
   }
   return out
@@ -41,12 +47,45 @@ function placesOf(sides) {
 // profile (often someone else's) is left out until it's chosen.
 const defaultMode = (place) => (place.first ? 'both' : 'off')
 
+const APP_NAME = { stremio: 'Stremio', nuvio: 'Nuvio', jellyfin: 'Jellyfin', aiostreams: 'AIOStreams', aiometadata: 'AIOMetadata' }
+
+// The places that are someone else's sign-in, from SlickSync alone (no
+// network). One whose person or sign-in is gone is left out.
+async function linkedPlaces(prisma, accountId, members) {
+  const linked = members.filter((m) => String(m.side).includes('|') && m.mode !== 'off')
+  if (!linked.length) return []
+  const { parseSide } = require('./index')
+  const parsed = linked.map((m) => ({ ...m, ...parseSide(m.side) }))
+  const ids = [...new Set(parsed.map((m) => m.personId))]
+  const [people, creds] = await Promise.all([
+    prisma.user.findMany({ where: { accountId, id: { in: ids } } }),
+    prisma.userProviderCredential.findMany({ where: { userId: { in: ids } } }).catch(() => []),
+  ])
+  const out = []
+  for (const m of parsed) {
+    const person = people.find((u) => u.id === m.personId)
+    if (!person) continue
+    const own = (person.providerType || 'stremio') === m.provider
+    const signIn = own ? person : creds.find((c) => c.userId === person.id && c.providerType === m.provider)
+    if (!signIn) continue
+    const kind = m.provider === 'jellyfin' ? (signIn.jellyfinServerKind || 'jellyfin') : m.provider
+    // Their own place goes by their name here, a profile of theirs by its own.
+    const isThem = !m.profile || (m.provider === 'nuvio' && Number(m.profile) === (own ? Number(person.nuvioProfileId) || 1 : 1))
+    out.push({ side: m.side, provider: m.provider, kind, name: APP_NAME[kind], profile: (isThem && person.username) || m.label || m.profile, first: false, linked: true, mode: m.mode })
+  }
+  return out
+}
+
 async function describe(prisma, deps, accountId, userId) {
   const watchCopy = require('./index')
   const sides = await watchCopy.sides(prisma, deps, accountId, userId)
   const row = await prisma.watchSyncSetting.findUnique({ where: { userId } }).catch(() => null)
-  const saved = new Map(parse(row?.members, []).map((m) => [m.side, m.mode]))
-  const places = placesOf(sides).map((p) => ({ ...p, mode: saved.get(p.side) || defaultMode(p) }))
+  const members = parse(row?.members, [])
+  const saved = new Map(members.map((m) => [m.side, m.mode]))
+  const places = [
+    ...placesOf(sides).map((p) => ({ ...p, mode: saved.get(p.side) || defaultMode(p) })),
+    ...await linkedPlaces(prisma, accountId, members),
+  ]
   const moves = await prisma.watchSyncMove.findMany({ where: { userId }, orderBy: { at: 'desc' }, take: MOVES_KEPT }).catch(() => [])
   return {
     enabled: row?.enabled === true,
@@ -61,9 +100,16 @@ async function describe(prisma, deps, accountId, userId) {
 async function save(prisma, deps, accountId, userId, body = {}) {
   const now = new Date(body.now || Date.now())
   const current = await prisma.watchSyncSetting.findUnique({ where: { userId } }).catch(() => null)
+  const before = parse(current?.members, [])
+  const labels = new Map(before.filter((m) => m.label).map((m) => [m.side, m.label]))
   const members = Array.isArray(body.members)
-    ? body.members.filter((m) => m && typeof m.side === 'string' && MODES.has(m.mode)).map((m) => ({ side: m.side, mode: m.mode }))
-    : parse(current?.members, [])
+    ? body.members.filter((m) => m && typeof m.side === 'string' && MODES.has(m.mode)).map((m) => {
+      const label = m.label || labels.get(m.side)
+      return { side: m.side, mode: m.mode, ...(label ? { label: String(label) } : {}) }
+    })
+    : before
+  // Left out on "Keep my apps in step", and not shown here: kept as that.
+  if (members !== before) members.push(...before.filter((m) => m.mode === 'off' && m.side.includes('|') && !members.some((x) => x.side === m.side)))
   const enabled = typeof body.enabled === 'boolean' ? body.enabled : current?.enabled === true
   const turningOn = enabled && !current?.enabled
   const data = {
@@ -139,7 +185,7 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
     const items = result.items.filter((i) => i.outcome === 'copy')
     if (!items.length) continue
     // A copy into this sign-in is running: this place waits for the next pass.
-    const lockKey = locks.keyOf(accountId, userId, target.kind)
+    const lockKey = locks.keyOf(accountId, watchCopy.parseSide(p.side, userId).personId, target.kind)
     if (!locks.take(lockKey, 'keepInStep')) { problems.push(`${placeLabel(p)} is busy with a copy - trying again shortly`); continue }
     try {
       const w = await ADAPTERS[target.kind].write(target.provider, target.read, items, { ...deps, now })
@@ -166,6 +212,55 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
     if (old.length) await prisma.watchSyncMove.deleteMany({ where: { id: { in: old.map((o) => o.id) } } })
   }
   return [...moved.values()]
+}
+
+/**
+ * Two people became one: what they were kept in step with comes along.
+ * `mapSide` names the leaving person's sign-in as the one who stays knows it
+ * (a profile merged back into its account: "jellyfin" -> "jellyfin:Sam").
+ */
+async function rehome(tx, accountId, fromId, toId, mapSide = (s) => s) {
+  if (!tx.watchSyncSetting) return
+  const settings = await tx.watchSyncSetting.findMany({ where: { accountId } })
+  // A place as `holder` writes it: their own without a prefix.
+  const moved = (members, owner, holder) => {
+    const out = []
+    for (const m of members) {
+      const bar = m.side.indexOf('|')
+      let person = bar < 0 ? owner : m.side.slice(0, bar)
+      let side = m.side.slice(bar + 1)
+      if (person === fromId) { person = toId; side = mapSide(side) }
+      const key = person === holder ? side : `${person}|${side}`
+      const there = out.find((o) => o.side === key)
+      if (!there) out.push({ ...m, side: key })
+      else if (there.mode === 'off') there.mode = m.mode
+    }
+    return out
+  }
+  const leaving = settings.find((s) => s.userId === fromId)
+  const staying = settings.find((s) => s.userId === toId)
+  for (const s of settings) {
+    if (s === leaving) continue
+    const before = parse(s.members, [])
+    const brought = s === staying && leaving?.enabled ? parse(leaving.members, []) : []
+    const after = s === staying && !s.enabled && leaving?.enabled
+      ? moved(brought, fromId, toId)
+      : [...moved(before, s.userId, s.userId)]
+    if (s === staying && s.enabled) for (const m of moved(brought, fromId, toId)) {
+      const there = after.find((o) => o.side === m.side)
+      if (!there) after.push(m); else if (there.mode === 'off') there.mode = m.mode
+    }
+    const on = s === staying && !s.enabled && leaving?.enabled ? { enabled: true, enabledAt: leaving.enabledAt, lastPassAt: leaving.lastPassAt } : {}
+    const members = JSON.stringify(after)
+    if (members !== s.members || on.enabled) await tx.watchSyncSetting.update({ where: { userId: s.userId }, data: { members, ...on } })
+  }
+  await tx.watchSyncMove.updateMany({ where: { userId: fromId }, data: { userId: toId } })
+  if (!leaving) return
+  if (!staying && leaving.enabled) {
+    await tx.watchSyncSetting.update({ where: { userId: fromId }, data: { userId: toId, members: JSON.stringify(moved(parse(leaving.members, []), fromId, toId)) } })
+  } else {
+    await tx.watchSyncSetting.deleteMany({ where: { userId: fromId } })
+  }
 }
 
 let running = false
@@ -209,9 +304,13 @@ function scheduleKeepInStep(prisma, { decrypt, encrypt }) {
       createProvider: (row) => create(row, { decrypt: (t) => decrypt(t, { appAccountId: row.accountId || req.appAccountId }), req }),
     }
   }
-  const tick = () => runAll(prisma, makeDeps).catch((e) => console.warn('[keepInStep] pass failed:', e?.message))
+  tick = () => runAll(prisma, makeDeps).catch((e) => console.warn('[keepInStep] pass failed:', e?.message))
   setTimeout(tick, 60 * 1000)
   return setInterval(tick, PASS_MS)
 }
 
-module.exports = { describe, save, runPerson, runAll, merge, placesOf, scheduleKeepInStep, PASS_MS }
+// The scheduled pass, also run once straight after someone presses Start.
+let tick = null
+const passNow = () => { if (tick) setImmediate(tick) }
+
+module.exports = { describe, save, runPerson, runAll, merge, placesOf, rehome, passNow, scheduleKeepInStep, APP_NAME, PASS_MS }

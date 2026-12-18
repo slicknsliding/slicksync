@@ -9,8 +9,20 @@
 const express = require('express')
 const { recordCrash } = require('../utils/screenCrashes')
 
-module.exports = function crashReports({ prisma, INSTANCE_TYPE, DEFAULT_ACCOUNT_ID, JWT_SECRET, parseCookies, cookieName, extractBearerToken, verifyAccountToken }) {
+module.exports = function crashReports({ prisma, INSTANCE_TYPE, DEFAULT_ACCOUNT_ID, JWT_SECRET, parseCookies, cookieName, extractBearerToken, verifyAccountToken, PRIVATE_AUTH_ENABLED = require('../utils/config').PRIVATE_AUTH_ENABLED }) {
   const router = express.Router()
+
+  // On a private install with sign-in on, the gate sets req.appAccountId for a
+  // signed-in admin; a portal person's picture cookie counts too. Anyone else is
+  // anonymous: their report is kept but cannot notify or evict (screenCrashes.js).
+  async function signedIn(req) {
+    if (req.appAccountId) return true
+    try {
+      const { portalImageCookie, PORTAL_IMAGE_COOKIE } = require('../utils/portalImageCookie')
+      const acc = await portalImageCookie.account((parseCookies(req) || {})[PORTAL_IMAGE_COOKIE], JWT_SECRET, prisma)
+      return !!acc && acc === (DEFAULT_ACCOUNT_ID || 'default')
+    } catch { return false }
+  }
 
   async function accountFor(req) {
     if (INSTANCE_TYPE !== 'public') return DEFAULT_ACCOUNT_ID || 'default'
@@ -39,12 +51,13 @@ module.exports = function crashReports({ prisma, INSTANCE_TYPE, DEFAULT_ACCOUNT_
       const accountId = await accountFor(req)
       const body = req.body && typeof req.body === 'object' ? req.body : {}
       if (accountId) {
+        const anonymous = INSTANCE_TYPE !== 'public' && !!PRIVATE_AUTH_ENABLED && !(await signedIn(req))
         await recordCrash(prisma, accountId, {
           kind: body.kind,
           page: body.page,
           version: body.version,
           client: body.client,
-        }, { ua: req.get('user-agent') || '' })
+        }, { ua: req.get('user-agent') || '', anonymous })
       }
     } catch (e) {
       console.warn('[ScreenCrashes] Report not kept:', e?.message)

@@ -108,7 +108,7 @@ async function historyFor(prisma, accountId, userId) {
 async function limitsOf(base) {
   try {
     const res = await safeFetch(`${base}/api/v1/status`, { signal: AbortSignal.timeout(15000) }, instancePolicy())
-    const s = (await res.json())?.data?.settings || {}
+    const s = (await require('./boundedBody').readJsonBounded(res))?.data?.settings || {}
     return { variants: Number(s.variants?.max) || 0, personas: maxFromStatus(s) }
   } catch {
     return { variants: 0, personas: 0 }

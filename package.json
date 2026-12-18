@@ -1,7 +1,7 @@
 {
   "name": "slicksync",
-  "version": "1.115.1",
-  "description": "SlickSync - Nuvio and Stremio addon, user and credential management",
+  "version": "1.116.0",
+  "description": "Multi-platform sync for Stremio, Nuvio, Jellyfin, AIOStreams and AIOMetadata.",
   "main": "server/index.js",
   "scripts": {
     "dev": "concurrently \"bun run server:watch\" \"bun run client:dev\"",

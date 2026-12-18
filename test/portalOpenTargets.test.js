@@ -77,6 +77,11 @@ test.before(async () => {
       member('sStremio', 'acc1', { providerType: 'stremio', stremioAuthKey: 'key-for-s@example.com' }),
     ]),
     userProviderCredential: table([]),
+    // Everyone here is in a group of their own household, as a portal member is.
+    group: table([
+      { id: 'g1', accountId: 'acc1', isActive: true, userIds: JSON.stringify(['jSarah', 'jLiv', 'aSam', 'mSue', 'mTom', 'jNone', 'sStremio']) },
+      { id: 'g2', accountId: 'acc2', isActive: true, userIds: JSON.stringify(['jOther']) },
+    ]),
   }
   const app = express()
   app.use(express.json())

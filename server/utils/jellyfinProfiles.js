@@ -469,6 +469,7 @@ async function mergeProfileBack(prisma, { profile, owner }) {
     // "Already finished" marks go with the history they sit beside.
     if (tx.watchedMark) await migrateTable(tx, 'watchedMark', owner.id, person.id, 'at', (row) => ({ userId: owner.id, accountId: row.accountId, videoId: row.videoId }), { archive })
     await require('./helpers/database').dropFromAllGroups(tx, accountId, person.id)
+    await require('./watchCopy/keepInStep').rehome(tx, accountId, person.id, owner.id, (side) => (side === 'jellyfin' ? `jellyfin:${encodeURIComponent(profile.name)}` : side))
     await tx.jellyfinProfile.update({
       where: { id: profile.id },
       data: { ownUserId: null, skip: false, ...(person.jellyfinToken ? { token: person.jellyfinToken, needsPin: false } : {}) },

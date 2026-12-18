@@ -38,6 +38,7 @@ export type MenuArrangement = {
 export type Density = 'comfortable' | 'compact';
 
 export type PageDesign = 'classic' | 'v2';
+export type Purpose = 'in-step' | 'household';
 
 export type Arrangement = {
   /** Page design (Themes → Page design): Classic, or v2's grouped cards. */
@@ -75,6 +76,8 @@ export type Arrangement = {
   topbarWhere?: 'phones';
   /** Where SlickSync opens: a page's address, e.g. '/activity'. */
   startPage?: string;
+  /** What this account uses SlickSync for (asked on the first visit, changed in Settings): 'in-step' has a short menu and opens on Keep my apps in step. The whole menu otherwise. */
+  purpose?: Purpose;
   /** Where the Vault opens: 'last' (the way it was left) or a kind's id ('debrid'); See all when unset. */
   vaultOpensOn?: string;
   /** Grid or list, per page. */

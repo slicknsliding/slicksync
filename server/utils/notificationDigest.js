@@ -65,10 +65,15 @@ async function isDigestEnabled(prisma, accountId) {
   }
 }
 
+// One line of a digest; no real alert comes near this.
+const MAX_SUMMARY_CHARS = 1000
+// Entries read for one digest. Past this the rest wait for the next one.
+const MAX_ENTRIES_PER_DIGEST = 2000
+
 /** Called instead of an instant send when digest mode is on. */
 async function queueDigestEntry(prisma, accountId, category, summary) {
   try {
-    await prisma.notificationDigestEntry.create({ data: { accountId, category, summary } })
+    await prisma.notificationDigestEntry.create({ data: { accountId, category, summary: String(summary || '').slice(0, MAX_SUMMARY_CHARS) } })
   } catch (e) {
     console.warn('[NotificationDigest] Failed to queue entry:', e?.message)
   }
@@ -140,7 +145,7 @@ function latestDigestSlot(now, timeZone, hour, weekly) {
 
 /** Checks every account; sends + clears the digest for any that are due. */
 async function sendDueDigests(prisma, now = Date.now()) {
-  const accounts = await prisma.appAccount.findMany({ select: { id: true, sync: true } })
+  const accounts = await prisma.appAccount.findMany({ where: { disabled: false }, select: { id: true, sync: true } })
   const { resolveAccountTimezone } = require('./dateUtils')
   const { setAccountSyncKeys } = require('./accountSync')
   for (const account of accounts) {
@@ -169,6 +174,7 @@ async function sendDueDigests(prisma, now = Date.now()) {
       const entries = await prisma.notificationDigestEntry.findMany({
         where: { accountId: account.id, createdAt: { gt: new Date(lastMs) } },
         orderBy: { createdAt: 'asc' },
+        take: MAX_ENTRIES_PER_DIGEST,
       })
 
       // Nothing happened this period - still advance lastSentAt below so the
@@ -223,7 +229,9 @@ async function sendDueDigests(prisma, now = Date.now()) {
       }
 
       // A fresh read: cfg was read before the push and Discord sends above.
-      await setAccountSyncKeys(prisma, account.id, { notifyDigestLastSentAt: new Date(now).toISOString() })
+      // A full batch means more is waiting: count from the last one sent, so the rest go out on the next poll.
+      const sentUpTo = entries.length >= MAX_ENTRIES_PER_DIGEST ? entries[entries.length - 1].createdAt.getTime() : now
+      await setAccountSyncKeys(prisma, account.id, { notifyDigestLastSentAt: new Date(sentUpTo).toISOString() })
     } catch (e) {
       console.warn(`[NotificationDigest] Failed processing account ${account.id}:`, e?.message)
     }

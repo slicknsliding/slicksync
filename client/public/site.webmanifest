@@ -2,7 +2,7 @@
   "id": "/",
   "name": "SlickSync",
   "short_name": "SlickSync",
-  "description": "One dashboard for every Nuvio and Stremio account in the house",
+  "description": "Multi-platform sync for Stremio, Nuvio, Jellyfin, AIOStreams and AIOMetadata.",
   "icons": [
     { "src": "/android-chrome-192x192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/android-chrome-512x512.png", "sizes": "512x512", "type": "image/png" },

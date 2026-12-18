@@ -105,6 +105,19 @@ async function notify({ discordWebhookUrl, channels = { push: true, bell: true }
   }
 }
 
+/**
+ * One Vault notice outside the checks (a recovery kit was saved): to the same
+ * places as every Vault alert, only while Vault notifications are on.
+ */
+async function sendVaultNotice(prisma, accountId, { title, message }) {
+  const account = await prisma.appAccount.findUnique({ where: { id: accountId }, select: { sync: true } })
+  let cfg = account?.sync
+  if (typeof cfg === 'string') { try { cfg = JSON.parse(cfg) } catch { cfg = null } }
+  const notifyCfg = getNotifyConfig(cfg)
+  if (!notifyCfg.enabled) return
+  await notify(notifyCfg, { title, message }, { prisma, accountId })
+}
+
 // Per-entry alert bookkeeping lives in the account settings (`vaultAlertState`,
 // keyed by entry id) rather than on VaultEntry, so no schema change is needed
 // and the two alert kinds can't suppress each other:
@@ -550,7 +563,7 @@ function scheduleVaultMonitor({ prisma, decrypt, getAccountId }) {
 }
 
 module.exports = {
-  scheduleVaultMonitor, runVaultChecks, raiseCheckFailed, checkEntryNow,
+  scheduleVaultMonitor, runVaultChecks, raiseCheckFailed, checkEntryNow, sendVaultNotice,
   startRecheck, cancelRecheck, recheckKey, startVaultRecheck, cancelVaultRecheck, FAST_RECHECK_TYPES,
   _test: { vaultChannels, getNotifyConfig, notify, rechecks, recheckGapMs, RECHECK_WINDOW_MS, entryFingerprint },
 }

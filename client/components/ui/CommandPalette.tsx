@@ -12,6 +12,7 @@ import {
   TvIcon,
   LockClosedIcon,
   BoltIcon,
+  ArrowsRightLeftIcon,
 } from '@heroicons/react/24/outline';
 import { api } from '@/lib/api';
 import { searchHelp, HelpEntry } from '@/lib/helpContent';
@@ -48,6 +49,7 @@ const NAV_ITEMS = [
   { label: 'Vault', href: '/vault', icon: ShieldCheckIcon, keywords: 'credentials api keys debrid' },
   { label: 'Invitations', href: '/invitations', icon: EnvelopeIcon, keywords: 'invite' },
   { label: 'Tasks', href: '/tasks', icon: QueueListIcon, keywords: 'backup snapshot' },
+  { label: 'Keep my apps in step', href: '/in-step', icon: ArrowsRightLeftIcon, keywords: 'aiosync sync watch history between apps' },
   { label: 'Settings', href: '/settings', icon: Cog6ToothIcon, keywords: '' },
   { label: 'Themes', href: '/settings?tab=themes', icon: SwatchIcon, keywords: 'appearance colors theme custom layout' },
   { label: 'Changelog', href: '/changelog', icon: DocumentTextIcon, keywords: 'whats new updates' },

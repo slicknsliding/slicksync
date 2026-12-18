@@ -1296,6 +1296,44 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     }
   })
 
+  // "Keep my apps in step" (utils/watchCopy/inStep.js): every app's profiles,
+  // and the rows that are kept in step.
+  const inStepDeps = (req) => ({
+    ...watchCopyDeps(req),
+    ownPerson: async ({ personId, side, profileId }) => {
+      if (profileId) {
+        const accountId = getAccountId(req)
+        const profile = await prisma.jellyfinProfile.findFirst({ where: { id: profileId, accountId, ownerUserId: personId } })
+        const owner = profile && await prisma.user.findFirst({ where: { id: personId, accountId } })
+        if (!owner) throw Object.assign(new Error('That profile is no longer there'), { status: 404 })
+        if (profile.ownUserId) return profile.ownUserId
+        return (await require('../utils/jellyfinProfiles').separateProfile(prisma, { profile, owner })).person.id
+      }
+      const ctx = await profileContext(req, personId)
+      if (ctx.status) throw Object.assign(new Error(ctx.message), { status: ctx.status < 500 ? ctx.status : 409 })
+      const index = Number(String(side).split(':')[1])
+      const own = ctx.siblings.find((s) => ctx.np.profileOf(s) === index)
+      if (own) return own.id
+      const profile = ctx.profiles.find((p) => p.index === index)
+      if (!profile) throw Object.assign(new Error('That profile is no longer there'), { status: 404 })
+      return (await giveProfileItsOwnPerson(req, ctx, profile)).id
+    },
+  })
+  router.get('/watch-sync/in-step', async (req, res) => {
+    try {
+      res.json(await require('../utils/watchCopy/inStep').state(prisma, inStepDeps(req), getAccountId(req), { fresh: req.query.fresh === '1' }))
+    } catch (error) {
+      watchCopyError(res, error, 'Could not read your apps')
+    }
+  })
+  router.put('/watch-sync/in-step', async (req, res) => {
+    try {
+      res.json(await require('../utils/watchCopy/inStep').saveRows(prisma, inStepDeps(req), getAccountId(req), req.body?.rows))
+    } catch (error) {
+      watchCopyError(res, error, 'Could not keep them in step')
+    }
+  })
+
   // Who has a limit or a pause, for the Limits pills on the Users page.
   router.get('/screen-time/overview', async (req, res) => {
     try {
@@ -4650,43 +4688,16 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     try {
       const ctx = await profileContext(req, req.params.id)
       if (ctx.status) return res.status(ctx.status).json({ message: ctx.message })
-      const { accountId, user, profiles, siblings, routes, np } = ctx
+      const { user, profiles, siblings, np } = ctx
       const index = Number(req.params.index)
       const profile = profiles.find((p) => p.index === index)
       if (!profile) return res.status(404).json({ message: `That profile is not on this ${ctx.providerName} account` })
       const own = siblings.find((s) => np.profileOf(s) === index)
       if (own) return res.status(409).json({ message: `That profile already is ${own.username}` })
-      const isStremio = ctx.provider === 'stremio'
-      if (isStremio && index === 1) return res.status(400).json({ message: 'The main profile already is this person' })
-      if (isStremio && profile.locked) return res.status(400).json({ message: "Enter this profile's PIN first" })
+      if (ctx.provider === 'stremio' && index === 1) return res.status(400).json({ message: 'The main profile already is this person' })
+      if (ctx.provider === 'stremio' && profile.locked) return res.status(400).json({ message: "Enter this profile's PIN first" })
+      const person = await giveProfileItsOwnPerson(req, ctx, profile)
 
-      const merge = await prisma.profileMerge.findFirst({
-        where: { accountId, nuvioUserId: ctx.groupKey, profileIndex: index, undoneAt: null },
-        orderBy: { createdAt: 'desc' },
-      })
-      let person
-      if (merge) {
-        const result = await np.unmergeProfilePerson(prisma, { accountId, mergeId: merge.id })
-        person = { id: result.donorId, username: result.donorUsername }
-        // They come back with the key they left with; the profile's current one is newer.
-        if (isStremio && profile.stremio?.authKey) {
-          await prisma.user.update({ where: { id: result.donorId }, data: { stremioAuthKey: profile.stremio.authKey } })
-        }
-      } else {
-        const currentOwner = np.ownerOf(index, siblings, routes)
-        const created = isStremio
-          ? await createStremioProfilePerson(req, ctx, profile)
-          : await createProfilePerson(req, user, index, profile.name)
-        await require('../utils/userMerge').runLongTransaction(prisma, async (tx) => {
-          await tx.nuvioProfileRoute.deleteMany({ where: { accountId, nuvioUserId: ctx.groupKey, profileIndex: index } })
-          if (currentOwner) {
-            await np.moveProfileHistory(tx, { accountId, fromUserId: currentOwner, toUserId: created.id, profileLabel: profile.name })
-          }
-        })
-        person = { id: created.id, username: created.username }
-      }
-
-      afterProfileChange(accountId)
       const next = await profileContext(req, user.id)
       if (next.status) return res.status(next.status).json({ message: next.message })
       res.status(201).json({ ...(await profilesView(next)), person })
@@ -4695,6 +4706,42 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       res.status(error.status || 500).json({ message: publicMessage(error, 'Failed to give that profile its own person') })
     }
   })
+
+  // The profile's own person, as { id, username } - for the route above and
+  // for "Keep my apps in step" (utils/watchCopy/inStep.js).
+  async function giveProfileItsOwnPerson(req, ctx, profile) {
+    const { accountId, user, siblings, routes, np } = ctx
+    const index = profile.index
+    const isStremio = ctx.provider === 'stremio'
+    const merge = await prisma.profileMerge.findFirst({
+      where: { accountId, nuvioUserId: ctx.groupKey, profileIndex: index, undoneAt: null },
+      orderBy: { createdAt: 'desc' },
+    })
+    let person
+    if (merge) {
+      const result = await np.unmergeProfilePerson(prisma, { accountId, mergeId: merge.id })
+      person = { id: result.donorId, username: result.donorUsername }
+      // They come back with the key they left with; the profile's current one is newer.
+      if (isStremio && profile.stremio?.authKey) {
+        await prisma.user.update({ where: { id: result.donorId }, data: { stremioAuthKey: profile.stremio.authKey } })
+      }
+    } else {
+      const currentOwner = np.ownerOf(index, siblings, routes)
+      const created = isStremio
+        ? await createStremioProfilePerson(req, ctx, profile)
+        : await createProfilePerson(req, user, index, profile.name)
+      await require('../utils/userMerge').runLongTransaction(prisma, async (tx) => {
+        await tx.nuvioProfileRoute.deleteMany({ where: { accountId, nuvioUserId: ctx.groupKey, profileIndex: index } })
+        if (currentOwner) {
+          await np.moveProfileHistory(tx, { accountId, fromUserId: currentOwner, toUserId: created.id, profileLabel: profile.name })
+        }
+      })
+      person = { id: created.id, username: created.username }
+    }
+
+    afterProfileChange(accountId)
+    return person
+  }
 
   // Open a Stremio profile that has a PIN. Stremio checks the PIN and hands
   // back the profile's own key; from then on it is read like the others.

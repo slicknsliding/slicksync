@@ -1199,10 +1199,12 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
       // Validate authKey and get email
       const { validateStremioAuthKey } = require('../utils/stremio')
       let stremioEmail = null
+      let signer = null
       try {
         const validation = await validateStremioAuthKey(authKey)
         if (validation && validation.user && validation.user.email) {
           stremioEmail = validation.user.email.toLowerCase().trim()
+          signer = validation.user
         }
       } catch (e) {
         const msg = (e && (e.message || e.error || '')) || ''
@@ -1222,12 +1224,41 @@ module.exports.createPublicRouter =({ prisma, encrypt, assignUserToGroup, decryp
       // Every Stremio person with this email - the opt-out is for the Stremio
       // account the key just proved. A Nuvio or Jellyfin person who happens to
       // share the email is someone else's sign-in and stays.
-      const users = await prisma.user.findMany({
+      const sameEmail = await prisma.user.findMany({
         where: {
           email: stremioEmail,
           providerType: 'stremio'
         }
       })
+
+      // An email is only a label: on an instance serving strangers anyone can
+      // add a person under someone else's email. A row is this Stremio
+      // account's only when the key it holds is the same account as the key
+      // presented (the check the portal sign-in makes), never by email alone.
+      // A household's own install has no strangers, so there a row with no
+      // working key left to ask is taken by its email, as the portal sign-in
+      // does: an expired sign-in must not be what keeps someone from leaving.
+      const noStrangers = require('../utils/config').INSTANCE_TYPE !== 'public'
+      const users = []
+      for (const row of sameEmail) {
+        let stored = null
+        try { if (row.stremioAuthKey) stored = decrypt(row.stremioAuthKey, { appAccountId: row.accountId || DEFAULT_ACCOUNT_ID || 'default' }) || null } catch {}
+        if (!stored) { if (noStrangers) users.push(row); continue }
+        if (stored === authKey) { users.push(row); continue }
+        try {
+          const kept = (await validateStremioAuthKey(stored))?.user
+          if (!kept) continue
+          const sameAccount = kept._id && signer._id
+            ? String(kept._id) === String(signer._id)
+            : !!kept.email && String(kept.email).toLowerCase() === String(signer.email || '').toLowerCase()
+          if (sameAccount) users.push(row)
+        } catch (e) {
+          // A key Stremio no longer accepts proves nothing. (Stremio not
+          // answering is not the same as refusing the key.)
+          const refused = e?.code === 1 || /session does not exist/i.test(String(e?.message || ''))
+          if (noStrangers && refused) users.push(row)
+        }
+      }
 
       // Nothing is touched on their Stremio account unless there is someone
       // here to opt out - a person SlickSync never held keeps their addons.

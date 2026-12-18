@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { visitorAddress } = require('./clientIp');
 
 // Log file path
 const LOG_DIR = process.env.LOG_DIR || path.join(process.cwd(), 'logs');
@@ -39,6 +40,22 @@ function redactUpstreamUrl(value) {
   return `${u.origin}${segments.join('/')}`;
 }
 
+// Caps for fields a caller can make long. Real paths and addresses are far shorter.
+const MAX_IP = 64;
+const MAX_PATH = 500;
+const MAX_URL = 1000;
+const clip = (value, max) => (typeof value === 'string' ? value.substring(0, max) : value);
+
+/**
+ * The address to log: Express's req.ip. Its trust-proxy setting already decides
+ * which forwarded hop to believe; caller-sent forwarding headers must not choose it.
+ * Behind Cloudflare and one more proxy that hop is Cloudflare's own server, so then
+ * - and only then - the visitor's address is the one Cloudflare passes on.
+ */
+function clientIpOf(req) {
+  return visitorAddress(req.ip, req.headers?.['cf-connecting-ip'], true);
+}
+
 /**
  * Log a proxy request to file
  */
@@ -50,11 +67,11 @@ function logProxyRequest({ addon, accountId, path: requestPath, url, upstreamUrl
     addonId: addon?.id,
     addonName: addon?.name,
     proxyUuid: addon?.proxyUuid,
-    path: requestPath,
-    url: url || null,
+    path: clip(requestPath, MAX_PATH),
+    url: clip(url, MAX_URL) || null,
     upstreamUrl: redactUpstreamUrl(upstreamUrl),
     method,
-    ip: ip || null,
+    ip: clip(ip, MAX_IP) || null,
     userAgent: userAgent ? userAgent.substring(0, 200) : null, // Truncate long UA strings
     statusCode: statusCode || null,
     cacheHit: cacheHit || false,
@@ -206,6 +223,7 @@ function formatBytes(bytes) {
 
 module.exports = {
   logProxyRequest,
+  clientIpOf,
   readProxyLogs,
   getLogStats,
   redactUpstreamUrl,

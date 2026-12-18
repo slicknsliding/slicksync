@@ -7,6 +7,7 @@ const { idsInAccount } = require('../utils/helpers/database');
 const { responseUtils, dbUtils } = require('../utils/routeUtils');
 const { readProxyLogs } = require('../utils/proxyLogger');
 const { assertSafeUrl, safeFetch, instancePolicy } = require('../utils/safeUrl');
+const { readBounded, parseJsonBytes } = require('../utils/boundedBody');
 
 // Every addon address is fetched by this server, so each fetch below goes
 // through safeFetch: an instance serving strangers refuses internal addresses,
@@ -97,6 +98,10 @@ async function prewarmManifests(urls, { concurrency = 6, timeoutMs = 8000 } = {}
 }
 
 // Shared helper function to reload a single addon
+// What one manifest reload may take and hold; real manifests are far smaller.
+const MANIFEST_RELOAD_MS = 30000
+const MANIFEST_MAX_BYTES = 10 * 1024 * 1024
+
 async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestByResources, filterManifestByCatalogs, encrypt, decrypt, getDecryptedManifestUrl, manifestHash, silent = false, timeoutMs = 0, fresh = false }, autoSelectNewElements = true) {
   // Find the addon (scope to account to avoid cross-account mismatches)
   const addon = await prisma.addon.findFirst({
@@ -163,9 +168,13 @@ async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestB
     const policy = instancePolicy()
     try {
       // Reload All passes a limit so one silent addon cannot hold the pass up.
-      const manifestResponse = await safeFetch(transportUrl, timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}, policy);
+      // A single reload has no caller-set limit, so it gets a generous one: the
+      // address is typed by the person, and a server that never finishes its
+      // answer must not hold the shared process.
+      const limitMs = timeoutMs > 0 ? timeoutMs : MANIFEST_RELOAD_MS
+      const manifestResponse = await safeFetch(transportUrl, { signal: AbortSignal.timeout(limitMs) }, policy);
       if (!manifestResponse.ok) throw new Error(`HTTP ${manifestResponse.status}: ${manifestResponse.statusText}`)
-      manifestData = await manifestResponse.json();
+      manifestData = parseJsonBytes(await readBounded(manifestResponse, { maxBytes: MANIFEST_MAX_BYTES, timeoutMs: limitMs }));
       setCachedManifest(cacheKey, manifestData)
     } catch (e) {
       console.error(`❌ Failed to fetch manifest:`, e.message);

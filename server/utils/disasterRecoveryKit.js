@@ -19,20 +19,26 @@ const { scryptKey, aesGcmEncrypt, aesGcmDecrypt } = require('./encryption');
 
 const MIN_PASSPHRASE_LENGTH = 12;
 
-async function buildKit(prisma, accountId, passphrase, req, { decrypt }) {
+async function buildKit(prisma, accountId, passphrase, req, { decrypt, buildConfigExportPayload }) {
   if (!passphrase || String(passphrase).length < MIN_PASSPHRASE_LENGTH) {
     throw new Error(`Passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters`);
   }
 
   // Reuse the exact same export the regular config backup uses - one
-  // source of truth for what "the config" contains, same internal-fetch
-  // pattern backup.js already relies on.
-  const baseUrl = `http://localhost:${process.env.PORT || 4000}`;
-  const configRsp = await fetch(`${baseUrl}/api/public-auth/config-export`, {
-    headers: req.headers?.cookie ? { cookie: req.headers.cookie } : {},
-  });
-  if (!configRsp.ok) throw new Error('Failed to build config export');
-  const config = await configRsp.json();
+  // source of truth for what "the config" contains. A move code is read by a
+  // server that has no session here, so it passes the builder itself: the
+  // export route would turn it away on any instance with a login.
+  let config;
+  if (buildConfigExportPayload) {
+    config = await buildConfigExportPayload(req);
+  } else {
+    const baseUrl = `http://localhost:${process.env.PORT || 4000}`;
+    const configRsp = await fetch(`${baseUrl}/api/public-auth/config-export`, {
+      headers: req.headers?.cookie ? { cookie: req.headers.cookie } : {},
+    });
+    if (!configRsp.ok) throw new Error('Failed to build config export');
+    config = await configRsp.json();
+  }
 
   const entries = await prisma.vaultEntry.findMany({ where: { accountId } });
   const vault = entries.map((entry) => {

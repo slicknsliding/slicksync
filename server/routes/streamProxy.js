@@ -1,7 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const { Readable, pipeline } = require('stream');
-const { logProxyRequest } = require('../utils/proxyLogger');
+const { logProxyRequest, clientIpOf } = require('../utils/proxyLogger');
 const { assertSafeUrl, safeFetch, instancePolicy } = require('../utils/safeUrl');
 
 // What safeFetch / assertSafeUrl say when the address itself is the problem
@@ -165,7 +165,7 @@ async function getRedirectedUrl(url) {
       console.warn(`[StreamProxy] Not proxying a stream address: ${error.message}`);
       return null;
     }
-    console.warn(`[StreamProxy] Failed to resolve redirect for ${url}: ${error.message}`);
+    console.warn(`[StreamProxy] Failed to resolve redirect on ${safeOrigin(url)}: ${error.message}`);
     // The host was slow or unreachable, not refused. The original address is
     // still fine to hand out as long as it passes the same check - it is
     // checked again, hop by hop, when the stream is played.
@@ -207,7 +207,11 @@ async function mapLimited(items, limit, fn) {
 const STREAM_LOOKUP_LIMIT = 200;
 const STREAM_LOOKUP_BUDGET_MS = 20000;
 
-async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = null, limit = STREAM_LOOKUP_LIMIT, budgetMs = STREAM_LOOKUP_BUDGET_MS } = {}) {
+// `sourceOf` turns a link the addon proxy already rewrote to its own address
+// back into the addon's. Sealing the rewritten one sent every video an addon
+// keeps under its own address back through /proxy, which holds a whole reply in
+// memory (so: a size cap) and knows no Range.
+async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = null, limit = STREAM_LOOKUP_LIMIT, budgetMs = STREAM_LOOKUP_BUDGET_MS, sourceOf = (url) => url } = {}) {
   const startedAt = Date.now();
   let looked = 0;
   const resolveLink = async (url) => {
@@ -243,7 +247,7 @@ async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = n
         if (stream.url && typeof stream.url === 'string') {
           try {
             // Resolve the final URL (follow redirects)
-            const resolvedUrl = await resolveLink(stream.url);
+            const resolvedUrl = await resolveLink(sourceOf(stream.url));
             // An address this install will not fetch keeps the link the addon
             // gave, so the player can still try it from its own network.
             if (resolvedUrl) {
@@ -263,7 +267,7 @@ async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = n
         // but instructions focused on "stream links". adhering to pattern for safety.
         if (stream.externalUrl && typeof stream.externalUrl === 'string') {
           try {
-            const resolvedExternalUrl = await resolveLink(stream.externalUrl);
+            const resolvedExternalUrl = await resolveLink(sourceOf(stream.externalUrl));
             if (resolvedExternalUrl) {
               const encryptedUrl = encryptStreamUrl(resolvedExternalUrl, serverKey);
               stream.externalUrl = `${proxyBaseUrl}/stream/${encryptedUrl}`;
@@ -287,15 +291,9 @@ async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = n
 }
 
 /**
- * Get the real client IP address
+ * The address to log: req.ip only (see clientIpOf).
  */
-function getClientIp(req) {
-  const forwarded = req.get('x-forwarded-for');
-  if (forwarded) {
-    return forwarded.split(',')[0].trim();
-  }
-  return req.get('x-real-ip') || req.get('cf-connecting-ip') || req.ip;
-}
+const getClientIp = clientIpOf;
 
 module.exports = ({ getServerKey }) => {
   const router = express.Router();
@@ -316,7 +314,11 @@ module.exports = ({ getServerKey }) => {
     let errorMessage = null;
     
     // Helper to log request on finish
+    // A request that does not decrypt is not logged: anyone can send those, and they
+    // would push real entries out of the shared log.
+    let skipLog = false;
     const logRequest = () => {
+      if (skipLog) return;
       const responseTimeMs = Date.now() - startTime;
       logProxyRequest({
         addon: { name: 'Stream Proxy' }, // Generic name as we don't know the specific addon here
@@ -346,6 +348,7 @@ module.exports = ({ getServerKey }) => {
         console.log(`[StreamProxy] Decrypted URL on: ${safeOrigin(targetUrl)}`);
       } catch (e) {
         errorMessage = 'Invalid or expired stream URL';
+        skipLog = true;
         console.error('[StreamProxy] Error decrypting stream URL:', e.message);
         return res.status(400).json({ error: errorMessage });
       }
@@ -491,5 +494,6 @@ module.exports = ({ getServerKey }) => {
 };
 
 // Shared with the addon proxy, which serves the same kind of foreign bytes.
+module.exports.getClientIp = getClientIp;
 module.exports.isSafeContentType = isSafeContentType;
 module.exports.applyProxiedBodyHeaders = applyProxiedBodyHeaders;

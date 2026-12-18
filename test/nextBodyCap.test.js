@@ -45,3 +45,15 @@ test('a body under the cap goes through to Next', async () => {
     assert.equal(s.reached(), 1)
   } finally { s.server.close() }
 })
+
+test('the visitor’s address is passed on when no proxy did, and a proxy’s own header is left alone', async () => {
+  const server = http.createServer((req, res) => { req.resume(); res.end(String(req.headers['x-forwarded-for'])) })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const ask = (headers) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: server.address().port, headers }, (res) => { let d = ''; res.on('data', (c) => { d += c }); res.on('end', () => resolve(d)) }).on('error', reject)
+  })
+  try {
+    assert.equal(await ask({}), '127.0.0.1')
+    assert.equal(await ask({ 'X-Forwarded-For': '203.0.113.7' }), '203.0.113.7')
+  } finally { server.close() }
+})

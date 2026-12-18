@@ -257,6 +257,9 @@ async function mergeProfilePerson(prisma, { accountId, survivorId, donorId, prof
 
     archive.donorGroupIds = await require('./helpers/database').dropFromAllGroups(tx, accountId, donorId)
 
+    // Kept in step as a person, kept in step as a profile of the one who stays.
+    await require('./watchCopy/keepInStep').rehome(tx, accountId, donorId, survivorId, (side) => (side === 'stremio' ? `stremio:${profileIndex}` : side))
+
     await tx.user.delete({ where: { id: donorId } })
     await tx.profileMerge.create({
       data: {

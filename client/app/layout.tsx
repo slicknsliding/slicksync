@@ -21,7 +21,7 @@ import { SPLASH_SCRIPT } from '@/lib/splash';
 
 export const metadata: Metadata = {
   title: "SlickSync - Users, Groups & Addons",
-  description: "SlickSync - Nuvio & Stremio Addon and User Management System",
+  description: "Multi-platform sync for Stremio, Nuvio, Jellyfin, AIOStreams and AIOMetadata.",
   applicationName: "SlickSync",
   manifest: "/site.webmanifest",
   // iOS only exposes the Push API to web apps launched in STANDALONE mode from

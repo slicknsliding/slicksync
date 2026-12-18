@@ -17,6 +17,17 @@ function normalizeLumiere(raw) {
 module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUrl, getAccountId }) => {
   const router = express.Router();
 
+  // Turning 2FA on or off ends every other session of the account; the
+  // browser that made the change gets a fresh one and stays signed in (the
+  // same as a password change, routes/publicAuth.js). A private install with
+  // no login has no sessions to end.
+  async function endOtherSessions(req, res) {
+    if (INSTANCE_TYPE !== 'public' && !require('../utils/config').PRIVATE_AUTH_ENABLED) return;
+    const { bumpSessionVersion, setSessionCookies } = require('../utils/auth');
+    const version = await bumpSessionVersion(prisma, req.appAccountId);
+    setSessionCookies(res, req.appAccountId, version);
+  }
+
   const ensureDefaultAccount = async () => {
     // Only ever seeded as a placeholder (sign-in doesn't use it), so unless the
     // operator set one it is random rather than a well-known word.
@@ -490,6 +501,10 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           if (require('../utils/streamGate').deviceReachable(reqBase)) base = reqBase
         }
         if (!base) return res.status(400).json({ message: 'No reachable address known for this instance - the new server must be able to fetch from this one. Set PUBLIC_APP_URL, or open this page via the address your devices use.' })
+        // A code hands over every Vault key, so only a few an hour can be used
+        // (counted where one is, routes/migration.js).
+        const vaultAccess = require('../utils/vaultAccess')
+        if (!vaultAccess.moveSlotFree(accountId)) return res.status(429).json({ message: vaultAccess.MOVE_LIMIT_MESSAGE })
         const { mintOffer, encodeCode } = require('./migration')
         const { token, passphrase } = mintOffer(accountId)
         return res.json({ code: encodeCode(base, token, passphrase), expiresInMinutes: 15 })
@@ -551,8 +566,20 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
       try {
         const accountId = getAccountId(req) || 'default'
         const { passphrase } = req.body || {}
-        const { buildKit } = require('../utils/disasterRecoveryKit')
-        const kit = await buildKit(prisma, accountId, passphrase, req, { decrypt })
+        const { buildKit, MIN_PASSPHRASE_LENGTH } = require('../utils/disasterRecoveryKit')
+        // A kit holds every Vault key, so only a few an hour. A passphrase that
+        // is too short is turned away by buildKit and uses none of them up.
+        const vaultAccess = require('../utils/vaultAccess')
+        const counts = String(passphrase || '').length >= MIN_PASSPHRASE_LENGTH
+        if (counts && !vaultAccess.takeKitSlot(accountId)) return res.status(429).json({ message: vaultAccess.KIT_LIMIT_MESSAGE })
+        let kit
+        try {
+          kit = await buildKit(prisma, accountId, passphrase, req, { decrypt })
+        } catch (e) {
+          if (counts) vaultAccess.giveBackKitSlot(accountId)
+          throw e
+        }
+        await vaultAccess.wholeVaultLeft(prisma, { accountId, kind: 'kit', req })
         // Stamp when a kit was last produced, so the staleness reminder
         // (utils/recoveryKitReminder.js) can tell "never exported" from
         // "exported recently". Best-effort: failing to record this must
@@ -1874,7 +1901,16 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
       let effectiveKey = typeof apiKey === 'string' ? apiKey.trim() : ''
       if (!effectiveKey) {
         const entry = await findAiVaultEntry(accountId)
-        if (entry) effectiveKey = decrypt(entry.encryptedSecret, req)
+        if (entry) {
+          // The stored key, sent to an address it is not saved with.
+          const vaultAccess = require('../utils/vaultAccess')
+          const movedTo = vaultAccess.newCheckAddress(entry.testConfig, { baseUrl })
+          if (movedTo) {
+            if (!vaultAccess.takeRevealSlot(accountId)) return res.status(429).json({ message: vaultAccess.ADDRESS_LIMIT_MESSAGE })
+            await vaultAccess.recordVaultAccess(prisma, { accountId, entryId: entry.id, action: 'address', req, result: movedTo.host })
+          }
+          effectiveKey = decrypt(entry.encryptedSecret, req)
+        }
       }
       if (!effectiveKey) return res.status(400).json({ message: 'No API key to list models with' })
 
@@ -1955,8 +1991,13 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
       if (existing) {
         const data = { testConfig, testType: 'openai_compatible' }
         if (trimmedKey) data.encryptedSecret = encrypt(trimmedKey, req)
+        // Same rule as the Vault's own edit: the key goes to this address next.
+        const vaultAccess = require('../utils/vaultAccess')
+        const movedTo = vaultAccess.newCheckAddress(existing.testConfig, testConfig)
+        if (movedTo && !vaultAccess.takeRevealSlot(accountId)) return res.status(429).json({ message: vaultAccess.ADDRESS_LIMIT_MESSAGE })
         const updated = await prisma.vaultEntry.update({ where: { id: existing.id }, data })
-        if (trimmedKey) await require('../utils/vaultAccess').recordVaultAccess(prisma, { accountId, entryId: existing.id, action: 'changed', req })
+        if (movedTo) await vaultAccess.recordVaultAccess(prisma, { accountId, entryId: existing.id, action: 'address', req, result: movedTo.host })
+        if (trimmedKey) await vaultAccess.recordVaultAccess(prisma, { accountId, entryId: existing.id, action: 'changed', req })
         const verdict = await verifyAndRecordAiServices(accountId, updated)
         return res.json({ configured: true, ...verdict })
       }
@@ -2044,6 +2085,12 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
     try {
       const { secret, code } = req.body || {}
       if (!secret || !code) return res.status(400).json({ message: 'secret and code are required' })
+      // Setting up replaces the secret and the backup codes, so it is only
+      // for turning 2FA on. With it already on, a session alone could swap
+      // in a new second factor; Settings offers Turn off (which asks for a
+      // code) and New backup codes instead, never this.
+      const current = await prisma.appAccount.findUnique({ where: { id: req.appAccountId }, select: { twoFactorEnabled: true } })
+      if (current?.twoFactorEnabled) return res.status(409).json({ message: '2FA is already on' })
       if (!twoFactor.verifyTotp(secret, code)) return res.status(400).json({ message: 'Incorrect code - check your authenticator app and try again' })
 
       const backupCodes = twoFactor.generateBackupCodes()
@@ -2056,6 +2103,7 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           twoFactorBackupCodes: JSON.stringify(hashed),
         },
       })
+      await endOtherSessions(req, res)
       return res.json({ enabled: true, backupCodes })
     } catch (e) {
       console.error('Error enabling 2FA:', e)
@@ -2086,6 +2134,7 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
         where: { id: req.appAccountId },
         data: { twoFactorEnabled: false, twoFactorSecret: null, twoFactorBackupCodes: null },
       })
+      await endOtherSessions(req, res)
       return res.json({ enabled: false })
     } catch (e) {
       console.error('Error disabling 2FA:', e)

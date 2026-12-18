@@ -13,7 +13,7 @@ import { MotionConfig } from 'framer-motion';
 import { SortableContext, rectSortingStrategy, verticalListSortingStrategy, useSortable, type SortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { api } from '@/lib/api';
-import { useIsTV } from '@/lib/hooks/useIsTV';
+import { isTVNow, useIsTV } from '@/lib/hooks/useIsTV';
 import { watchPosterTaps } from '@/lib/posterGrow';
 import { soundChoice, soundToSave, type SoundSaved, type SoundSetting } from '@/lib/notifySound';
 import { EFFECTS, applyEffects, applyHelpers, effectChoice, effectsChanged, watchDrags, watchHoldRing, watchMotion, watchRowTaps, watchSwitches, watchTouches, withEffect, type EffectChoices, type EffectId } from '@/lib/effects';
@@ -22,10 +22,11 @@ import { VaultDragProvider, useVaultDrag } from '@/components/providers/VaultDra
 import { useSortableSensors } from '@/components/ui/DragSortable';
 import {
   arrangeKeys, moveKey, orderKeys, stepKey, tidyPage, withFolded, withHidden,
-  type Arrangement, type CardSizing, type MenuArrangement, type NeedsDismissals, type PageArrangement, type PageDesign, type SectionSize,
+  type Arrangement, type CardSizing, type MenuArrangement, type NeedsDismissals, type PageArrangement, type PageDesign, type Purpose, type SectionSize,
 } from '@/lib/arrange-core';
 
 const STORE_KEY = 'slicksync-arrange';
+export const IN_STEP_PAGE = '/in-step';
 
 type Ctx = {
   arrangement: Arrangement;
@@ -806,17 +807,30 @@ export function useCardBackground() {
   return { bg, setBg };
 }
 
+const usualStart = (a: Arrangement) => (a.purpose === 'in-step' ? IN_STEP_PAGE : '/');
 export function useStartPage() {
   const { arrangement, update } = useArrangement();
-  const startPage = arrangement.startPage || '/';
+  const startPage = arrangement.startPage || usualStart(arrangement);
   const setStartPage = useCallback((href: string) => {
     update((prev) => {
       const out: Arrangement = { ...prev, startPage: href };
-      if (href === '/') delete out.startPage;
+      if (href === usualStart(prev)) delete out.startPage;
       return out;
     });
   }, [update]);
   return { startPage, setStartPage };
+}
+
+/**
+ * What this account uses SlickSync for. `inStep`: the short menu, and Keep my
+ * apps in step as the first page. Never on a TV, which keeps the whole menu.
+ */
+export function usePurpose() {
+  const { arrangement, update } = useArrangement();
+  const isTV = useIsTV();
+  const purpose = arrangement.purpose;
+  const setPurpose = useCallback((p: Purpose) => update((prev) => ({ ...prev, purpose: p })), [update]);
+  return { purpose, setPurpose, inStep: purpose === 'in-step' && !isTV };
 }
 
 /** Where the Vault opens (Themes → Layout → Vault opens on): 'all' (See all, the default), 'last', or a kind's id. */
@@ -1037,14 +1051,15 @@ export function StartPageRedirect() {
   useEffect(() => {
     if (!eligible.current) return;
     if (pathname !== '/') { eligible.current = false; return; }
-    const start = arrangement.startPage || readLocal().startPage;
-    if (start && start !== '/' && start.startsWith('/')) {
+    const saved = arrangement.startPage || arrangement.purpose ? arrangement : readLocal();
+    const start = saved.startPage || (isTVNow() ? '/' : usualStart(saved));
+    if (start !== '/' && start.startsWith('/')) {
       eligible.current = false;
       router.replace(start);
     } else if (loaded) {
       eligible.current = false;
     }
-  }, [pathname, arrangement.startPage, loaded, router]);
+  }, [pathname, arrangement, loaded, router]);
   return null;
 }
 

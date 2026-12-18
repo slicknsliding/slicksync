@@ -120,7 +120,7 @@ async function checkPerson(prisma, accountId, row, tmdbKey, now = new Date()) {
 async function runFollowSweep(prisma, deps = {}) {
   let rows
   try {
-    rows = await prisma.followedSubject.findMany({ where: { muted: false } })
+    rows = await prisma.followedSubject.findMany({ where: { muted: false, ...(deps.accountId ? { accountId: deps.accountId } : {}) } })
   } catch {
     return // table may not exist yet on an instance mid-upgrade
   }

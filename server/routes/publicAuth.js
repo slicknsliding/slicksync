@@ -18,6 +18,8 @@ const OIDC_STATE_COOKIE = 'sfm_oidc';
 const OIDC_NEXT_COOKIE = 'sfm_oidc_next';
 const { safeNextPath } = require('../utils/safeNextPath');
 
+const { bumpSessionVersion, setSessionCookies } = require('../utils/auth');
+
 module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, PRIVATE_AUTH_USERNAME, PRIVATE_AUTH_PASSWORD, DEFAULT_ACCOUNT_ID, issueAccessToken, issueRefreshToken, cookieName, isProdEnv, encrypt, decrypt, getDecryptedManifestUrl, scopedWhere, getAccountDek, decryptWithFallback, manifestUrlHmac, manifestHash, filterManifestByResources, filterManifestByCatalogs, parseCookies, verifyAccountToken = require('../utils/auth').verifyAccountToken }) => {
   console.log('PublicAuth router initialized, prisma available:', !!prisma);
   const router = express.Router();
@@ -25,7 +27,9 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
   // What a failed request tells the caller. The real error stays in the server
   // log: a database or driver error carries query text and addresses, and
   // these routes answer people who may not be signed in yet.
-  const GENERIC_FAILURE = 'Something went wrong - please try again';
+  // What README.md prints in its .env example: never a password to sign in with.
+const EXAMPLE_PASSWORD = 'pick-a-password';
+const GENERIC_FAILURE = 'Something went wrong - please try again';
 
   // Shared function to reset account data
   // One reset for import and Reset alike - this used to be its own copy and
@@ -59,15 +63,25 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
     return crypto.randomBytes(32).toString('hex');
   }
 
+  // A password change, new credentials, 2FA on or off or an account reset ends
+  // every earlier session of the account (see bumpSessionVersion). The browser
+  // that made the change gets a fresh one so it stays signed in. A private
+  // install with no login has no sessions to end.
+  async function endOtherSessions(req, res, accountId) {
+    if (INSTANCE_TYPE !== 'public' && !PRIVATE_AUTH_ENABLED) return;
+    const version = await bumpSessionVersion(prisma, accountId);
+    setSessionCookies(res, accountId, version);
+  }
+
   // Shared tail of a successful login (real session, post any 2FA check) -
   // used by /login, /private-login, and /verify-2fa, so the three don't
   // each hand-roll the same cookie-setting block with a chance to drift.
   // Secure follows the request as well as NODE_ENV: a household install
   // behind an HTTPS proxy often has no NODE_ENV, and one reached over plain
   // http on the LAN must still be able to keep its cookies.
-  function issueSessionCookies(res, accountId) {
-    const at = issueAccessToken(accountId);
-    const rt = issueRefreshToken(accountId);
+  function issueSessionCookies(res, accountId, version) {
+    const at = issueAccessToken(accountId, version);
+    const rt = issueRefreshToken(accountId, version);
     const csrf = randomCsrfToken();
     res.cookie(cookieName('sfm_at'), at, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 });
     res.cookie(cookieName('sfm_rt'), rt, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 365 * 24 * 60 * 60 * 1000 });
@@ -318,8 +332,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       }
 
       // Set access/refresh and CSRF cookies
-      const at = issueAccessToken(account.id);
-      const rt = issueRefreshToken(account.id);
+      const at = issueAccessToken(account.id, account.sessionVersion);
+      const rt = issueRefreshToken(account.id, account.sessionVersion);
       const csrf = randomCsrfToken();
       res.cookie(cookieName('sfm_at'), at, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 });
       res.cookie(cookieName('sfm_rt'), rt, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 365 * 24 * 60 * 60 * 1000 });
@@ -379,7 +393,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
         return res.json({ requiresTwoFactor: true, pendingToken });
       }
 
-      const at = issueSessionCookies(res, account.id);
+      const at = issueSessionCookies(res, account.id, account.sessionVersion);
       return res.json({
         message: 'Login successful',
         token: at,
@@ -413,6 +427,10 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       if (!usernameOk || !passwordOk) {
         return res.status(401).json({ message: 'Invalid credentials' });
       }
+      // The README's example password, left as it was printed.
+      if (trimmedPassword === EXAMPLE_PASSWORD) {
+        return res.status(403).json({ message: 'Put your own password in .env, then run docker compose up -d again.' });
+      }
 
       // Use DEFAULT_ACCOUNT_ID for private instances
       const accountId = DEFAULT_ACCOUNT_ID;
@@ -421,14 +439,14 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       // var credential check has no AppAccount row involved, but the
       // resolved accountId still points at a real row that can carry a
       // 2FA secret, so the check works the same way from here on.
-      const account = await prisma.appAccount.findUnique({ where: { id: accountId }, select: { twoFactorEnabled: true } });
+      const account = await prisma.appAccount.findUnique({ where: { id: accountId }, select: { twoFactorEnabled: true, sessionVersion: true } });
       if (account?.twoFactorEnabled) {
         const twoFactor = require('../utils/twoFactor');
         const pendingToken = twoFactor.createPendingChallenge(accountId);
         return res.json({ requiresTwoFactor: true, pendingToken });
       }
 
-      issueSessionCookies(res, accountId);
+      issueSessionCookies(res, accountId, account?.sessionVersion);
 
       return res.json({
         message: 'Login successful',
@@ -465,7 +483,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       }
 
       prisma.appAccount.update({ where: { id: account.id }, data: { lastLoginAt: new Date() } }).catch(() => {});
-      const at = issueSessionCookies(res, account.id);
+      const at = issueSessionCookies(res, account.id, account.sessionVersion);
       return res.json({
         message: 'Login successful',
         token: at,
@@ -573,7 +591,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       if (account) {
         prisma.appAccount.update({ where: { id: account.id }, data: { lastLoginAt: new Date() } }).catch(() => {});
       }
-      const at = issueSessionCookies(res, accountId);
+      const at = issueSessionCookies(res, accountId, account && account.sessionVersion);
       return res.json({
         message: 'Login successful',
         token: at,
@@ -599,7 +617,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       return '/login?otp=' + encodeURIComponent(pendingToken) + (next ? '&next=' + encodeURIComponent(next) : '');
     }
     prisma.appAccount.update({ where: { id: account.id }, data: { lastLoginAt: new Date() } }).catch(() => {});
-    issueSessionCookies(res, account.id);
+    issueSessionCookies(res, account.id, account.sessionVersion);
     return next || '/';
   }
 
@@ -886,8 +904,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
             data: { stremioAuthKey: encryptedAuthKey, isActive: true }
           })
 
-          const at = issueAccessToken(account.id)
-          const rt = issueRefreshToken(account.id)
+          const at = issueAccessToken(account.id, account.sessionVersion)
+          const rt = issueRefreshToken(account.id, account.sessionVersion)
           const csrf = randomCsrfToken()
           res.cookie(cookieName('sfm_at'), at, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 })
           res.cookie(cookieName('sfm_rt'), rt, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 365 * 24 * 60 * 60 * 1000 })
@@ -1008,8 +1026,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       // Proven with the provider, but the account may still want its second step.
       if (holdSessionForChecks(res, account)) return
 
-      const at = issueAccessToken(account.id);
-      const rt = issueRefreshToken(account.id);
+      const at = issueAccessToken(account.id, account.sessionVersion);
+      const rt = issueRefreshToken(account.id, account.sessionVersion);
       const csrf = randomCsrfToken();
       res.cookie(cookieName('sfm_at'), at, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 });
       res.cookie(cookieName('sfm_rt'), rt, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 365 * 24 * 60 * 60 * 1000 });
@@ -1202,8 +1220,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
             data: { nuvioRefreshToken: encryptedRefreshToken, nuvioUserId, isActive: true }
           })
 
-          const at = issueAccessToken(account.id)
-          const rt = issueRefreshToken(account.id)
+          const at = issueAccessToken(account.id, account.sessionVersion)
+          const rt = issueRefreshToken(account.id, account.sessionVersion)
           const csrf = randomCsrfToken()
           res.cookie(cookieName('sfm_at'), at, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 })
           res.cookie(cookieName('sfm_rt'), rt, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 365 * 24 * 60 * 60 * 1000 })
@@ -1299,8 +1317,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       // Proven with the provider, but the account may still want its second step.
       if (holdSessionForChecks(res, account)) return
 
-      const at = issueAccessToken(account.id);
-      const rt = issueRefreshToken(account.id);
+      const at = issueAccessToken(account.id, account.sessionVersion);
+      const rt = issueRefreshToken(account.id, account.sessionVersion);
       const csrf = randomCsrfToken();
       res.cookie(cookieName('sfm_at'), at, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 });
       res.cookie(cookieName('sfm_rt'), rt, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 365 * 24 * 60 * 60 * 1000 });
@@ -1378,12 +1396,15 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       // Before AIOStreams' sign-in addresses counted as one (identityEmail), an
       // account made at a picker or alias address was keyed by that address.
       // Those addresses are the ones people of this configuration are stored at.
-      const earlierEmails = aioConfigAddress(probe.serverUrl)
-        ? [...new Set([probe.serverUrl, ...(await prisma.user.findMany({
+      // An address that sends people on to another was keyed as typed, too,
+      // before sign-ins went to where it leads (probeServer).
+      const typed = probe.askedUrl ? [identityEmail, exactIdentityEmail, legacyIdentityEmail].map((of) => of(probe.askedUrl, login.userId)) : []
+      const earlierEmails = [...new Set([...typed, ...(aioConfigAddress(probe.serverUrl)
+        ? [probe.serverUrl, ...(await prisma.user.findMany({
             where: { providerType: 'jellyfin', jellyfinUserId: login.userId, ...serverMatch(probe, login) },
             select: { jellyfinServerUrl: true },
-          })).map((u) => u.jellyfinServerUrl)].map((u) => exactIdentityEmail(u, login.userId)))].filter((e) => e !== email)
-        : []
+          })).map((u) => u.jellyfinServerUrl)].map((u) => exactIdentityEmail(u, login.userId))
+        : [])])].filter((e) => e !== email && e !== legacyEmail)
       let account = await prisma.appAccount.findUnique({ where: { email } })
       for (const earlierEmail of earlierEmails) {
         if (account) break
@@ -1436,8 +1457,8 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       // Already signed in as this account: that session is the proof, nothing new is being granted.
       if (account.id !== currentAccountId && holdSessionForChecks(res, account)) return
 
-      const at = issueAccessToken(account.id)
-      const rt = issueRefreshToken(account.id)
+      const at = issueAccessToken(account.id, account.sessionVersion)
+      const rt = issueRefreshToken(account.id, account.sessionVersion)
       const csrf = randomCsrfToken()
       res.cookie(cookieName('sfm_at'), at, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 })
       res.cookie(cookieName('sfm_rt'), rt, { httpOnly: true, secure: isProdEnv() || res.req?.secure === true, sameSite: isProdEnv() ? 'strict' : 'lax', path: '/', maxAge: 365 * 24 * 60 * 60 * 1000 })
@@ -1576,6 +1597,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
           where: { id: accountId },
           data: { passwordHash }
         })
+        await endOtherSessions(req, res, accountId)
         return res.json({ message: 'Password updated successfully.', uuid: account.uuid })
       } else {
         // Generate a new UUID
@@ -1584,6 +1606,7 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
           where: { id: accountId },
           data: { uuid: newUuid, passwordHash }
         })
+        await endOtherSessions(req, res, accountId)
         return res.json({ message: 'UUID and password set successfully.', uuid: newUuid })
       }
     } catch (error) {
@@ -2998,24 +3021,9 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
         return res.status(401).json({ message: 'Not authenticated' });
       }
 
-      // Delete all data for this account
-      await prisma.groupAddon.deleteMany({
-        where: { group: { accountId: req.appAccountId } }
-      });
-      await prisma.group.deleteMany({
-        where: { accountId: req.appAccountId }
-      });
-      await prisma.addon.deleteMany({
-        where: { accountId: req.appAccountId }
-      });
-      await prisma.user.deleteMany({
-        where: { accountId: req.appAccountId }
-      });
-
-      // Delete the account itself
-      await prisma.appAccount.delete({
-        where: { id: req.appAccountId }
-      });
+      // The same full deletion as Settings' delete (every account-scoped row,
+      // the people in Recently deleted, the on-disk backups).
+      await require('../utils/accountDeletion').deleteAccountCascade(prisma, req.appAccountId);
 
       res.json({ message: 'Account deleted successfully' });
     } catch (error) {

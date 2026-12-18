@@ -1,5 +1,5 @@
 const express = require('express');
-const { logProxyRequest } = require('../utils/proxyLogger');
+const { logProxyRequest, clientIpOf } = require('../utils/proxyLogger');
 const streamProxyFactory = require('./streamProxy');
 const { isSafeContentType, applyProxiedBodyHeaders } = streamProxyFactory;
 const { safeFetch, instancePolicy } = require('../utils/safeUrl');
@@ -91,19 +91,21 @@ function rewriteUrls(content, originalBaseUrl, proxyBaseUrl, uuid) {
   // Escape special regex characters in the URL
   const escaped = originalBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+  // The replacement is a function so a Host header holding $& or $1 is copied as
+  // plain text and never expands to the upstream address.
   // Replace https:// variant
   const httpsPattern = new RegExp(escaped.replace(/^https?:/, 'https:'), 'gi');
-  text = text.replace(httpsPattern, `${proxyBaseUrl}/proxy/${uuid}`);
+  text = text.replace(httpsPattern, () => `${proxyBaseUrl}/proxy/${uuid}`);
 
   // Replace http:// variant
   const httpPattern = new RegExp(escaped.replace(/^https?:/, 'http:'), 'gi');
-  text = text.replace(httpPattern, `${proxyBaseUrl}/proxy/${uuid}`);
+  text = text.replace(httpPattern, () => `${proxyBaseUrl}/proxy/${uuid}`);
 
   // Replace protocol-relative variant (//domain.com/path)
   const noProtocol = originalBaseUrl.replace(/^https?:/, '');
   const noProtocolEscaped = noProtocol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const noProtocolPattern = new RegExp(noProtocolEscaped, 'gi');
-  text = text.replace(noProtocolPattern, `${proxyBaseUrl.replace(/^https?:/, '')}/proxy/${uuid}`);
+  text = text.replace(noProtocolPattern, () => `${proxyBaseUrl.replace(/^https?:/, '')}/proxy/${uuid}`);
 
   return text;
 }
@@ -119,30 +121,11 @@ function setCorsHeaders(res) {
 }
 
 /**
- * Get the real client IP address, checking proxy headers first
+ * The address to log: Express's own req.ip only. Its trust-proxy setting already
+ * decides which forwarded hop to believe; a caller-sent X-Forwarded-For, X-Real-IP
+ * or CF-Connecting-IP must never pick the address for the shared log.
  */
-function getClientIp(req) {
-  // Check common proxy headers for the real client IP
-  const forwarded = req.get('x-forwarded-for');
-  if (forwarded) {
-    // X-Forwarded-For can be a comma-separated list, take the first one
-    const ips = forwarded.split(',').map(ip => ip.trim());
-    return ips[0];
-  }
-  
-  const realIp = req.get('x-real-ip');
-  if (realIp) {
-    return realIp;
-  }
-  
-  const cfConnectingIp = req.get('cf-connecting-ip');
-  if (cfConnectingIp) {
-    return cfConnectingIp;
-  }
-  
-  // Fall back to req.ip if no proxy headers
-  return req.ip;
-}
+const getClientIp = clientIpOf;
 
 module.exports = ({ prisma, decrypt, getAccountId, getServerKey }) => {
   const router = express.Router();
@@ -366,7 +349,8 @@ module.exports = ({ prisma, decrypt, getAccountId, getServerKey }) => {
       const proxyBaseUrl = `${req.protocol}://${req.get('host')}`;
 
       // Check cache first
-      const cacheKey = `${uuid}:${path}`;
+      // The body is rewritten for this host and scheme, so they are part of the key.
+      const cacheKey = `${uuid}:${proxyBaseUrl}:${path}`;
       const cached = getCachedProxy(cacheKey);
       if (cached) {
         cacheHit = true;
@@ -431,7 +415,9 @@ module.exports = ({ prisma, decrypt, getAccountId, getServerKey }) => {
               // Stop following links once the player hangs up.
               const hungUp = new AbortController();
               res.once('close', () => hungUp.abort());
-              processedData = await processStreamResponse(processedData, serverKey, proxyBaseUrl, { signal: hungUp.signal });
+              const own = `${proxyBaseUrl}/proxy/${uuid}`;
+              const sourceOf = (url) => (url.startsWith(own) ? originalBaseUrl + url.slice(own.length) : url);
+              processedData = await processStreamResponse(processedData, serverKey, proxyBaseUrl, { signal: hungUp.signal, sourceOf });
             }
           } catch (streamErr) {
             console.error('Error encrypting stream URLs:', streamErr);
@@ -469,6 +455,8 @@ module.exports = ({ prisma, decrypt, getAccountId, getServerKey }) => {
 
 // Exposed for tests.
 module.exports._test = {
+  rewriteUrls,
+  getClientIp,
   getCachedProxy,
   setCachedProxy,
   sweepProxyCache,

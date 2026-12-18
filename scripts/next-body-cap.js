@@ -8,10 +8,24 @@
 // minute per request. This answers such a request at once with 413, by its
 // declared size alone, without reading any of it. Everything at or under the
 // cap goes through untouched; the backend's own limits still apply to it.
+//
+// It also passes on the visitor's address. A reverse proxy in front says it in
+// X-Forwarded-For; opened straight on its port, nothing does, and Next's
+// rewrite adds nothing, so the backend took every visitor for 127.0.0.1 (the
+// Vault History, the sign-in limits). A header that is already there is left
+// alone.
 
 const http = require('http')
 
 const CAP_BYTES = 55 * 1024 * 1024
+
+function withVisitorAddress(listener) {
+  return function visitorAddress(req, res) {
+    const from = req.socket?.remoteAddress
+    if (from && !req.headers['x-forwarded-for']) req.headers['x-forwarded-for'] = from
+    return listener.call(this, req, res)
+  }
+}
 
 function capped(listener) {
   return function bodyCap(req, res) {
@@ -28,8 +42,8 @@ function capped(listener) {
 const createServer = http.createServer
 http.createServer = function (...args) {
   const i = args.findIndex((a) => typeof a === 'function')
-  if (i >= 0) args[i] = capped(args[i])
+  if (i >= 0) args[i] = capped(withVisitorAddress(args[i]))
   return createServer.apply(this, args)
 }
 
-module.exports = { capped, CAP_BYTES }
+module.exports = { capped, withVisitorAddress, CAP_BYTES }

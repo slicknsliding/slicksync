@@ -6,11 +6,18 @@
 import type { ComponentType } from 'react';
 import {
   HomeIcon, MagnifyingGlassIcon, ClockIcon, ChartBarIcon, UsersIcon, UserGroupIcon,
-  PuzzlePieceIcon, ShieldCheckIcon, EnvelopeIcon, RectangleStackIcon,
+  PuzzlePieceIcon, ShieldCheckIcon, EnvelopeIcon, RectangleStackIcon, ArrowsRightLeftIcon,
+  Cog6ToothIcon, QueueListIcon, SwatchIcon, DocumentTextIcon, LifebuoyIcon,
 } from '@heroicons/react/24/outline';
 import { arrangeKeys, type MenuArrangement } from '@/lib/arrange-core';
 
-export type MenuItem = { href: string; label: string; icon: ComponentType<{ className?: string }> };
+export type MenuItem = {
+  href: string;
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+  /** Does something instead of opening a page (Log out). */
+  onSelect?: () => void;
+};
 
 export const ADMIN_MENU: MenuItem[] = [
   { href: '/', label: 'Dashboard', icon: HomeIcon },
@@ -23,6 +30,19 @@ export const ADMIN_MENU: MenuItem[] = [
   { href: '/addons', label: 'Addons', icon: PuzzlePieceIcon },
   { href: '/vault', label: 'Vault', icon: ShieldCheckIcon },
   { href: '/invitations', label: 'Invitations', icon: EnvelopeIcon },
+];
+
+/** The short menu of an account that only keeps its apps in step, and everything else, under More. */
+export const IN_STEP_MENU: MenuItem[] = [
+  { href: '/in-step', label: 'AIOSync', icon: ArrowsRightLeftIcon },
+  { href: '/settings', label: 'Settings', icon: Cog6ToothIcon },
+];
+export const IN_STEP_MORE: MenuItem[] = [
+  ...ADMIN_MENU,
+  { href: '/tasks', label: 'Tasks', icon: QueueListIcon },
+  { href: '/settings?tab=themes', label: 'Themes', icon: SwatchIcon },
+  { href: '/guides', label: 'Guides', icon: LifebuoyIcon },
+  { href: '/changelog', label: 'Changelog', icon: DocumentTextIcon },
 ];
 
 /** Whether the menu has been arranged at all (order or hidden pages). */

@@ -264,7 +264,7 @@ async function readManifest(manifestUrl) {
   try {
     const res = await aiomGet(manifestUrl)
     if (!res.ok) return null
-    return await res.json()
+    return await require('./boundedBody').readJsonBounded(res)
   } catch {
     return null
   }

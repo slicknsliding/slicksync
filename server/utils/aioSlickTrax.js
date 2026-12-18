@@ -233,7 +233,7 @@ async function findCollectionsCatalog(serverUrl, config, preset) {
     body: JSON.stringify({ userData: config }),
     signal: AbortSignal.timeout(30000),
   }, instancePolicy())
-  const body = await res.json().catch(() => null)
+  const body = await require('./boundedBody').readJsonBounded(res)
   if (!res.ok || !Array.isArray(body?.data)) throw fail(body?.error?.message || `AIOStreams answered ${res.status}`, 502)
   const found = body.data.find((c) => typeof c?.id === 'string' && c.id.startsWith(String(preset.instanceId)) && c.id.endsWith(`.${COLLECTIONS_CATALOG}`))
   return found ? { id: found.id, type: found.type } : null
@@ -292,7 +292,7 @@ async function readLibraries(person, decrypt) {
     const token = decrypt(person.jellyfinToken, { appAccountId: person.accountId || 'default' })
     const [views, status] = await Promise.all([
       jfRequest(person.jellyfinServerUrl, `/UserViews?userId=${encodeURIComponent(person.jellyfinUserId)}`, { token }),
-      safeFetch(`${instanceBase(person.jellyfinServerUrl)}/api/v1/status`, { signal: AbortSignal.timeout(15000) }, instancePolicy()).then((r) => r.json()).catch(() => null),
+      safeFetch(`${instanceBase(person.jellyfinServerUrl)}/api/v1/status`, { signal: AbortSignal.timeout(15000) }, instancePolicy()).then((r) => require('./boundedBody').readJsonBounded(r)).catch(() => null),
     ])
     const items = Array.isArray(views?.Items) ? views.Items : []
     return { names: items.map((v) => v.Name), max: Number(status?.data?.settings?.jellyfin?.maxLibraries) || 0 }

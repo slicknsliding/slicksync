@@ -12,6 +12,10 @@
 
 async function notifyGeneric(prisma, accountId, title, message) {
   if (!accountId || !title) throw new Error('Notification needs an account and a title')
+  // Interpolated payload values can make these long; the bell clips too, but
+  // the digest queue and push take them as given.
+  title = String(title).slice(0, 500)
+  message = message ? String(message).slice(0, 2000) : message
 
   // Digest mode: it goes into the digest (one bell entry, push and Discord
   // there) instead of a bell row, push and Discord of its own. The switch

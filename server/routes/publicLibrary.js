@@ -180,7 +180,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
         throw new Error('Invalid or expired Nuvio session');
       }
 
-      let user = await prisma.user.findFirst({
+      const people = await prisma.user.findMany({
         where: {
           ...(targetId ? { id: targetId } : {}),
           nuvioUserId,
@@ -195,24 +195,63 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
           nuvioRefreshToken: true,
           isActive: true,
           protectedAddons: true
-        }
+        },
+        orderBy: { createdAt: 'asc' },
+        take: 20
       });
 
-      if (!user) { throw new Error('USER_NOT_FOUND'); }
-      if (!user.isActive) { throw new Error('USER_NOT_ACTIVE'); }
+      if (!people.length) { throw new Error('USER_NOT_FOUND'); }
 
       const groups = await prisma.group.findMany({
         where: { isActive: true },
         select: { id: true, userIds: true, accountId: true }
       });
-      const userGroups = groups.filter(group => {
+      const inAGroup = (person) => groups.some(group => {
         if (!group.userIds) return false
         try {
           const userIds = JSON.parse(group.userIds)
-          return Array.isArray(userIds) && userIds.includes(user.id)
+          return Array.isArray(userIds) && userIds.includes(person.id)
         } catch (e) { return false }
       })
-      if (userGroups.length === 0) { throw new Error('USER_NOT_IN_GROUP'); }
+      const grouped = people.filter(inAGroup)
+      if (grouped.length === 0) { throw new Error('USER_NOT_IN_GROUP'); }
+
+      // One household is the common case, profiles included: each profile of
+      // a Nuvio account is a row of its own, all on one sign-in. Rows in more
+      // than one household cannot be told apart by the id alone: a tenant can
+      // save its own Nuvio backend, which will claim any id. So then the row
+      // that gets this sign-in is one whose stored sign-in the standard Nuvio
+      // backend confirms belongs to this same Nuvio user - and when none
+      // does, nobody is signed in.
+      let user = grouped[0]
+      const households = [...new Set(grouped.map((p) => p.accountId || DEFAULT_ACCOUNT_ID))]
+      if (households.length > 1 && !targetId) {
+        const nuvioAuth = require('../providers/nuvioAuth')
+        user = null
+        for (const household of households) {
+          const person = grouped.find((p) => (p.accountId || DEFAULT_ACCOUNT_ID) === household && p.nuvioRefreshToken)
+          if (!person) continue
+          const accReq = { appAccountId: household }
+          let fresh
+          try {
+            fresh = await nuvioAuth.refreshNuvioToken(decrypt(person.nuvioRefreshToken, accReq))
+          } catch (e) { continue /* unproven, and nothing was used up */ }
+          // Asking used the stored sign-in up (Nuvio hands out a new one each
+          // time), and every row of this Nuvio account in the household shares
+          // it, so they all move to the new one together, as a sync does
+          // (providers/index.js).
+          if (fresh?.refresh_token) {
+            const encrypted = encrypt(fresh.refresh_token, accReq)
+            await prisma.user.updateMany({
+              where: { providerType: 'nuvio', nuvioUserId, ...(person.accountId ? { accountId: person.accountId } : {}) },
+              data: { nuvioRefreshToken: encrypted },
+            }).catch((e) => console.warn('[Portal] Could not keep the Nuvio sign-in:', e?.message))
+            person.nuvioRefreshToken = encrypted
+          }
+          if (nuvioAuth.parseJwtPayload(fresh?.access_token || '')?.sub === String(nuvioUserId)) { user = person; break }
+        }
+        if (!user) { throw new Error('USER_NOT_FOUND'); }
+      }
 
       const userAccountId = user.accountId || DEFAULT_ACCOUNT_ID;
       const mockReq = { appAccountId: userAccountId };
@@ -340,7 +379,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
   // a typed-in address chooses to say. So someone whose server moves to a new
   // address is reconnected by their admin before signing in here.
   async function getPublicUserJellyfin(probe, login) {
-    const { provenServerMatch } = require('../utils/jellyfinConnect');
+    const { provenServerMatch, addedAtThisAddress } = require('../utils/jellyfinConnect');
     const { restrictsPrivateAddresses, addressToKeep } = require('../providers/jellyfinAuth');
     const personSelect = { id: true, username: true, email: true, accountId: true, isActive: true, colorIndex: true, createdAt: true, expiresAt: true };
     // The same server user can be a person in more than one household (a
@@ -367,11 +406,14 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       return { why: firstRefusal };
     };
     const match = await provenServerMatch(prisma, probe, login);
-    const candidates = await prisma.user.findMany({
-      where: { providerType: 'jellyfin', jellyfinUserId: login.userId, ...match },
+    const holding = (where) => prisma.user.findMany({
+      where: { providerType: 'jellyfin', jellyfinUserId: login.userId, ...where },
       select: personSelect,
       orderBy: { createdAt: 'asc' }
     });
+    let candidates = await holding(match);
+    const addedHere = candidates.length ? null : addedAtThisAddress(probe, login);
+    if (addedHere) candidates = await holding(addedHere);
     let chosen = candidates.length ? await choose(candidates) : null;
     // A household profile (utils/jellyfinProfiles.js) signs in as the person
     // it belongs to, the way a Nuvio profile does.
@@ -389,7 +431,16 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       }
       chosen = people.length ? await choose(people) : null;
     }
-    if (!chosen) throw new Error('USER_NOT_FOUND');
+    if (!chosen) {
+      // Added at another address of this server that could not be shown to be
+      // the same one (their stored sign-in has ended, say): signing in there
+      // still works, so say that instead of "not registered".
+      const elsewhere = !restrictsPrivateAddresses() && login.serverId && await prisma.user.findFirst({
+        where: { providerType: 'jellyfin', jellyfinServerId: login.serverId, jellyfinUserId: login.userId },
+        select: { id: true }
+      });
+      throw new Error(elsewhere ? 'USER_AT_OTHER_ADDRESS' : 'USER_NOT_FOUND');
+    }
     if (chosen.why) throw new Error(chosen.why);
     const user = chosen.user;
     if (user.viaProfile) return user;
@@ -426,6 +477,22 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
   // provider. A route that asks "is the caller this person?" and ignores the
   // answer is still safe, because a key that belongs to someone else never
   // gets this far.
+  // Whether the person is in an active group of their own household - the rule
+  // every provider's portal session is held to, so removing someone from their
+  // groups ends their access whatever token they still hold.
+  async function inActiveGroupOfOwnAccount(person) {
+    // A group saved with no account belongs to the default household, the
+    // same as a person saved with none.
+    const account = person.accountId || DEFAULT_ACCOUNT_ID;
+    const groups = await prisma.group.findMany({
+      where: account === DEFAULT_ACCOUNT_ID
+        ? { isActive: true, OR: [{ accountId: account }, { accountId: null }] }
+        : { isActive: true, accountId: account },
+      select: { userIds: true }
+    });
+    return groups.some((g) => { try { const ids = JSON.parse(g.userIds || '[]'); return Array.isArray(ids) && ids.includes(person.id) } catch { return false } });
+  }
+
   async function verifyProviderIdentity(user, authKey, req) {
     if (user.providerType === 'jellyfin') {
       if (!authKey || !verifyJellyfinSessionToken(authKey, user.id)) {
@@ -436,6 +503,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
         select: { id: true, username: true, email: true, accountId: true, isActive: true, protectedAddons: true }
       });
       if (!row || !row.isActive) throw new Error('Authentication required');
+      if (!await inActiveGroupOfOwnAccount(row)) throw new Error('USER_NOT_IN_GROUP');
       return row;
     }
     if (user.providerType === 'nuvio') {
@@ -950,6 +1018,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     USER_NOT_FOUND: 'Your account is not registered with SlickSync. Please contact an administrator to be added to a SlickSync group first.',
     USER_NOT_ACTIVE: 'Your account has been disabled. Please contact an administrator to reactivate your account.',
     USER_NOT_IN_GROUP: 'Your account is not part of any SlickSync group. Please contact an administrator to be added to a group first.',
+    USER_AT_OTHER_ADDRESS: 'SlickSync has you at a different address for this server. Sign in with the address you used last time.',
   };
 
   router.post('/authenticate-jellyfin', async (req, res) => {
@@ -1005,6 +1074,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
         return res.status(403).json({ error: 'USER_NOT_FOUND', message: portalAuthErrors.USER_NOT_FOUND });
       }
       if (!user.isActive) return res.status(403).json({ error: 'USER_NOT_ACTIVE', message: portalAuthErrors.USER_NOT_ACTIVE });
+      if (!await inActiveGroupOfOwnAccount(user)) return res.status(403).json({ error: 'USER_NOT_IN_GROUP', message: portalAuthErrors.USER_NOT_IN_GROUP });
       try {
         const { currentUser } = require('../providers/jellyfinAuth');
         const me = await currentUser(user.jellyfinServerUrl, decrypt(user.jellyfinToken, { appAccountId: user.accountId || DEFAULT_ACCOUNT_ID }));
@@ -1081,6 +1151,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
         try {
           await verifyProviderIdentity(foundUser, authKey, req);
         } catch (e) {
+          if (e?.message === 'USER_NOT_IN_GROUP') return res.status(403).json({ error: 'User is not part of any group' });
           return res.status(401).json({ error: publicMessage(e, 'Authentication required') });
         }
 
@@ -1400,7 +1471,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       }
 
       // Who is asking is proven by their own sign-in, never taken from the
-      // query string. Unproven askers see only a library its owner made public.
+      // query string. An unproven asker sees nothing.
       const asker = requestingUserId ? await personAsking(req, requestingUserId).catch(() => null) : null;
       if (asker && asker.id !== userId) {
         const requestingUser = asker;
@@ -1415,8 +1486,10 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
         if (!requestingUserInGroup || user.activityVisibility !== 'public') {
           return res.status(403).json({ error: 'Access denied: User library is private or you are not in the same group' });
         }
-      } else if (!asker && user.activityVisibility !== 'public') {
-        // Nobody proven is asking and the library is private.
+      } else if (!asker) {
+        // Nobody proven is asking. "Public" means visible to the person's own
+        // household, which takes a proven sign-in; the separate public-stats
+        // link is the way to share outside it.
         return res.status(403).json({ error: 'Access denied: User library is private' });
       }
 
@@ -3694,12 +3767,26 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       if (!endpoint || !keys?.p256dh || !keys?.auth || !require('../utils/pushNotifications').isAllowedPushEndpoint(endpoint)) {
         return res.status(400).json({ error: 'Invalid subscription' });
       }
+      // Real push endpoints and keys are a few hundred characters; anything
+      // longer is not one.
+      if (String(endpoint).length > 1000 || String(keys.p256dh).length > 200 || String(keys.auth).length > 100) {
+        return res.status(400).json({ error: 'Invalid subscription' });
+      }
       const userAgent = req.body?.userAgent ? String(req.body.userAgent).slice(0, 300) : null;
       await prisma.personPushSubscription.upsert({
         where: { userId_endpoint: { userId: user.id, endpoint } },
         create: { accountId: user.accountId || DEFAULT_ACCOUNT_ID, userId: user.id, endpoint, p256dh: keys.p256dh, auth: keys.auth, userAgent },
         update: { p256dh: keys.p256dh, auth: keys.auth, userAgent },
       });
+      // A person has a handful of devices. Past this the oldest registrations
+      // are dropped quietly, so one person cannot pile up rows every
+      // new-episode check then has to push to one by one.
+      const MAX_PERSON_PUSH_DEVICES = 10;
+      const mine = await prisma.personPushSubscription.findMany({ where: { userId: user.id }, select: { id: true, endpoint: true, createdAt: true }, orderBy: { createdAt: 'asc' } });
+      if (mine.length > MAX_PERSON_PUSH_DEVICES) {
+        const stale = mine.filter((row) => row.endpoint !== endpoint).slice(0, mine.length - MAX_PERSON_PUSH_DEVICES);
+        await prisma.personPushSubscription.deleteMany({ where: { id: { in: stale.map((row) => row.id) } } });
+      }
       res.json({ success: true });
     } catch (error) {
       pushError(res, error, 'Could not turn notifications on');

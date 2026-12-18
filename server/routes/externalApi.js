@@ -183,7 +183,8 @@ module.exports = ({ prisma, getAccountId, scopedWhere, reloadDeps, syncGroupUser
         return res.status(401).json({ error: 'Unauthorized' })
       }
 
-      const { period = '30d' } = req.query // same semantics as /users/metrics
+      const { normalizePeriod } = require('../utils/metricsCache')
+      const period = normalizePeriod(req.query.period).split(':')[0] // same semantics as /users/metrics, known values only
 
       const { getCachedMetrics, setCachedMetrics } = require('../utils/metricsCache')
       const { buildMetricsForAccount } = require('../utils/metricsBuilder')

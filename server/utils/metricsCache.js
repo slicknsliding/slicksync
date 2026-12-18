@@ -34,8 +34,19 @@ function recentlyRequestedPeriods(accountId, windowMs) {
   return hits.sort((a, b) => b.at - a.at).map((h) => h.period)
 }
 
+// Only these periods exist; anything else is built as 30d anyway, so a
+// made-up string must not get its own cache entry or background rebuild.
+// Every period the app offers: the Metrics page's own list (which has 24h) and the builder's cases.
+const KNOWN_PERIODS = new Set(['1h', '12h', '24h', '1d', '3d', '7d', '30d', '90d', '1y', 'all'])
+function normalizePeriod(period) {
+  // A deep build is keyed "<period>:deep<step>" - keep that shape.
+  const [base, rest] = String(period || '').split(':')
+  const known = KNOWN_PERIODS.has(base) ? base : '30d'
+  return rest !== undefined && /^deep\d{1,3}$/.test(rest) ? `${known}:${rest}` : known
+}
+
 function makeKey(accountId, period) {
-  return `${accountId || 'default'}::${period || '30d'}`
+  return `${accountId || 'default'}::${normalizePeriod(period)}`
 }
 
 /**
@@ -101,6 +112,7 @@ function clearMetricsForAccount(accountId) {
 }
 
 module.exports = {
+  normalizePeriod,
   getCachedMetrics,
   setCachedMetrics,
   buildOnce,

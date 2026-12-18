@@ -57,16 +57,28 @@ function decodeCode(code) {
   } catch { return null }
 }
 
-module.exports = ({ prisma, decrypt }) => {
+module.exports = ({ prisma, decrypt, buildConfigExportPayload }) => {
   const router = express.Router()
 
   // GET /bundle?token= - the one-time kit read. Public path, token-gated.
   router.get('/bundle', async (req, res) => {
     try {
-      const offer = consumeOffer(String(req.query.token || ''))
+      const token = String(req.query.token || '')
+      const vaultAccess = require('../utils/vaultAccess')
+      // Asked before the code is used up: one turned away by the limit still works later.
+      if (offers.has(token) && !vaultAccess.moveSlotFree(offers.get(token).accountId)) return res.status(429).json({ error: vaultAccess.MOVE_LIMIT_MESSAGE })
+      const offer = consumeOffer(token)
       if (!offer) return res.status(404).json({ error: 'No such offer - codes are single-use and expire after 15 minutes. Generate a fresh one.' })
+      vaultAccess.takeMoveSlot(offer.accountId)
       const { buildKit } = require('../utils/disasterRecoveryKit')
-      const kit = await buildKit(prisma, offer.accountId, offer.passphrase, { appAccountId: offer.accountId }, { decrypt })
+      let kit
+      try {
+        kit = await buildKit(prisma, offer.accountId, offer.passphrase, { appAccountId: offer.accountId }, { decrypt, buildConfigExportPayload })
+      } catch (e) {
+        vaultAccess.giveBackMoveSlot(offer.accountId)
+        throw e
+      }
+      await vaultAccess.wholeVaultLeft(prisma, { accountId: offer.accountId, kind: 'sent', req })
       res.json({ kit })
     } catch (e) {
       console.error('[Migration] bundle failed:', e?.message)

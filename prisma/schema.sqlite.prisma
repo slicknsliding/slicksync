@@ -381,6 +381,11 @@ model AppAccount {
   twoFactorSecret      String?
   twoFactorBackupCodes String?
 
+  // Raised when a password, sign-in or second step changes: session tokens
+  // carry the value they were made under and older ones are refused. Tokens
+  // from before the field existed count as 0.
+  sessionVersion Int @default(0)
+
   // OIDC/SSO - the external provider's stable subject id, set the first
   // time this account signs in (or is created) via /api/auth/oidc/callback.
   // See server/utils/oidc.js. Public-mode only in practice (private mode
@@ -1808,8 +1813,8 @@ model VaultAccessLog {
   id        String   @id @default(cuid())
   accountId String   @default("default")
   entryId   String
-  action    String // shown | copied | moved | changed | added | swapped | tested
-  result    String? // a Test: "ok", "rejected" or "rejected:403"
+  action    String // shown | copied | moved | changed | added | swapped | tested | address | kit | sent
+  result    String? // a Test: "ok", "rejected" or "rejected:403"; address: the new host
   device    String? // "Chrome on Windows"
   ip        String?
   at        DateTime @default(now())

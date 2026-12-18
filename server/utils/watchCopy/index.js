@@ -6,6 +6,7 @@
 // merge gave them (UserProviderCredential, never their own provider type) -
 // so a side is named by provider, plus the profile inside it:
 //   "stremio"            the Stremio account (one history)
+//   "stremio:2"          another profile on that account, by its slot here
 //   "nuvio:2"            Nuvio profile 2
 //   "jellyfin"           the Jellyfin / AIOStreams / AIOMetadata sign-in
 //   "jellyfin:Sam"       Sam, a household profile on that AIOStreams/AIOMetadata
@@ -93,6 +94,7 @@ async function sides(prisma, deps, accountId, userId) {
   }
   if (rows.nuvio) {
     let profiles = []
+    const ownProfile = Number(rows.nuvio.nuvioProfileId) || 1
     try {
       const provider = makeProvider(deps, rows.nuvio)
       const [list, avatars] = await Promise.all([provider.getProfiles(), provider.getProfileAvatars?.().catch(() => null)])
@@ -100,9 +102,9 @@ async function sides(prisma, deps, accountId, userId) {
         .map((p) => ({ index: p.profile_index ?? p.profileIndex, name: p.name, color: p.avatar_color_hex || null }))
         .filter((p) => Number.isInteger(p.index))
         .sort((a, b) => a.index - b.index)
-        .map((p) => ({ side: `nuvio:${p.index}`, name: p.name || `Profile ${p.index}`, avatar: avatars?.get(p.index)?.url || null, color: p.color }))
+        .map((p) => ({ side: `nuvio:${p.index}`, name: p.name || `Profile ${p.index}`, avatar: avatars?.get(p.index)?.url || null, color: p.color, own: p.index === ownProfile }))
     } catch { /* listed without profiles; profile 1 is assumed */ }
-    if (!profiles.length) profiles = [{ side: 'nuvio:1', name: 'Profile 1' }]
+    if (!profiles.length) profiles = [{ side: `nuvio:${ownProfile}`, name: `Profile ${ownProfile}`, own: true }]
     out.push({ side: profiles[0].side, provider: 'nuvio', kind: 'nuvio', name: 'Nuvio', detail: rows.nuvio === user ? maskEmail(user.email) : null, profiles })
   }
   if (rows.jellyfin) {
@@ -161,7 +163,9 @@ async function readSide(prisma, deps, accountId, userId, side) {
   const { provider: kind, profile, personId } = parseSide(side, userId)
   const { rows } = await personWithSignIns(prisma, accountId, personId)
   if (!rows[kind]) throw fail('They have no sign-in there', 404)
-  const provider = makeProvider(deps, rows[kind])
+  let row = rows[kind]
+  if (kind === 'stremio' && profile) row = await stremioProfileRow(prisma, accountId, row, profile)
+  const provider = makeProvider(deps, row)
   let read
   try {
     read = await ADAPTERS[kind].read(provider, profile, deps)
@@ -174,7 +178,18 @@ async function readSide(prisma, deps, accountId, userId, side) {
     }
     throw e
   }
-  return { kind, profile, provider, read, signInId: rows[kind].id }
+  return { kind, profile, provider, read, signInId: row.id }
+}
+
+// A Stremio profile with no person of its own is read with its own key; its
+// id is the one its viewing is tracked under (utils/stremioProfiles.js).
+async function stremioProfileRow(prisma, accountId, main, slot) {
+  const row = main.stremioAccountId
+    ? await prisma.stremioProfile.findFirst({ where: { accountId, stremioAccountId: main.stremioAccountId, slot: Number(slot) } })
+    : null
+  if (!row) throw fail('That profile is no longer on this Stremio account', 404)
+  if (!row.authKey) throw fail(`${row.name || 'That profile'} on Stremio needs its PIN again`, 409)
+  return { ...main, id: `sp-${row.id}`, stremioAuthKey: row.authKey, stremioProfileId: row.profileId }
 }
 
 function options(body = {}, fromKind, toKind) {

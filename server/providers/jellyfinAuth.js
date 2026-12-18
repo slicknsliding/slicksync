@@ -29,19 +29,58 @@ function restrictsPrivateAddresses() {
 /**
  * fetch for a request to a stored or typed server address. Where the address
  * has to be a public one it goes through safeFetch, which checks the address
- * and every redirect; a household install keeps plain fetch and its LAN.
+ * and every redirect; a household install keeps its LAN, but still refuses
+ * link-local (where a cloud host keeps its credentials).
  * An address that is refused throws an Error with `.status` 400.
  */
 async function guardedFetch(url, init) {
-  if (!restrictsPrivateAddresses()) return fetch(url, init)
+  const strict = restrictsPrivateAddresses()
   try {
-    return await require('../utils/safeUrl').safeFetch(url, init, { allowPrivate: false })
+    return strict
+      ? await require('../utils/safeUrl').safeFetch(url, init, { allowPrivate: false })
+      : await householdFetch(url, init)
   } catch (e) {
-    if (ADDRESS_REFUSALS.has(e?.message)) {
-      throw Object.assign(new Error(e.message === 'blocked host' ? 'That address is on a private network, which this instance cannot reach' : `Server address not usable: ${e.message}`), { status: 400 })
-    }
+    if (ADDRESS_REFUSALS.has(e?.message)) throw refusalError(e, strict)
     throw e
   }
+}
+
+// fetch for a household install: its LAN stays reachable, but link-local (where
+// a cloud host keeps its credentials) is refused, for the address and for every
+// redirect it answers with. A name that does not resolve is left for the
+// request itself to fail on, as it always did there.
+async function householdFetch(url, init = {}) {
+  const { assertSafeUrl } = require('../utils/safeUrl')
+  let current = String(url)
+  let options = { ...init, redirect: 'manual' }
+  for (let hop = 0; ; hop++) {
+    try { await assertSafeUrl(current, { allowPrivate: true }) } catch (e) { if (e?.message !== 'unresolvable host') throw e }
+    const res = await fetch(current, options)
+    const location = [301, 302, 303, 307, 308].includes(res.status) ? res.headers?.get?.('location') : null
+    if (!location) return res
+    if (hop >= 5) throw new Error('too many redirects')
+    try { await res.body?.cancel() } catch {}
+    const next = new URL(location, current)
+    const method = String(options.method || 'GET').toUpperCase()
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+      const { body: _body, ...rest } = options
+      options = { ...rest, method: 'GET' }
+    }
+    // Credentials meant for the first host do not travel to another one.
+    if (next.origin !== new URL(current).origin && options.headers) {
+      const headers = new Headers(options.headers)
+      for (const name of ['authorization', 'cookie', 'proxy-authorization']) headers.delete(name)
+      options = { ...options, headers }
+    }
+    current = next.toString()
+  }
+}
+
+function refusalError(e, strict) {
+  const message = e.message === 'blocked host'
+    ? (strict ? 'That address is on a private network, which this instance cannot reach' : 'Server address not usable: blocked host')
+    : `Server address not usable: ${e.message}`
+  return Object.assign(new Error(message), { status: 400 })
 }
 
 /**
@@ -143,8 +182,9 @@ function authorizationHeader({ token, deviceId, deviceName } = {}) {
 /**
  * One request to a server. Throws an Error carrying `.status` on an HTTP
  * failure, so callers can tell a rejected sign-in from a server that is down.
+ * `landed`, when given, is told the address that answered, redirects followed.
  */
-async function jfRequest(baseUrl, path, { method = 'GET', token, deviceId, deviceName, body, timeoutMs = REQUEST_TIMEOUT_MS, checkAddress = restrictsPrivateAddresses() } = {}) {
+async function jfRequest(baseUrl, path, { method = 'GET', token, deviceId, deviceName, body, timeoutMs = REQUEST_TIMEOUT_MS, checkAddress = restrictsPrivateAddresses(), landed } = {}) {
   if (!baseUrl) throw Object.assign(new Error('No server address'), { status: 400 })
   const headers = { Authorization: authorizationHeader({ token, deviceId, deviceName }), Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -160,16 +200,17 @@ async function jfRequest(baseUrl, path, { method = 'GET', token, deviceId, devic
     // Where the address has to be a public one, so does every place the
     // server sends the request on to: a public address can answer with a
     // redirect to the network behind this one.
+    // A household install still reaches its own LAN, but never link-local
+    // (the cloud metadata address): allowPrivate keeps only that refusal.
     res = checkAddress
       ? await require('../utils/safeUrl').safeFetch(`${baseUrl}${path}`, init, { allowPrivate: false })
-      : await fetch(`${baseUrl}${path}`, init)
+      : await householdFetch(`${baseUrl}${path}`, init)
   } catch (e) {
-    if (checkAddress && ADDRESS_REFUSALS.has(e?.message)) {
-      throw Object.assign(new Error(e.message === 'blocked host' ? 'That address is on a private network, which this instance cannot reach' : `Server address not usable: ${e.message}`), { status: 400 })
-    }
+    if (ADDRESS_REFUSALS.has(e?.message)) throw refusalError(e, checkAddress)
     const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError'
     throw Object.assign(new Error(timedOut ? 'The server did not answer in time' : `Could not reach the server: ${e?.cause?.code || e?.message || 'network error'}`), { status: 502, unreachable: true })
   }
+  landed?.(res.url)
   const text = await res.text().catch(() => '')
   let data = null
   if (text) {
@@ -231,6 +272,24 @@ function serverKindLabel(kind) {
  * address typed without a scheme is tried over https first, then http, since
  * a server on the LAN often has no certificate.
  */
+/**
+ * The server address a probe of `asked` ended up at. Someone types
+ * http://jellyfin.example.com and the server sends them on to https (or to the
+ * path it lives under): reading follows that, but a sign-in is posted, and a
+ * redirected post arrives as a get with nothing in it - "Wrong user name or
+ * password". So the address that answered is the one used from there on.
+ * Never from https down to http: the password would travel in the open.
+ */
+const PROBE_PATH = '/System/Info/Public'
+function landedAddress(asked, landed) {
+  let url
+  try { url = new URL(String(landed || '')) } catch { return asked }
+  if (!url.pathname.toLowerCase().endsWith(PROBE_PATH.toLowerCase())) return asked
+  const at = normalizeServerUrl(`${url.origin}${url.pathname.slice(0, -PROBE_PATH.length)}`)
+  if (!at || (asked.startsWith('https://') && !at.startsWith('https://'))) return asked
+  return at
+}
+
 async function probeServer(rawUrl) {
   const normalized = normalizeServerUrl(rawUrl)
   if (!normalized) throw Object.assign(new Error('That is not a server address'), { status: 400 })
@@ -240,11 +299,13 @@ async function probeServer(rawUrl) {
   }
   let info = null
   let baseUrl = null
+  let askedUrl = null
   let lastError = null
   for (const candidate of candidates) {
     try {
-      info = await jfRequest(candidate, '/System/Info/Public')
-      if (info && typeof info === 'object' && (info.Id || info.ProductName)) { baseUrl = candidate; break }
+      let landed = null
+      info = await jfRequest(candidate, PROBE_PATH, { landed: (url) => { landed = url } })
+      if (info && typeof info === 'object' && (info.Id || info.ProductName)) { askedUrl = candidate; baseUrl = landedAddress(candidate, landed); break }
       lastError = Object.assign(new Error('That address answers, but not as a Jellyfin server'), { status: 400 })
     } catch (e) {
       lastError = e
@@ -271,6 +332,8 @@ async function probeServer(rawUrl) {
 
   return {
     serverUrl: baseUrl,
+    // What was typed, when the server sent it on somewhere else.
+    ...(askedUrl !== baseUrl ? { askedUrl } : {}),
     serverId: info.Id || null,
     serverName: info.ServerName || serverKindLabel(kind),
     version: info.Version || null,
@@ -360,6 +423,25 @@ async function currentUser(baseUrl, token, { deviceId, timeoutMs, checkAddress }
   const me = await jfRequest(baseUrl, '/Users/Me', { token, deviceId, timeoutMs, checkAddress })
   if (!me?.Id) throw Object.assign(new Error('Signed out'), { status: 401 })
   return { userId: String(me.Id).replace(/-/g, '').toLowerCase(), userName: me.Name || '' }
+}
+
+/**
+ * Which of `others` ([{ url, token }], the same user's sign-ins at other
+ * addresses) live on the server at `url`. A random note is saved in the user's
+ * own settings there and looked for through each of the others: only the same
+ * server has it. Every sign-in goes to its own address and nowhere else, and
+ * Jellyfin shows a person's settings to nobody but them (and an admin).
+ */
+async function sameServerAs({ url, token, userId }, others, { timeoutMs = 5000 } = {}) {
+  const path = `/DisplayPreferences/slicksync?userId=${encodeURIComponent(userId)}&client=slicksync`
+  const note = crypto.randomBytes(24).toString('hex')
+  const save = (CustomPrefs) => jfRequest(url, path, { method: 'POST', token, timeoutMs, body: { Id: 'slicksync', Client: 'slicksync', CustomPrefs } })
+  try { await save({ slicksyncNote: note }) } catch { return others.map(() => false) }
+  const found = await Promise.all(others.map(async (o) => {
+    try { return (await jfRequest(o.url, path, { token: o.token, timeoutMs }))?.CustomPrefs?.slicksyncNote === note } catch { return false }
+  }))
+  await save({}).catch(() => {})
+  return found
 }
 
 /**
@@ -460,6 +542,7 @@ module.exports = {
   quickConnectStatus,
   quickConnectAuthenticate,
   currentUser,
+  sameServerAs,
   listServerUsers,
   signOut,
   displayServer,

@@ -13,7 +13,7 @@ import { showResetWithUndo } from '@/components/ui/undoToast';
 import { ADMIN_MENU } from '@/lib/adminMenu';
 import { V2SetRow, V2Seg, V2Switch, V2_SELECT_CLASS } from '@/components/v2/SettingsV2';
 
-const START_PAGES = [...ADMIN_MENU.map((i) => ({ href: i.href, label: i.label })), { href: '/tasks', label: 'Tasks' }];
+const START_PAGES = [...ADMIN_MENU.map((i) => ({ href: i.href, label: i.label })), { href: '/tasks', label: 'Tasks' }, { href: '/in-step', label: 'Keep my apps in step' }];
 // Where the Vault opens: See all (the default), the way it was left, or one kind's tab.
 const VAULT_OPENS_ON = [{ id: 'all', label: 'See all' }, { id: 'last', label: 'Where I left it' }, ...Object.entries(KIND_LABELS).map(([id, label]) => ({ id, label }))];
 const VAULT_OPENS_ON_LINE = 'See all shows every entry at once. Where I left it opens the Vault the way you left it';

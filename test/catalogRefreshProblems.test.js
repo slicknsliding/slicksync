@@ -31,7 +31,7 @@ function fakePrisma(list, sync = {}) {
       findMany: async () => [list],
       update: async ({ data }) => Object.assign(list, data),
     },
-    appAccount: { findUnique: async () => ({ sync: JSON.stringify(sync) }) },
+    appAccount: { findUnique: async () => ({ sync: JSON.stringify(sync) }), findMany: async () => [] },
     notificationDigestEntry: { create: async () => ({}) },
     notification: {
       upsert: async ({ create }) => (bell.push(create), create),

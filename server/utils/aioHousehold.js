@@ -96,7 +96,7 @@ async function protectedPage(owner) {
   let page = null
   try {
     const res = await safeFetch(`${base}/api/v1/status`, { signal: AbortSignal.timeout(15000) }, instancePolicy())
-    const body = await res.json()
+    const body = await require('./boundedBody').readJsonBounded(res)
     if (body?.data?.settings?.protected === true) page = `${base}/stremio/configure`
   } catch { /* unknown: offered as usual, and a refusal says why */ }
   // This install's own AIOStreams, which it already signs in to: it can save there.
@@ -108,7 +108,7 @@ async function protectedPage(owner) {
 async function maxPersonas(owner) {
   try {
     const res = await safeFetch(`${instanceBase(owner.jellyfinServerUrl)}/api/v1/status`, { signal: AbortSignal.timeout(15000) }, instancePolicy())
-    const body = await res.json()
+    const body = await require('./boundedBody').readJsonBounded(res)
     return maxFromStatus(body?.data?.settings)
   } catch {
     return 0

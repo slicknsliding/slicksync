@@ -41,16 +41,22 @@ async function readBounded(response, { maxBytes, timeoutMs } = {}) {
   return Buffer.concat(chunks, total)
 }
 
+// Parses JSON bytes. Some servers start their file with a byte-order mark,
+// which a fetch answer's own json() drops and JSON.parse refuses.
+function parseJsonBytes(buf) {
+  return JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, ''))
+}
+
 // A JSON answer read the same way: null when it is not JSON, too big or too slow.
 // (A reply with no body stream to read - not something fetch hands back -
 // is asked for its JSON directly.)
 async function readJsonBounded(response, { maxBytes = 5 * 1024 * 1024, timeoutMs = 20000 } = {}) {
   try {
     if (!response?.body?.getReader && typeof response?.json === 'function') return await response.json()
-    return JSON.parse((await readBounded(response, { maxBytes, timeoutMs })).toString('utf8'))
+    return parseJsonBytes(await readBounded(response, { maxBytes, timeoutMs }))
   } catch {
     return null
   }
 }
 
-module.exports = { readBounded, readJsonBounded }
+module.exports = { readBounded, readJsonBounded, parseJsonBytes }

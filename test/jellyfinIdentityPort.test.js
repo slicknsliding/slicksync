@@ -38,9 +38,9 @@ function match(row, where = {}) {
   })
 }
 
-async function run(t, { accounts, users }, serverUrl) {
+async function run(t, { accounts, users }, serverUrl, askedUrl) {
   const saved = { s: jellyfinConnect.signInFromBody, r: jellyfinConnect.rememberSignIn }
-  jellyfinConnect.signInFromBody = async () => ({ probe: probeAt(serverUrl), login: LOGIN })
+  jellyfinConnect.signInFromBody = async () => ({ probe: { ...probeAt(serverUrl), ...(askedUrl ? { askedUrl } : {}) }, login: LOGIN })
   jellyfinConnect.rememberSignIn = async () => {}
   t.after(() => { jellyfinConnect.signInFromBody = saved.s; jellyfinConnect.rememberSignIn = saved.r })
   const rows = accounts.map((a) => ({ uuid: null, passwordHash: null, linkedProvider: 'jellyfin', ...a }))
@@ -107,6 +107,23 @@ test('an account made at a non-default port keeps signing in at that address', a
   assert.equal((await res.json()).account.id, 'old')
   assert.equal(rows.find((a) => a.id === 'old').email, identityEmail('https://jf.example.com:8096', LOGIN.userId))
   assert.equal(users[0].email, identityEmail('https://jf.example.com:8096', LOGIN.userId))
+})
+
+test('an account made at an address that sends people on is still found, and follows to where it leads', async (t) => {
+  const typed = 'https://jf.example.com:8443', lands = 'https://media.example.com/jellyfin'
+  const mine = (email) => ({ accounts: [{ id: 'old', email }], users: [{ id: 'p1', accountId: 'old', providerType: 'jellyfin', jellyfinUserId: LOGIN.userId, jellyfinServerUrl: typed, email }] })
+  for (const email of [identityEmail(typed, LOGIN.userId), legacyIdentityEmail(typed, LOGIN.userId)]) {
+    const { res, rows, users } = await run(t, mine(email), lands, typed)
+    assert.equal(res.status, 200)
+    assert.equal((await res.json()).account.id, 'old')
+    assert.equal(rows.length, 1, 'no second account')
+    assert.equal(rows[0].email, identityEmail(lands, LOGIN.userId))
+    assert.equal(users[0].email, identityEmail(lands, LOGIN.userId))
+  }
+  // Nobody on it was ever at that address: not theirs.
+  const other = mine(identityEmail(typed, LOGIN.userId)); other.users[0].jellyfinServerUrl = 'https://elsewhere.example.com'
+  const { res } = await run(t, other, lands, typed)
+  assert.notEqual((await res.json()).account.id, 'old')
 })
 
 // AIOStreams gives one configuration several sign-in addresses: the plain
