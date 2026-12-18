@@ -4,6 +4,24 @@ set -e
 echo "🚀 Starting SlickSync..."
 echo "INSTANCE=${INSTANCE:-unknown}"
 
+# Something the person setting this up has to fix first. Said once, in a box,
+# and then the container waits instead of restarting in a loop that buries the
+# message. "docker stop" still ends it at once.
+setup_message() {
+  echo ""
+  echo "=================================================================="
+  printf '%s\n' "$@"
+  echo "=================================================================="
+  echo ""
+}
+wait_a_moment() {
+  sleep "${SLICKSYNC_SETUP_WAIT_SECONDS:-5}" &
+  wait $! || true
+}
+can_write_to() {
+  touch "$1/.test" 2>/dev/null && rm -f "$1/.test" 2>/dev/null
+}
+
 # Set configuration based on INSTANCE
 case "$INSTANCE" in
   'private')
@@ -17,6 +35,16 @@ case "$INSTANCE" in
     export NEXT_PUBLIC_INSTANCE_TYPE="public"
     export SCHEMA="/app/prisma/schema.postgres.prisma"
     # DATABASE_URL should be set by compose file
+    if [ -z "${DATABASE_URL:-}" ]; then
+      setup_message \
+        "This is the public version of SlickSync, for many separate" \
+        "households. It needs a Postgres database, and none is set." \
+        "" \
+        "For one household, use this image instead:" \
+        "    ghcr.io/slicknsliding/slicksync:private"
+      trap 'exit 0' TERM INT
+      while true; do wait_a_moment; done
+    fi
     ;;
   *)
     echo "❌ Unknown INSTANCE: $INSTANCE. Must be 'private' or 'public'"
@@ -39,12 +67,23 @@ if echo "$DATABASE_URL" | grep -q '^file:'; then
   # Take ownership and ensure write perms for current user
   chown -R "$(id -u):$(id -g)" "$DB_DIR" 2>/dev/null || true
   chmod 775 "$DB_DIR" 2>/dev/null || true
+  # A folder Docker made for a "./somewhere:/app/data" mapping belongs to root,
+  # and nothing works until it can be written to. Carries on by itself once it can.
+  if ! can_write_to "$DB_DIR"; then
+    setup_message \
+      "SlickSync can't save to its data folder yet." \
+      "" \
+      "On your server, run this on the folder you mapped to /app/data:" \
+      "    sudo chown -R $(id -u):$(id -g) /path/to/that/folder" \
+      "" \
+      "It carries on by itself a few seconds later."
+    trap 'exit 0' TERM INT
+    until can_write_to "$DB_DIR"; do wait_a_moment; done
+    trap - TERM INT
+    echo "The data folder is fine now, carrying on."
+  fi
   # Ensure DB file exists
   touch "$DB_FILE" 2>/dev/null || true
-  # Final write test
-  touch "$DB_DIR/.test" 2>/dev/null && rm -f "$DB_DIR/.test" || {
-    echo "⚠️ Warning: Cannot write to $DB_DIR, database may not work properly"
-  }
 fi
 
 # If Full-data backups are on and the SQLite file is damaged, start from the

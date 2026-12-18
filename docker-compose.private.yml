@@ -5,14 +5,10 @@ services:
     # put in that file reaches the container.
     env_file:
       - .env
-    environment:
-      # Signs login sessions, so it has to be real randomness. Generate one
-      # with: openssl rand -base64 32
-      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set - copy env.example to .env and generate one with "openssl rand -base64 32"}
-      # Deliberately not set here. Left unset, the instance generates one on
-      # first boot and keeps it in the data volume below, which is why that
-      # volume must survive updates - it is what your stored provider
-      # credentials are encrypted against.
+    # JWT_SECRET and ENCRYPTION_KEY are optional. Left unset, the instance
+    # makes its own on first boot and keeps the key in the data volume below,
+    # which is why that volume must survive updates - it is what your stored
+    # provider credentials are encrypted against.
     # Matches the user the image builds, which owns /app/data inside it.
     user: "1001:1001"
     # Port 3000 is opened to this machine only, which is what a reverse proxy
