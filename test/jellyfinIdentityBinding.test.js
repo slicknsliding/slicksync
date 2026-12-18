@@ -424,6 +424,60 @@ test('household install: an invitation row naming someone else\'s server user is
   assert.equal(await connect.findJellyfinUser(db, 'acc1', loginOf('server-1'), probeOf('http://nas.local:8096', 'server-1')), null)
 })
 
+// Jellyfins that keep a person's own settings. `servers`: { origin: { tokens: { token: user }, notes? } }; addresses sharing `notes` are one server.
+function serversWithNotes(t, servers) {
+  const reached = []
+  global.fetch = async (input, init = {}) => {
+    const url = new URL(String(input)); const server = servers[url.origin]
+    const token = /Token="([^"]+)"/.exec(init.headers?.Authorization || '')?.[1]
+    reached.push({ origin: url.origin, token })
+    const reply = (status, body = {}) => new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+    const user = server?.tokens[token]
+    if (!user) return reply(401)
+    if (url.pathname === '/Users/Me') return reply(200, { Id: user, Name: 'x' })
+    if (url.pathname !== '/DisplayPreferences/slicksync') return reply(404)
+    if (url.searchParams.get('userId') !== user) return reply(403)
+    if (init.method === 'POST') { server.notes[user] = JSON.parse(init.body).CustomPrefs; server.seen?.(server.notes[user]); return reply(204) }
+    return reply(200, { Id: 'x', CustomPrefs: server.notes[user] || {} })
+  }
+  t.after(() => { global.fetch = realFetch })
+  return reached
+}
+
+test('household install where everyone joined by invitation: found at the server\'s other address, with no sign-in shown to another address', async (t) => {
+  instanceType(t, 'private'); quietRecoveryNotice(t); openSealed(t)
+  const tokens = { 'fresh-token': SERVER_USER_ID, 'vic-token': SERVER_USER_ID }; const notes = {}
+  const reached = serversWithNotes(t, { [LAN]: { tokens, notes }, [DOMAIN]: { tokens, notes } })
+  const db = invitedAtTheDomain(); db.user.rows.shift()
+  assert.equal((await connect.findJellyfinUser(db, 'acc1', loginOf('server-1'), probeOf(LAN, 'server-1')))?.id, 'vic')
+  assert.deepEqual([...new Set(reached.map((r) => `${r.origin} ${r.token}`))].sort(), [`${LAN} fresh-token`, `${DOMAIN} vic-token`].sort(), 'each address sees only its own sign-in')
+  assert.deepEqual(notes[SERVER_USER_ID], {}, 'the note is taken away again')
+  await connect.rememberSignIn(db, encrypt, probeOf(LAN, 'server-1'), loginOf('server-1'))
+  assert.equal(tokenOf(db, 'vic'), 'sealed:acc1:fresh-token')
+})
+
+test('household install where everyone joined by invitation: a server that only claims to be the same one finds nobody', async (t) => {
+  instanceType(t, 'private'); quietRecoveryNotice(t); openSealed(t)
+  const real = { tokens: { 'vic-token': SERVER_USER_ID }, notes: {} }
+  // Someone signs in at a server of their own that claims Vic's id, and it keeps every note it is given.
+  const kept = []
+  const fake = { tokens: { 'fresh-token': SERVER_USER_ID }, notes: {}, seen: (n) => kept.push(n) }
+  let reached = serversWithNotes(t, { 'http://evil.example.com': fake, [DOMAIN]: real })
+  let db = invitedAtTheDomain(); db.user.rows.shift()
+  assert.equal(await connect.findJellyfinUser(db, 'acc1', loginOf('server-1'), probeOf('http://evil.example.com', 'server-1')), null)
+  await connect.rememberSignIn(db, encrypt, probeOf('http://evil.example.com', 'server-1'), loginOf('server-1'))
+  assert.equal(tokenOf(db, 'vic'), 'sealed:acc1:vic-token')
+  assert.ok(reached.every((r) => r.origin !== 'http://evil.example.com' || r.token === 'fresh-token'), 'it never sees the stored sign-in')
+  assert.ok(kept.length > 0)
+
+  // The other way round: the invitation holder's server claims Vic's id, and answers any question with a note of its own.
+  fake.tokens = { 'vic-token': SERVER_USER_ID }; fake.notes = { [SERVER_USER_ID]: { slicksyncNote: 'made up' } }
+  reached = serversWithNotes(t, { [DOMAIN]: fake, [LAN]: { tokens: { 'fresh-token': SERVER_USER_ID }, notes: {} } })
+  db = invitedAtTheDomain(); db.user.rows.shift()
+  assert.equal(await connect.findJellyfinUser(db, 'acc1', loginOf('server-1'), probeOf(LAN, 'server-1')), null)
+  assert.ok(reached.every((r) => r.origin !== DOMAIN || r.token === 'vic-token'), 'it never sees the new sign-in')
+})
+
 test('household install: an address someone moved themselves to is not asked about anyone else, nor trusted to vouch', async (t) => {
   instanceType(t, 'private'); quietRecoveryNotice(t); openSealed(t)
   const { reached } = oneServerAt(t, [LAN, DOMAIN, 'http://moved.example.com'], { 'fresh-token': SERVER_USER_ID, 'vic-token': SERVER_USER_ID })

@@ -415,7 +415,9 @@ module.exports = ({ prisma, decrypt, getAccountId, getServerKey }) => {
               // Stop following links once the player hangs up.
               const hungUp = new AbortController();
               res.once('close', () => hungUp.abort());
-              processedData = await processStreamResponse(processedData, serverKey, proxyBaseUrl, { signal: hungUp.signal });
+              const own = `${proxyBaseUrl}/proxy/${uuid}`;
+              const sourceOf = (url) => (url.startsWith(own) ? originalBaseUrl + url.slice(own.length) : url);
+              processedData = await processStreamResponse(processedData, serverKey, proxyBaseUrl, { signal: hungUp.signal, sourceOf });
             }
           } catch (streamErr) {
             console.error('Error encrypting stream URLs:', streamErr);

@@ -180,6 +180,7 @@ test('a move code is written down when it is used, with the new server’s addre
   assert.equal(fourth.status, 429)
   assert.equal(fourth.body.error, 'You’ve used 3 move codes in the last hour. Wait a while, then try again.')
   assert.equal(logs.length, 3, 'the refused one took no keys')
+  assert.equal((await call('GET', `/migration/bundle?token=${codes[2]}`)).status, 429, 'and was not used up')
   const next = await offer()
   assert.equal(next.status, 429)
   assert.equal(next.body.message, 'You’ve used 3 move codes in the last hour. Wait a while, then try again.')

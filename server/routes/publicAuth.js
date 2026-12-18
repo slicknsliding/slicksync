@@ -1390,12 +1390,15 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       // Before AIOStreams' sign-in addresses counted as one (identityEmail), an
       // account made at a picker or alias address was keyed by that address.
       // Those addresses are the ones people of this configuration are stored at.
-      const earlierEmails = aioConfigAddress(probe.serverUrl)
-        ? [...new Set([probe.serverUrl, ...(await prisma.user.findMany({
+      // An address that sends people on to another was keyed as typed, too,
+      // before sign-ins went to where it leads (probeServer).
+      const typed = probe.askedUrl ? [identityEmail, exactIdentityEmail, legacyIdentityEmail].map((of) => of(probe.askedUrl, login.userId)) : []
+      const earlierEmails = [...new Set([...typed, ...(aioConfigAddress(probe.serverUrl)
+        ? [probe.serverUrl, ...(await prisma.user.findMany({
             where: { providerType: 'jellyfin', jellyfinUserId: login.userId, ...serverMatch(probe, login) },
             select: { jellyfinServerUrl: true },
-          })).map((u) => u.jellyfinServerUrl)].map((u) => exactIdentityEmail(u, login.userId)))].filter((e) => e !== email)
-        : []
+          })).map((u) => u.jellyfinServerUrl)].map((u) => exactIdentityEmail(u, login.userId))
+        : [])])].filter((e) => e !== email && e !== legacyEmail)
       let account = await prisma.appAccount.findUnique({ where: { email } })
       for (const earlierEmail of earlierEmails) {
         if (account) break

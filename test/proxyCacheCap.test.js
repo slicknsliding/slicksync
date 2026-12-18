@@ -29,6 +29,7 @@ const {
 } = proxyFactory._test
 
 const realNow = Date.now
+const realFetch = global.fetch
 function clockAt(t, start) {
   let now = start
   Date.now = () => now
@@ -339,4 +340,47 @@ test('proxy upstream: an address that cannot be looked up or reached is still a 
   const res = await get(`${base}/catalog/movie/top.json`)
   assert.equal(res.status, 502)
   assert.deepEqual(JSON.parse(res.body), { error: 'Failed to fetch from upstream addon' })
+})
+
+// ---- videos an addon keeps under its own address ----------------------------
+
+test('through the proxy: a big video on the addon\'s own address plays and seeks, with or without a redirect', async (t) => {
+  clearCache()
+  instanceType(t, 'private')
+  const SIZE = 30 * 1024 * 1024 // over the proxy's cap for a held reply
+  const asked = []
+  let host = ''
+  const addon = await listen(t, (req, res) => {
+    asked.push(req.url)
+    if (req.url === '/cfg/stream/movie/tt1.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ streams: [{ name: 'a', url: `${host}/cfg/playback/movie.mkv` }, { name: 'b', url: `${host}/cfg/resolve/1` }] }))
+    }
+    if (req.url === '/cfg/resolve/1') { res.writeHead(302, { location: `${host}/cfg/playback/movie.mkv` }); return res.end() }
+    const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range || '')
+    if (!m) { res.writeHead(200, { 'content-type': 'video/x-matroska', 'content-length': SIZE }); return res.end(Buffer.alloc(SIZE, 7)) }
+    res.writeHead(206, { 'content-type': 'video/x-matroska', 'content-range': `bytes ${m[1]}-${m[2]}/${SIZE}`, 'content-length': m[2] - m[1] + 1 })
+    res.end(Buffer.alloc(m[2] - m[1] + 1, 7))
+  })
+  host = addon
+  const base = await mountProxyFor(t, `${addon}/cfg/manifest.json`)
+  const relay = express()
+  relay.use('/stream', require('../server/routes/streamProxy')({ getServerKey: () => Buffer.alloc(32) }).router)
+  const relayBase = await listen(t, relay)
+
+  const { streams } = JSON.parse((await get(`${base}/stream/movie/tt1.json`)).body.toString())
+  assert.equal(streams.length, 2)
+  for (const s of streams) {
+    assert.match(s.url, /\/stream\//, 'sealed')
+    assert.ok(!s.url.includes(addon), 'the addon\'s address stays hidden')
+    const link = relayBase + new URL(s.url).pathname
+    const seek = await realFetch(link, { headers: { range: 'bytes=1000-1999' } })
+    assert.equal(seek.status, 206)
+    assert.equal((await seek.arrayBuffer()).byteLength, 1000)
+    const whole = await realFetch(link)
+    assert.equal(whole.status, 200)
+    assert.equal((await whole.arrayBuffer()).byteLength, SIZE)
+  }
+  assert.ok(asked.every((u) => !u.startsWith('/proxy')), 'never sent round through the proxy itself')
+  clearCache()
 })

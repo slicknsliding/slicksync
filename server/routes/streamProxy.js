@@ -165,7 +165,7 @@ async function getRedirectedUrl(url) {
       console.warn(`[StreamProxy] Not proxying a stream address: ${error.message}`);
       return null;
     }
-    console.warn(`[StreamProxy] Failed to resolve redirect for ${url}: ${error.message}`);
+    console.warn(`[StreamProxy] Failed to resolve redirect on ${safeOrigin(url)}: ${error.message}`);
     // The host was slow or unreachable, not refused. The original address is
     // still fine to hand out as long as it passes the same check - it is
     // checked again, hop by hop, when the stream is played.
@@ -207,7 +207,11 @@ async function mapLimited(items, limit, fn) {
 const STREAM_LOOKUP_LIMIT = 200;
 const STREAM_LOOKUP_BUDGET_MS = 20000;
 
-async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = null, limit = STREAM_LOOKUP_LIMIT, budgetMs = STREAM_LOOKUP_BUDGET_MS } = {}) {
+// `sourceOf` turns a link the addon proxy already rewrote to its own address
+// back into the addon's. Sealing the rewritten one sent every video an addon
+// keeps under its own address back through /proxy, which holds a whole reply in
+// memory (so: a size cap) and knows no Range.
+async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = null, limit = STREAM_LOOKUP_LIMIT, budgetMs = STREAM_LOOKUP_BUDGET_MS, sourceOf = (url) => url } = {}) {
   const startedAt = Date.now();
   let looked = 0;
   const resolveLink = async (url) => {
@@ -243,7 +247,7 @@ async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = n
         if (stream.url && typeof stream.url === 'string') {
           try {
             // Resolve the final URL (follow redirects)
-            const resolvedUrl = await resolveLink(stream.url);
+            const resolvedUrl = await resolveLink(sourceOf(stream.url));
             // An address this install will not fetch keeps the link the addon
             // gave, so the player can still try it from its own network.
             if (resolvedUrl) {
@@ -263,7 +267,7 @@ async function processStreamResponse(data, serverKey, proxyBaseUrl, { signal = n
         // but instructions focused on "stream links". adhering to pattern for safety.
         if (stream.externalUrl && typeof stream.externalUrl === 'string') {
           try {
-            const resolvedExternalUrl = await resolveLink(stream.externalUrl);
+            const resolvedExternalUrl = await resolveLink(sourceOf(stream.externalUrl));
             if (resolvedExternalUrl) {
               const encryptedUrl = encryptStreamUrl(resolvedExternalUrl, serverKey);
               stream.externalUrl = `${proxyBaseUrl}/stream/${encryptedUrl}`;

@@ -426,6 +426,25 @@ async function currentUser(baseUrl, token, { deviceId, timeoutMs, checkAddress }
 }
 
 /**
+ * Which of `others` ([{ url, token }], the same user's sign-ins at other
+ * addresses) live on the server at `url`. A random note is saved in the user's
+ * own settings there and looked for through each of the others: only the same
+ * server has it. Every sign-in goes to its own address and nowhere else, and
+ * Jellyfin shows a person's settings to nobody but them (and an admin).
+ */
+async function sameServerAs({ url, token, userId }, others, { timeoutMs = 5000 } = {}) {
+  const path = `/DisplayPreferences/slicksync?userId=${encodeURIComponent(userId)}&client=slicksync`
+  const note = crypto.randomBytes(24).toString('hex')
+  const save = (CustomPrefs) => jfRequest(url, path, { method: 'POST', token, timeoutMs, body: { Id: 'slicksync', Client: 'slicksync', CustomPrefs } })
+  try { await save({ slicksyncNote: note }) } catch { return others.map(() => false) }
+  const found = await Promise.all(others.map(async (o) => {
+    try { return (await jfRequest(o.url, path, { token: o.token, timeoutMs }))?.CustomPrefs?.slicksyncNote === note } catch { return false }
+  }))
+  await save({}).catch(() => {})
+  return found
+}
+
+/**
  * Everyone a signed-in user can see on their server. On AIOStreams and
  * AIOMetadata that is the configuration's household: its main user (marked
  * administrator) and each user added under it. A user whose sign-in needs a
@@ -523,6 +542,7 @@ module.exports = {
   quickConnectStatus,
   quickConnectAuthenticate,
   currentUser,
+  sameServerAs,
   listServerUsers,
   signOut,
   displayServer,

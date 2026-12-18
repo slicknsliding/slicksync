@@ -63,10 +63,13 @@ module.exports = ({ prisma, decrypt, buildConfigExportPayload }) => {
   // GET /bundle?token= - the one-time kit read. Public path, token-gated.
   router.get('/bundle', async (req, res) => {
     try {
-      const offer = consumeOffer(String(req.query.token || ''))
-      if (!offer) return res.status(404).json({ error: 'No such offer - codes are single-use and expire after 15 minutes. Generate a fresh one.' })
+      const token = String(req.query.token || '')
       const vaultAccess = require('../utils/vaultAccess')
-      if (!vaultAccess.takeMoveSlot(offer.accountId)) return res.status(429).json({ error: vaultAccess.MOVE_LIMIT_MESSAGE })
+      // Asked before the code is used up: one turned away by the limit still works later.
+      if (offers.has(token) && !vaultAccess.moveSlotFree(offers.get(token).accountId)) return res.status(429).json({ error: vaultAccess.MOVE_LIMIT_MESSAGE })
+      const offer = consumeOffer(token)
+      if (!offer) return res.status(404).json({ error: 'No such offer - codes are single-use and expire after 15 minutes. Generate a fresh one.' })
+      vaultAccess.takeMoveSlot(offer.accountId)
       const { buildKit } = require('../utils/disasterRecoveryKit')
       let kit
       try {

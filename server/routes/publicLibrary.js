@@ -1015,7 +1015,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     USER_NOT_FOUND: 'Your account is not registered with SlickSync. Please contact an administrator to be added to a SlickSync group first.',
     USER_NOT_ACTIVE: 'Your account has been disabled. Please contact an administrator to reactivate your account.',
     USER_NOT_IN_GROUP: 'Your account is not part of any SlickSync group. Please contact an administrator to be added to a group first.',
-    USER_AT_OTHER_ADDRESS: 'You joined SlickSync with a different address for this server. Sign in with that address.',
+    USER_AT_OTHER_ADDRESS: 'SlickSync has you at a different address for this server. Sign in with the address you used last time.',
   };
 
   router.post('/authenticate-jellyfin', async (req, res) => {

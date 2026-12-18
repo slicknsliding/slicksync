@@ -158,22 +158,25 @@ async function provenServerMatch(prisma, probe, login) {
   const aliases = asked.filter((url) => accepts.get(url))
 
   // Someone who joined by invitation at the server's other address (the LAN
-  // one at home, its domain outside). Theirs is not asked; an address the
-  // household entered is, about both sign-ins: when the same server says the
-  // stored one and this one are the same user, it is the same person.
-  const invited = other.filter((r) => r.jellyfinUserId === login.userId && r.jellyfinToken && !mayAsk(r)).slice(0, 5)
+  // one at home, its domain outside). Theirs is never shown this sign-in. An
+  // address the household entered is asked about both: when the same server
+  // says the stored one and this one are the same user, it is the same person.
+  const { decrypt } = require('./encryption')
+  const invited = other.filter((r) => r.jellyfinUserId === login.userId && r.jellyfinToken && !mayAsk(r)).slice(0, 5).map((r) => {
+    let token = null
+    try { token = decrypt(r.jellyfinToken, { appAccountId: r.accountId || 'default' }) } catch { /* a sign-in that cannot be read proves nothing */ }
+    return { url: r.jellyfinServerUrl, token, kind: r.jellyfinServerKind }
+  }).filter((r) => r.token)
   if (invited.length) {
     const vouchers = [...entered].slice(0, 10)
     const knows = await Promise.all(vouchers.map(async (url) => url === probe.serverUrl || (accepts.has(url) ? accepts.get(url) : isTheirs(url, login.token))))
     const voucher = vouchers.find((_, i) => knows[i])
-    if (voucher) {
-      const { decrypt } = require('./encryption')
-      await Promise.all(invited.map(async (r) => {
-        let token = null
-        try { token = decrypt(r.jellyfinToken, { appAccountId: r.accountId || 'default' }) } catch { return }
-        if (token && await isTheirs(voucher, token)) aliases.push(r.jellyfinServerUrl)
-      }))
-    }
+    const same = await Promise.all(invited.map((r) => !!voucher && isTheirs(voucher, r.token)))
+    // Nobody to vouch (everyone here joined by invitation, say): the server
+    // itself shows it. Only a Jellyfin keeps a person's settings.
+    const open = hasHousehold(probe.kind) ? [] : invited.filter((r, i) => !same[i] && !hasHousehold(r.kind))
+    const shown = open.length ? await jfAuth.sameServerAs({ url: probe.serverUrl, token: login.token, userId: login.userId }, open) : []
+    aliases.push(...invited.filter((_, i) => same[i]).map((r) => r.url), ...open.filter((_, i) => shown[i]).map((r) => r.url))
   }
   return serverMatch(probe, login, aliases)
 }
