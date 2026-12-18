@@ -1,5 +1,29 @@
 [
   {
+    "version": "1.116.0",
+    "date": "2026-12-18",
+    "title": "1.116.0 - Keep my apps in step, an easier install, and Vault History for every time a key leaves",
+    "features": [
+      "Keep my apps in step: one page for when syncing your apps is all you want. Sign in to two or more of Stremio, Nuvio, Jellyfin, AIOStreams and AIOMetadata and press Start. From then on, what someone finishes or stops part-way on one app shows up on their others.",
+      "Each row on that page is one person, with their profiles matched by name. Tap an app on a row to pick a different profile or leave it out. A profile with a PIN asks for it once, what moved last shows for each person, and the page says when a sign-in needs you.",
+      "A new SlickSync asks one question when it first opens: keep your apps in step, or run a household. The first has a short menu, with everything else under More. Switch any time in Settings → What SlickSync is for. If you already have people here nothing changes and you aren’t asked; find the page with the search (Ctrl+K).",
+      "The welcome tour waits in its button beside the bell instead of opening by itself.",
+      "Installing: a private install makes its own secrets on first start. When the data folder can’t be written to, the log shows the one command that fixes it and SlickSync carries on by itself afterwards. The public image without a database says which image to use instead, and the example password from the install steps is refused.",
+      "Jellyfin sign-in works at any address of the server. Someone who joined at one address, such as the one at home, can sign in at another, such as your domain.",
+      "Vault: History lists a key being saved in a recovery kit, sent to a new server with a move code, or checked at another address, and covers the AI Services key in Settings. With Vault notifications on, a saved kit or a used move code reaches your bell and push. Three recovery kits and three move codes an hour.",
+      "Security: changing the password, or turning 2FA on or off, signs out every other browser and keeps the one you used (updating signs nobody out). Installs with no login refuse changes sent by another website. Deleting an account also removes the sign-ins of people in Recently deleted. Replies from other servers are read with a size limit and a time limit. Without a reverse proxy, the Vault’s History and the sign-in limits see each visitor’s own address."
+    ],
+    "bugFixes": [
+      "A Jellyfin address that redirects (http to https, or on to a path) signs in instead of saying the password is wrong.",
+      "Videos kept on an addon’s own address play and seek through the proxy.",
+      "Move to a New Server works when the old SlickSync has a login.",
+      "A second Nuvio profile with its own person starts Keep in step on that profile, not on the account’s first one.",
+      "Vault tabs no longer show “Nothing in … yet” when you switch between them quickly.",
+      "A household switched off and on again in the Superadmin panel gets its scheduled syncs back right away.",
+      "A poster that never finishes loading no longer holds up everyone’s monthly collage."
+    ]
+  },
+  {
     "version": "1.115.1",
     "date": "2026-12-17",
     "title": "1.115.1 - Already finished, Remove from Activity in every app, a person’s own new-episode alerts, and merges that keep every sign-in",
