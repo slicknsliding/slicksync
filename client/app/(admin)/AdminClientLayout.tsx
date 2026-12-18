@@ -29,6 +29,7 @@ const CommandPalette = dynamic(
 import { LiveEventsBridge } from "@/components/ui/LiveEventsBridge";
 import { useIsTV } from "@/lib/hooks/useIsTV";
 import { OnboardingWizard } from "@/components/onboarding/OnboardingWizard";
+import { PurposeQuestion } from "@/components/in-step/PurposeQuestion";
 import { setOnboardingAccountScope } from "@/lib/onboardingStorage";
 import { api } from "@/lib/api";
 import type { DragStartEvent, DragEndEvent, CollisionDetection } from "@dnd-kit/core";
@@ -198,6 +199,7 @@ export default function AdminClientLayout({
         <LiveEventsBridge />
         {!isTV && onboardingScopeReady && <OnboardingWizard />}
         <ArrangeProvider>
+        {!isTV && <PurposeQuestion />}
         {/* No keyboard on a D-pad-only TV interface - a floating Ctrl+K
             hint/shortcut makes no sense there. Inside the arrangement so the
             palette follows Page design (v2). */}

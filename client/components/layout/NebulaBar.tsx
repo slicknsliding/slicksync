@@ -154,6 +154,7 @@ function useTuckOnScroll(barRef: React.RefObject<HTMLDivElement | null>, on: boo
 export function NebulaBar({
   sections,
   more = [],
+  words = false,
   look = { rows: 2, logo: 'large', align: 'center' },
   homeHref,
   menu,
@@ -162,11 +163,14 @@ export function NebulaBar({
   sections: NebulaNavSection[];
   /** Pages hidden from the bar, reached from a More pill at its end. */
   more?: MenuItem[];
+  /** Names without icons (the short menu: all of it fits on a phone). */
+  words?: boolean;
   /** How the bar is laid out (Themes → Layout → Arrange the menu). */
   look?: NebulaBarLook;
   homeHref: string;
   menu: { isOpen: boolean; onOpen: () => void; onClose: () => void };
-  account: ReactNode;
+  /** The account button; none while its menu is under More (the short menu). */
+  account: ReactNode | null;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -322,7 +326,7 @@ export function NebulaBar({
         aria-current={isActiveLink ? 'page' : undefined}
         className={`${isTV ? 'nav-item-hover-pill flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full whitespace-nowrap' : `nav-item-hover-pill flex items-center gap-1.5 text-sm font-semibold ${inline ? 'px-3' : 'px-4'} py-2 rounded-full whitespace-nowrap`} ${isActiveLink ? 'nebula-link-on' : 'text-muted'}`}
       >
-        <Icon className={isTV ? 'w-3.5 h-3.5 shrink-0' : 'w-4 h-4 shrink-0'} />
+        {!words && <Icon className={isTV ? 'w-3.5 h-3.5 shrink-0' : 'w-4 h-4 shrink-0'} />}
         {link.label}
       </Link>
     );
@@ -357,7 +361,7 @@ export function NebulaBar({
     );
   };
   const moreMenu = moreItems.length > 0
-    ? <NavMoreMenu key={`more-${pathname}`} items={moreItems} isActive={isActive} onNavigate={closeMobileNav} tight={inline} />
+    ? <NavMoreMenu key={`more-${pathname}`} items={moreItems} isActive={isActive} onNavigate={closeMobileNav} tight={inline} words={words} />
     : null;
 
   return (
@@ -372,7 +376,7 @@ export function NebulaBar({
           on short pages, but that traded away the "always there" behavior
           this is for - reverted. dropdownPosition="up" (the default) is
           correct since this sits at the BOTTOM of the screen. */}
-      {placement === 'float' && (
+      {placement === 'float' && account && (
       <div data-account-float className={`fixed bottom-4 left-4 md:bottom-6 md:left-6 z-40 flex flex-col items-start gap-2 transition-[opacity,transform] duration-200 ${floatAway ? 'opacity-0 translate-y-3 pointer-events-none' : ''}`}>
         {/* A bar pinned to the bottom of the screen (Library's Select bar) sets
             data-bottom-bar on the body; the picture steps aside while it's up. */}
@@ -525,7 +529,7 @@ export function NebulaBar({
           {/* Account in the bar: the right end of this row, mirroring the
               hamburger at the left. data-nebula-end lets TopbarActions dock
               its cluster just left of it. */}
-          {placement === 'bar' && (
+          {placement === 'bar' && account && (
             <div data-nebula-end className="absolute right-0 flex items-center">
               {account}
             </div>

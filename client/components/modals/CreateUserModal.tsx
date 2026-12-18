@@ -6,7 +6,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Dialog, DialogPanel } from '@headlessui/react';
 import { Button, SlickSyncLogo, PasswordToggleButton } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
-import { api } from '@/lib/api';
+import { api, type InStepApp } from '@/lib/api';
+import { APPS } from '@/lib/appNames';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { usePageDesign } from '@/lib/arrange';
 import { useIsMobile } from '@/lib/hooks/useIsMobile';
@@ -36,6 +37,8 @@ export function CreateUserModal({
   userName,
   onReconnectSuccess,
   providerType,
+  app,
+  onAdded,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -45,6 +48,10 @@ export function CreateUserModal({
   onReconnectSuccess?: () => void;
   /** The provider of the user being reconnected; a Jellyfin login reconnects through its own sign-in. */
   providerType?: string;
+  /** Sign in to this app, with nothing else to choose (Keep my apps in step). */
+  app?: InStepApp;
+  /** What happens once they're added, instead of opening their page. */
+  onAdded?: () => void;
 }) {
   const isReconnect = mode === 'reconnect';
   const isJellyfinReconnect = isReconnect && providerType === 'jellyfin';
@@ -54,13 +61,15 @@ export function CreateUserModal({
   // v2 (Themes → Page design): the app as four tiles, then the sign-in ways as
   // whole tiles. Adding a person only; signing in again keeps its own look.
   const { design } = usePageDesign();
-  const v2 = design === 'v2' && !isTV && !isReconnect;
+  const v2 = (design === 'v2' || !!app) && !isTV && !isReconnect;
+  const whose = app ? 'your' : 'their';
   const isNarrow = useIsMobile(640);
   // AIOStreams and AIOMetadata sign in through the same server flow as Jellyfin;
   // the tile only says which one was picked.
   const [aioPicked, setAioPicked] = useState(false);
   const [step, setStep] = useState<'tabs' | 'oauth' | 'success' | 'nuvio-oauth'>('tabs');
-  const [provider, setProvider] = useState<'stremio' | 'nuvio' | 'jellyfin'>('stremio');
+  const [picked, setProvider] = useState<'stremio' | 'nuvio' | 'jellyfin'>('stremio');
+  const provider = !app ? picked : app === 'stremio' || app === 'nuvio' ? app : 'jellyfin';
   // Jellyfin: the name the person gets here (their server name if left
   // empty), and the server last used, so a household can be added one
   // person after another without retyping the address.
@@ -175,7 +184,9 @@ export function CreateUserModal({
     setStep('success');
     setTimeout(() => {
       onClose();
-      if (created?.id) {
+      if (onAdded) {
+        onAdded();
+      } else if (created?.id) {
         window.location.href = `/users/${created.id}`;
       } else {
         window.location.reload();
@@ -520,6 +531,10 @@ export function CreateUserModal({
       ...credentials,
       ...(jellyfinDisplayName.trim() ? { username: jellyfinDisplayName.trim() } : {}),
     });
+    if (onAdded) {
+      finishAdding(created);
+      return;
+    }
     toast.success(`${created?.username || 'User'} added`);
     setJellyfinAdded((list) => [...list, { id: (created as any)?.id, username: (created as any)?.username, household: created?.household || [] }]);
     setJellyfinDisplayName('');
@@ -586,7 +601,14 @@ export function CreateUserModal({
                       exit={{ opacity: 0, x: 20 }}
                       transition={{ duration: 0.2 }}
                     >
-                      {v2 && (
+                      {app && (
+                        <div className="flex items-center gap-3 mb-4 pr-8">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={APPS[app].logo} alt="" className="w-9 h-9 rounded-[10px] object-contain" />
+                          <h2 className="text-xl font-bold" style={{ color: 'var(--color-text)' }}>Sign in to {APPS[app].name}</h2>
+                        </div>
+                      )}
+                      {v2 && !app && (
                         <AddPersonHead step2={provider === 'stremio' ? authMethod !== 'oauth' : provider === 'nuvio' ? nuvioAuthMethod === 'credentials' : !!jellyfinServer} />
                       )}
                       {!v2 && <div className="text-center mb-6">
@@ -640,7 +662,7 @@ export function CreateUserModal({
                           a page-recolouring browser extension (Dark Reader and the
                           like) freezes inline backgrounds it has already rewritten,
                           which left every tab clicked lit up at once in Firefox. */}
-                      {v2 && (
+                      {v2 && !app && (
                         <AppTiles
                           value={provider === 'jellyfin' && aioPicked ? 'aiostreams' : provider}
                           onPick={(a: AddPersonApp) => {
@@ -649,7 +671,7 @@ export function CreateUserModal({
                           }}
                         />
                       )}
-                      {v2 && <SignInQuestion app={provider === 'jellyfin' && aioPicked ? 'aiostreams' : provider} />}
+                      {v2 && !app && <SignInQuestion app={provider === 'jellyfin' && aioPicked ? 'aiostreams' : provider} />}
                       {!isReconnect && !v2 && (
                         <div className="flex gap-2 mb-5 p-1 rounded-xl" style={{ background: 'var(--color-subtle)' }}>
                           <button
@@ -682,7 +704,7 @@ export function CreateUserModal({
 
                       {(provider === 'jellyfin' || isJellyfinReconnect) && (
                         <div className="space-y-4">
-                          {!isJellyfinReconnect && (
+                          {!isJellyfinReconnect && !app && (
                             <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
                               For anyone who watches through a Jellyfin app - a Jellyfin server, or the media server AIOStreams and AIOMetadata run for Infuse, Swiftfin, Findroid and their own apps.
                             </p>
@@ -708,7 +730,7 @@ export function CreateUserModal({
                               </div>
                             );
                           })()}
-                          {!isJellyfinReconnect && jellyfinServer && (
+                          {!isJellyfinReconnect && !app && jellyfinServer && (
                             <div>
                               <label className="block text-sm font-medium mb-2" style={{ color: 'var(--color-text)' }}>
                                 Name in SlickSync
@@ -727,7 +749,7 @@ export function CreateUserModal({
                             key={jellyfinFormKey}
                             api={jellyfinApi}
                             onSubmit={handleJellyfinSubmit}
-                            submitLabel={isJellyfinReconnect ? 'Reconnect' : 'Add user'}
+                            submitLabel={isJellyfinReconnect ? 'Reconnect' : app ? 'Sign in' : 'Add user'}
                             initialServerUrl={jellyfinServer?.serverUrl || ''}
                             onServerChange={(info) => { if (info) setJellyfinServer(info); }}
                             compact
@@ -758,7 +780,7 @@ export function CreateUserModal({
                           <MethodTile
                             icon={<LinkIcon className="w-[18px] h-[18px]" />}
                             title="Approve in Stremio"
-                            line="Link their account securely. No password shared."
+                            line={`Link ${whose} account securely. No password shared.`}
                             easiest
                             onClick={() => {
                               setAuthMethod('oauth');
@@ -769,7 +791,7 @@ export function CreateUserModal({
                           <MethodTile
                             icon={<UserIcon className="w-[18px] h-[18px]" />}
                             title="Email and password"
-                            line="Type their Stremio sign-in here"
+                            line={`Type ${whose} Stremio sign-in here`}
                             selected={authMethod === 'credentials'}
                             onClick={() => setAuthMethod('credentials')}
                           />
@@ -888,7 +910,7 @@ export function CreateUserModal({
                       {authMethod !== 'oauth' && (
                         <div className="mt-6 p-4 rounded-xl" style={{ background: 'var(--color-subtle)' }}>
                           <div className="space-y-4">
-                            {!isReconnect && (
+                            {!isReconnect && !app && (
                               <div>
                                 <label className="block text-sm font-medium mb-2" style={{ color: 'var(--color-text-muted)' }}>
                                   Name in SlickSync
@@ -953,7 +975,7 @@ export function CreateUserModal({
                                   <FieldNeed need={need} at="password" />
                                 </div>
 
-                                {!isReconnect && (
+                                {!isReconnect && !app && (
                                   <div className="flex items-center gap-2">
                                     <input
                                       id="register-new"
@@ -1017,7 +1039,7 @@ export function CreateUserModal({
                               onClick={handleSubmit}
                               isLoading={isSubmitting}
                             >
-                              {isReconnect ? 'Reconnect' : 'Add User'}
+                              {isReconnect ? 'Reconnect' : app ? 'Sign in' : 'Add User'}
                             </Button>
                           </div>
                         </div>
@@ -1042,7 +1064,7 @@ export function CreateUserModal({
                             <MethodTile
                               icon={<UserIcon className="w-[18px] h-[18px]" />}
                               title="Email and password"
-                              line="Type their Nuvio sign-in here"
+                              line={`Type ${whose} Nuvio sign-in here`}
                               selected={nuvioAuthMethod === 'credentials'}
                               onClick={() => setNuvioAuthMethod('credentials')}
                             />
@@ -1091,7 +1113,7 @@ export function CreateUserModal({
                         {nuvioAuthMethod === 'credentials' && (
                           <div className="mt-6 p-4 rounded-xl" style={{ background: 'var(--color-subtle)' }}>
                             <div className="space-y-4">
-                              {!isNuvioReconnect && (
+                              {!isNuvioReconnect && !app && (
                               <div>
                                 <label className="block text-sm font-medium mb-2" style={{ color: 'var(--color-text-muted)' }}>
                                   Name in SlickSync
@@ -1150,7 +1172,7 @@ export function CreateUserModal({
                                 Cancel
                               </button>
                               <Button variant="primary" className="flex-1" onClick={isNuvioReconnect ? handleNuvioReconnect : handleNuvioSubmit} isLoading={isSubmitting}>
-                                {isNuvioReconnect ? 'Reconnect' : 'Add User'}
+                                {isNuvioReconnect ? 'Reconnect' : app ? 'Sign in' : 'Add User'}
                               </Button>
                             </div>
                           </div>
@@ -1246,7 +1268,7 @@ export function CreateUserModal({
                         <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
                           {oauthStatus === 'connecting' && 'Opening Stremio...'}
                           {oauthStatus === 'waiting' && 'Complete the authorization in the Stremio tab'}
-                          {oauthStatus === 'completed' && (isReconnect ? 'Stremio account reconnected successfully' : 'Adding them to SlickSync...')}
+                          {oauthStatus === 'completed' && (isReconnect ? 'Stremio account reconnected successfully' : app ? 'One moment...' : 'Adding them to SlickSync...')}
                           {oauthStatus === 'error' && (oauthError || 'Please try again')}
                         </p>
                       </motion.div>
@@ -1350,7 +1372,7 @@ export function CreateUserModal({
                         <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
                           {nuvioOauthStatus === 'connecting' && 'Starting Nuvio login...'}
                           {nuvioOauthStatus === 'waiting' && 'Open the link below and approve this login on your device'}
-                          {nuvioOauthStatus === 'completed' && 'Adding them to SlickSync...'}
+                          {nuvioOauthStatus === 'completed' && (app ? 'One moment...' : 'Adding them to SlickSync...')}
                           {nuvioOauthStatus === 'error' && (nuvioOauthError || 'Please try again')}
                         </p>
                       </div>
@@ -1444,11 +1466,11 @@ export function CreateUserModal({
                         </motion.div>
                       </motion.div>
                       <h3 className="text-2xl font-bold mb-2" style={{ color: 'var(--color-text)' }}>
-                        User Created!
+                        {app ? 'Signed in' : 'User Created!'}
                       </h3>
-                      <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
+                      {!app && <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
                         {username} has been added successfully
-                      </p>
+                      </p>}
                     </motion.div>
                   )}
                 </AnimatePresence>

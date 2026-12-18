@@ -1,99 +1,107 @@
-# Docker
+# Full install guide
 
-How the image is built and what runs inside it. For installing and updating,
-follow the [README](./README.md#-installation) — this describes the machinery
-behind it.
+The [README](./README.md#install) has the short version. This page has the rest.
 
-## One image, two processes
+- [Good to know](#good-to-know)
+- [Settings](#settings)
+- [Running it for other people](#running-it-for-other-people)
+- [Installed with git clone](#installed-with-git-clone)
+- [When something goes wrong](#when-something-goes-wrong)
+- [What is in the image](#what-is-in-the-image)
 
-Frontend and backend are built into a single image and started together by
-`scripts/start.sh`, which is PID 1 in the container.
+## Good to know
 
-```
-container
-├── Next.js frontend   :3000   ← the only port you need to expose
-└── Express backend    :4000   ← internal; the frontend proxies /api to it
-```
+- **Always set a username and password.** Without both, there is no sign-in page and anyone who can reach SlickSync can manage it. Leave them out only behind a login page of your own (Authelia, Authentik, Cloudflare Access).
+- **Keep the data.** Everything is in the `slicksync_data` volume: the database, the key your logins are locked with, backups and pictures. Updating never touches it; `docker compose down -v` deletes it.
+- **Open it once from the address your devices use.** SlickSync learns it from that, and puts it in the rows and links it makes. Or set `PUBLIC_APP_URL`.
+- **A folder instead of the volume?** Make it writable first: `sudo chown -R 1001:1001 ./data`, then use `./data:/app/data`.
+- **Behind a login page of your own?** Let `/trax/`, `/stream/` and `/api/users/public-stats/` past it. Apps and shared links can't sign in there.
+- The images are also on Docker Hub, as `slicknsliding/slicksync`. `:beta` is for trying what isn't released yet.
 
-Both ports are declared, but only `3000` is worth publishing. Put a reverse
-proxy in front of it for TLS; SlickSync does not terminate TLS itself.
+## Settings
 
-The sample compose files open `3000` to the machine itself only, which is
-what a reverse proxy on it needs. `SLICKSYNC_BIND=0.0.0.0` in `.env` opens it
-on every network the machine is on.
+They all go in `.env`, and every one of them is optional. [env.example](./env.example) lists them all; these are the ones people change:
 
-Override with `FRONTEND_PORT` and `BACKEND_PORT` if either collides.
-
-## Build stages
-
-The Dockerfile is multi-stage, and the last stage deliberately does not
-inherit the build's dependency tree.
-
-| Stage | What it does |
+| Setting | What it does |
 |---|---|
-| `base` | Bun on Alpine, plus openssl and curl |
-| `deps` | Installs everything, including what is only needed to build |
-| `prod-deps` | Installs runtime dependencies only |
-| `builder` | Generates the Prisma client and builds the frontend |
-| `production` | Copies the runtime tree from `prod-deps`, the built app and the generated Prisma client from `builder` |
+| `PUBLIC_APP_URL` | The address devices reach it on, if you never open it from there yourself |
+| `ACCOUNT_TIMEZONE` | Your timezone, like `Europe/London` (also in Settings) |
+| `TRUST_CLOUDFLARE` | `true` only behind Cloudflare's proxy (orange cloud), so limits see real visitors |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI` | Sign in with SSO (all four) |
+| `AIOSTREAMS_URL`, `AIOSTREAMS_AUTH_USERNAME`, `AIOSTREAMS_AUTH_PASSWORD` | Your AIOStreams, for live Now Playing through its proxy |
+| `LUMIERE_DB_URL` | A [LumiereDB](https://github.com/cedya77/aiometadata/blob/dev/docs/lumiere-db.md) to use |
+| `SIMKL_CLIENT_ID` | Lets people connect SIMKL |
+| `NUVIO_SUPABASE_URL`, `NUVIO_SUPABASE_ANON_KEY` | Another Nuvio server |
 
-That split is why the published image does not carry ESLint, nodemon or the
-rest of the build tooling. Note that `prisma` itself is a runtime dependency,
-not a build one: the start script applies the schema on every boot, so an
-image without it would reach for the network at startup.
+After a change, run `docker compose up -d slicksync`.
 
-## Instance types
+## Running it for other people
 
-`INSTANCE` is a build argument, and the two published images differ by it.
+There are two kinds of install:
 
-| | `:private` | `:public` |
+| | Private | Public |
 |---|---|---|
-| Database | SQLite in `/app/data` | PostgreSQL, separate container |
-| Accounts | one instance, no signup | self-registered, isolated per account |
-| Schema applied by | `prisma db push` on boot | `migrate deploy`, then a guarded push |
+| For | One household | Many separate groups |
+| Accounts | One, yours | Anyone can register; each is kept apart |
+| Database | SQLite, built in | PostgreSQL, in its own container |
+| Image | `:private` | `:public` |
 
-`:beta` is the private image built from the beta branch. Use it only to test
-something that has not shipped.
-
-## Compose files
-
-```
-docker-compose.private.yml   # SQLite, single household
-docker-compose.public.yml    # PostgreSQL, multi-tenant
-docker-compose.beta.yml      # private, beta channel
-```
-
-Each reads `.env` (copy `env.example`) and refuses to start if a required
-secret is missing, rather than falling back to a value everyone else also has.
-
-## The data volume
-
-Every one of those files mounts a volume at `/app/data`. That directory holds
-the SQLite database on private instances, and on every instance it holds the
-generated encryption key, Vault backups, avatars and the poster cache.
-
-It has to outlive the container. `docker compose pull && docker compose up -d`
-replaces the container, and without the volume it takes the encryption key
-with it — which would leave every stored provider credential unreadable.
-
-## Looking inside
+The README installs the private one. For the public one:
 
 ```bash
-docker compose -f docker-compose.private.yml logs -f
-docker exec -it slicksync sh
-docker exec slicksync sh -c 'echo $APP_VERSION'
+git clone https://github.com/slicknsliding/slicksync.git
+cd slicksync
+cp env.example .env
 ```
 
-The image declares a healthcheck against the frontend, so `docker ps` reports
-health without you polling anything.
+Fill in `JWT_SECRET` and `ENCRYPTION_KEY` (make each with `openssl rand -base64 32`) and `POSTGRES_PASSWORD` in `.env`, then:
 
-## Environment
+```bash
+docker compose -f docker-compose.public.yml up -d
+```
 
-Everything configurable is documented in `env.example`, which is the
-authoritative list. Only `JWT_SECRET` is always required; in public mode
-`ENCRYPTION_KEY` and `POSTGRES_PASSWORD` are as well. On a private instance an
-encryption key generates itself on first boot and is kept in the data volume
-(`data/server_secret.key`). Vault secrets and the nightly Vault backup are
-locked with it, so keep a copy somewhere else: a database snapshot taken with
-an encryption passphrase set carries it, and `scripts/restore-data-snapshot.js`
-puts it back.
+It opens port 3000 to that machine only, for your reverse proxy. `SLICKSYNC_BIND=0.0.0.0` in `.env` opens it to every network the machine is on.
+
+`/register` gives each account a UUID to sign in with. Save it, there is no recovery. Set `SUPERADMIN_PASSWORD` to manage accounts at `/superadmin`.
+
+## Installed with git clone
+
+Older installs use `docker-compose.private.yml` from this repository. That keeps working. To update:
+
+```bash
+docker compose -f docker-compose.private.yml pull
+docker compose -f docker-compose.private.yml up -d
+```
+
+Its port is open to that machine only; `SLICKSYNC_BIND=0.0.0.0` in `.env` opens it to your network.
+
+> [!WARNING]
+> **Installed before 1.88.0?** The compose file had no volume then. Move your data first: see the [1.88.0 notes](https://github.com/slicknsliding/slicksync/releases/tag/v1.88.0).
+
+## When something goes wrong
+
+```bash
+docker compose logs slicksync
+```
+
+- **The page doesn't open through Traefik:** SlickSync has to be on a network Traefik is on, and `websecure` and `letsencrypt` have to be the names your Traefik uses.
+- **Database errors on the first start:** `/app/data` has to be writable by `1001:1001`.
+- **Decryption errors after an update:** `data/server_secret.key` was lost or changed. Put it back from a backup.
+- **"Credentials may be invalid", but history still updates:** run `docker compose exec -e DATABASE_URL=file:///app/data/sqlite.db slicksync node scripts/consolidate-encryption-keys.js`, and again with `--apply --sync-keyfile` to fix it.
+- **SlickTrax rows are missing on a device:** open SlickSync from the address your devices use, and let `/trax/` past any login page.
+- **A server at home won't sign in on slicksync.vip:** a shared install can't reach private addresses. Use a public address, or host SlickSync yourself.
+- **Jellyfin collections aren't renamed or have no cover:** that needs an administrator's sign-in.
+
+## What is in the image
+
+One container runs the website on port 3000 and the server behind it on port 4000. Only port 3000 needs to be reachable. `FRONTEND_PORT` and `BACKEND_PORT` change them. SlickSync doesn't do HTTPS itself; your reverse proxy does.
+
+The image checks its own health, so `docker ps` shows whether it is up. The database is brought up to date on every start.
+
+On a private install the encryption key makes itself on the first start and is kept at `data/server_secret.key`. Keep a copy somewhere else: the Vault's nightly backup is locked with it. A database snapshot taken with a passphrase carries it, and `scripts/restore-data-snapshot.js` puts it back.
+
+To build it yourself, `INSTANCE=private` or `INSTANCE=public` picks the kind:
+
+```bash
+docker build --build-arg INSTANCE=private -t slicksync .
+```

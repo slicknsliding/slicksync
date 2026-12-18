@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before asking, the in-app **/guides** pages and the README's Troubleshooting section answer most setup questions.
+        Before asking, the in-app **/guides** pages and the [full install guide](https://github.com/slicknsliding/slicksync/blob/main/DOCKER.md#when-something-goes-wrong) answer most setup questions.
         Please remove passwords, API keys and private addresses from anything you paste.
   - type: textarea
     id: question

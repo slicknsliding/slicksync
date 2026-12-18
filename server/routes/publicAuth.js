@@ -27,7 +27,9 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
   // What a failed request tells the caller. The real error stays in the server
   // log: a database or driver error carries query text and addresses, and
   // these routes answer people who may not be signed in yet.
-  const GENERIC_FAILURE = 'Something went wrong - please try again';
+  // What README.md prints in its .env example: never a password to sign in with.
+const EXAMPLE_PASSWORD = 'pick-a-password';
+const GENERIC_FAILURE = 'Something went wrong - please try again';
 
   // Shared function to reset account data
   // One reset for import and Reset alike - this used to be its own copy and
@@ -424,6 +426,10 @@ module.exports = ({ prisma, getAccountId, INSTANCE_TYPE, PRIVATE_AUTH_ENABLED, P
       const passwordOk = safeEqual(trimmedPassword, PRIVATE_AUTH_PASSWORD);
       if (!usernameOk || !passwordOk) {
         return res.status(401).json({ message: 'Invalid credentials' });
+      }
+      // The README's example password, left as it was printed.
+      if (trimmedPassword === EXAMPLE_PASSWORD) {
+        return res.status(403).json({ message: 'Put your own password in .env, then run docker compose up -d again.' });
       }
 
       // Use DEFAULT_ACCOUNT_ID for private instances

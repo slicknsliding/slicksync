@@ -10,19 +10,21 @@ import { createPortal } from 'react-dom';
 import { EllipsisHorizontalIcon } from '@heroicons/react/24/outline';
 import type { MenuItem } from '@/lib/adminMenu';
 
-export function NavMoreMenu({ items, isActive, onNavigate, compact, tight }: {
+export function NavMoreMenu({ items, isActive, onNavigate, compact, tight, words }: {
   items: MenuItem[];
   isActive: (href: string) => boolean;
   onNavigate?: () => void;
   compact?: boolean;
   /** The one-row bar's narrower pills. */
   tight?: boolean;
+  /** Without the icon, beside pills that have none. */
+  words?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const anyActive = items.some((i) => isActive(i.href));
+  const anyActive = items.some((i) => !i.onSelect && isActive(i.href));
 
   useLayoutEffect(() => {
     if (!open || !btnRef.current) return;
@@ -71,13 +73,19 @@ export function NavMoreMenu({ items, isActive, onNavigate, compact, tight }: {
         onClick={() => setOpen((v) => !v)}
         className={`${compact ? 'nav-item-hover-pill flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full whitespace-nowrap' : `nav-item-hover-pill flex items-center gap-1.5 text-sm font-semibold ${tight ? 'px-3' : 'px-4'} py-2 rounded-full whitespace-nowrap`} ${anyActive ? 'nebula-link-on' : 'text-muted'}`}
       >
-        <EllipsisHorizontalIcon className="w-4 h-4 shrink-0" />
+        {!words && <EllipsisHorizontalIcon className="w-4 h-4 shrink-0" />}
         More
       </button>
       {open && pos && createPortal(
-        <div ref={menuRef} role="menu" className="arrange-menu" style={{ position: 'fixed', top: pos.top, left: pos.left, right: 'auto', width: 220, zIndex: 60 }}>
+        <div ref={menuRef} role="menu" className="arrange-menu" style={{ position: 'fixed', top: pos.top, left: pos.left, right: 'auto', width: 220, zIndex: 60, maxHeight: `calc(100dvh - ${pos.top + 12}px)`, overflowY: 'auto' }}>
           {items.map((i) => {
             const Icon = i.icon;
+            if (i.onSelect) return (
+              <button key={i.label} type="button" role="menuitem" className="arrange-menu-item" onClick={() => { setOpen(false); i.onSelect?.(); }}>
+                <Icon className="w-4 h-4" />
+                {i.label}
+              </button>
+            );
             return (
               <Link
                 key={i.href}

@@ -136,7 +136,7 @@ export function useAccountPlacement(): AccountPlacement {
 const NEBULA_ELIGIBLE_PATHS = [
   '/', '/activity', '/users', '/groups', '/addons',
   '/discover', '/catalogs', '/metrics', '/vault', '/invitations', '/tasks', '/settings', '/themes', '/changelog',
-  '/guides',
+  '/guides', '/in-step',
 ];
 
 // Dynamic detail routes (/users/[id], /groups/[id]) - prefix match since

@@ -48,6 +48,9 @@ function detectTV(): boolean {
 // the app is open.
 let known: boolean | null = null;
 
+/** The answer right now, for an effect that can't wait for the hook's second render. */
+export const isTVNow = () => known ?? detectTV();
+
 // Starts false until the effect resolves post-mount - same reasoning as
 // useIsMobile, avoids a hydration mismatch since detection depends on
 // window/navigator that don't exist during SSR. Only for what renders with

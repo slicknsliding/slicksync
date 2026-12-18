@@ -12,6 +12,7 @@ import {
   ShieldCheckIcon,
   EnvelopeIcon,
   RectangleStackIcon,
+  ArrowRightOnRectangleIcon,
 } from '@heroicons/react/24/outline';
 import { TopbarActions } from '@/components/layout/TopbarActions';
 import { PanelSwitcher } from './PanelSwitcher';
@@ -19,8 +20,8 @@ import { api } from '@/lib/api';
 import { useMobileMenu } from '@/app/(admin)/AdminClientLayout';
 import { NebulaBar, type NebulaNavSection } from './NebulaBar';
 import { FxNumber } from '@/components/ui/FxNumber';
-import { useMenuArrangement } from '@/lib/arrange';
-import { arrangeMenu, menuIsArranged } from '@/lib/adminMenu';
+import { IN_STEP_PAGE, useMenuArrangement, usePurpose } from '@/lib/arrange';
+import { IN_STEP_MENU, IN_STEP_MORE, arrangeMenu, menuIsArranged } from '@/lib/adminMenu';
 import { PAGE_HEADER_CSS, useIconifyActions, usePageHeader } from '@/lib/pageHeader';
 
 // Replaces the sidebar for pages rendering Nebula layout mode (see
@@ -100,24 +101,29 @@ export function NebulaTopbar() {
   // hidden pages in More, one row or two, the logo's size and where the bar
   // sits. Without one, the two default rows.
   const { menu: arranged } = useMenuArrangement();
+  const { inStep } = usePurpose();
   const sections = useMemo<NebulaNavSection[]>(() => {
+    if (inStep) return [{ id: 'in-step', items: IN_STEP_MENU }];
     const rows = arranged.rows ?? 2;
     if (!menuIsArranged(arranged) && rows === 2) return NEBULA_NAV_SECTIONS;
     const { shown } = arrangeMenu(arranged);
     if (rows === 1) return [{ id: 'all', items: shown }];
     const half = Math.ceil(shown.length / 2);
     return [{ id: 'first', items: shown.slice(0, half) }, { id: 'second', items: shown.slice(half) }];
-  }, [arranged]);
-  const more = useMemo(() => arrangeMenu(arranged).more, [arranged]);
+  }, [arranged, inStep]);
+  const more = useMemo(() => (inStep
+    ? [...IN_STEP_MORE, { href: '', label: 'Log out', icon: ArrowRightOnRectangleIcon, onSelect: handleLogout }]
+    : arrangeMenu(arranged).more), [arranged, inStep]);
 
   return (
     <NebulaBar
       sections={sections}
       more={more}
+      words={inStep}
       look={{ rows: arranged.rows ?? 2, logo: arranged.logo ?? 'large', align: arranged.align ?? 'center' }}
-      homeHref="/"
+      homeHref={inStep ? IN_STEP_PAGE : '/'}
       menu={menu}
-      account={<PanelSwitcher mode="admin" userInfo={accountInfo} onLogout={handleLogout} variant="compact" align="left" />}
+      account={inStep ? null : <PanelSwitcher mode="admin" userInfo={accountInfo} onLogout={handleLogout} variant="compact" align="left" />}
     />
   );
 }

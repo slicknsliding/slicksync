@@ -18,6 +18,7 @@ import { NotificationSound } from '@/components/settings/NotificationSound';
 import { VaultAlertSwitches } from '@/components/settings/VaultAlertSwitches';
 import { WatchTrackingSettings } from '@/components/settings/WatchTrackingSettings';
 import { openOnboardingWizard } from '@/components/onboarding/OnboardingWizard';
+import { PurposeSelect } from '@/components/in-step/PurposeSelect';
 import { invalidatePersonalFeatures } from '@/lib/hooks/usePersonalFeatures';
 import { api, type PasskeyRow, type PushDevice, type SyncSettings } from '@/lib/api';
 import { toast } from '@/components/ui/Toast';
@@ -105,6 +106,11 @@ export function GeneralV2({ arrange, isPublic, accountInfo, onPickAvatar, nickna
               )}
             />
           )}
+          <V2SetRow
+            title="What SlickSync is for"
+            line="Keep my apps in step has a short menu, with everything else under More. Run a household has the whole menu."
+            control={<PurposeSelect className={V2_SELECT_CLASS} />}
+          />
           <V2SetRow title="Welcome tour" line="Walk through SlickSync again" control={<V2Button onClick={openOnboardingWizard}>Replay</V2Button>} />
         </V2Rows>
       </ArrangeSection>

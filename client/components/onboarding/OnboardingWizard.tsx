@@ -10,7 +10,6 @@ import {
   PlayCircleIcon, RectangleStackIcon, BookOpenIcon,
 } from '@heroicons/react/24/outline';
 import {
-  isOnboardingUnfinished,
   ONBOARDING_OPEN_EVENT as REOPEN_EVENT,
   ONBOARDING_RESUME_EVENT,
   ONBOARDING_VISIBILITY_EVENT,
@@ -52,19 +51,15 @@ const STEPS: Step[] = [
     icon: SparklesIcon,
     label: 'Welcome',
     title: 'Welcome to SlickSync',
-    body: 'One dashboard for your household\'s Stremio and Nuvio accounts - addons, credentials, watch history, and live playback, all kept in sync.',
-    bullets: [
-      'Nuvio is a full second provider here, not an afterthought - both work everywhere.',
-      'Nothing is required beyond adding one account; every integration below is optional.',
-      'This tour takes about a minute, and you can replay it any time from Settings.',
-    ],
+    body: 'Multi-platform sync for Stremio, Nuvio, Jellyfin, AIOStreams and AIOMetadata.',
+    bullets: ['Add one account to start. Everything else is optional.'],
     helpId: 'what-is-slicksync',
   },
   {
     icon: UsersIcon,
     label: 'Accounts',
     title: 'Connect your first account',
-    body: 'Add a Stremio or Nuvio account to manage. Every profile on it syncs, not just the primary one.',
+    body: 'Sign someone in to Stremio, Nuvio, Jellyfin, AIOStreams or AIOMetadata. Every profile on the account comes with it.',
     bullets: [
       'Stremio uses email/password; Nuvio also supports a QR / device-code login.',
       'One person with both a Stremio and a Nuvio account can be merged into a single identity later - with a preview first and a full undo.',
@@ -145,74 +140,6 @@ const STEPS: Step[] = [
     actionLabel: 'Go to Invitations',
   },
   {
-    icon: SparklesIcon,
-    label: 'What\'s new',
-    title: 'What\'s different from the original Syncio fork',
-    // Height capped in vh rather than a fixed rem: this is the longest step
-    // by far, and a fixed cap either wastes space on a tall window or
-    // overflows the modal on a short one.
-    body: (
-      <div className="max-h-[min(22rem,45vh)] overflow-y-auto pr-1 -mr-1">
-        {[
-          {
-            group: 'Providers & Vault',
-            lines: [
-              'Nuvio as a full second provider alongside Stremio, plus optional SIMKL sync (history and ratings, both ways)',
-              'Encrypted credential Vault with real active health-checks, expiry alerts, and cost tracking',
-              'Backup keys with automatic failover, and opt-in key rotation that heals every addon config in one paste',
-            ],
-          },
-          {
-            group: 'Watch tracking & Discover',
-            lines: [
-              'SlickTrax: built-in watchlist, rewatch tracking, and "For You" recommendations - no external service',
-              'The SlickTrax Addon: Continue Watching, Watchlist and Catalogs as live rows inside Stremio and Nuvio themselves',
-              'Live Now Playing, resume-on-another-device links, and true completion tracking',
-              'Taste Profiles, Year in Review, Airing Calendar, and TMDb-powered "More Like This"',
-            ],
-          },
-          {
-            group: 'Catalogs & Nuvio Collections',
-            lines: [
-              'Named catalogs from an MDBList/TMDb URL, with content-rating allowlists and auto-refresh',
-              'Full Nuvio Collections manager - templates, cover art, community covers, drag reorder',
-              'Import your history from Trakt, Netflix, TV Time, Letterboxd, IMDb, Plex/Tautulli, or Movary - no API keys, no VIP',
-            ],
-          },
-          {
-            group: 'Automation & alerts',
-            lines: [
-              'Automation rules that read as plain sentences, with ready-made recipes, watch-event triggers, and webhooks',
-              'Native push + in-app bell, digest mode, and per-user Discord opt-out',
-              'A Trakt-compatible scrobble API so third-party players can write into SlickTrax',
-            ],
-          },
-          {
-            group: 'Personalization & admin',
-            lines: [
-              'Build-your-own themes (colors, fonts, radius) with export/import share codes',
-              'A public shareable stats page, command palette (Ctrl+K), and TV/D-pad mode',
-              'System Health board, backup/restore, Recently Deleted undo, an in-app addon directory, and opt-in 2FA/SSO',
-            ],
-          },
-        ].map(({ group, lines }) => (
-          <div key={group} className="mb-3 last:mb-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--color-primary)' }}>{group}</p>
-            <ul className="text-sm space-y-1.5">
-              {lines.map((line) => (
-                <li key={line} className="flex items-start gap-2">
-                  <CheckIcon className="w-3.5 h-3.5 mt-1 shrink-0" style={{ color: 'var(--color-primary)' }} />
-                  <span className="text-muted">{line}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
-    ),
-    helpId: 'what-is-slicksync',
-  },
-  {
     icon: CommandLineIcon,
     label: 'Finding help',
     title: 'Ctrl+K is how you find everything',
@@ -250,20 +177,9 @@ export function OnboardingWizard() {
   const [isOpen, setIsOpen] = useState(false);
   const [step, setStep] = useState(0);
 
-  useEffect(() => {
-    // isOnboardingUnfinished(), not a raw localStorage read: completion is
-    // stored per account, and reading the bare key here bypassed that
-    // entirely - the tour reopened on every load for an account that had
-    // already finished it, because the unscoped key no longer exists.
-    if (!isOnboardingUnfinished()) return;
-    // Deliberately do NOT auto-reopen when a tour is paused. They clicked
-    // through to a page to actually look at something; popping the modal
-    // back over it the moment they arrive is exactly what makes tours
-    // annoying. The topbar chip offers to resume and lets them pick when.
-    if (getPausedOnboardingStep() !== null) return;
-    setIsOpen(true);
-  }, []);
-
+  // Never opens by itself: the first visit asks one question instead
+  // (components/in-step/PurposeQuestion). The button beside the bell and
+  // Settings open the tour.
   useEffect(() => {
     const reopen = () => {
       // Full restart: clears the completed flag too, so the tour is

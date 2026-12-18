@@ -6,6 +6,7 @@ import { WizardBooksIcon } from '@/components/ui/icons/WizardBooksIcon';
 import { ResumeTourIcon } from '@/components/ui/icons/ResumeTourIcon';
 import { openCommandPalette } from '@/lib/commandPaletteBus';
 import { useIsTV } from '@/lib/hooks/useIsTV';
+import { usePurpose } from '@/lib/arrange';
 import { slideOf, topbarBottom } from '@/lib/topbarTuck';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 import { AnchoredPopup } from '@/components/user/AnchoredPopup';
@@ -82,7 +83,9 @@ export function TopbarActions({
   const [wizardOpen, setWizardOpen] = useState(false);
   // AdminClientLayout leaves the tour out on a TV, so no button there.
   const isTV = useIsTV();
-  const wantFlag = unfinished && !wizardOpen && !isTV;
+  // The tour is about running a household: not offered with the short menu.
+  const { inStep } = usePurpose();
+  const wantFlag = unfinished && !wizardOpen && !isTV && !inStep;
   // The step the tour was left on, for the pop-up's one line.
   const [pausedStep, setPausedStep] = useState<number | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
@@ -264,7 +267,8 @@ export function TopbarActions({
   const stoppedTitle = pausedStep !== null ? ONBOARDING_STEP_TITLES[pausedStep] : undefined;
   const stoppedAt = stoppedTitle
     ? `You stopped at step ${(pausedStep as number) + 1} of ${ONBOARDING_STEP_TITLES.length}: ${stoppedTitle}.`
-    : 'You have not finished the tour yet.';
+    : 'A short walk through what SlickSync does.';
+  const tourName = stoppedTitle ? 'Resume tour' : 'Welcome tour';
 
   // Floating over scrolling content (pinned under the bar, not docked in it)
   // is when the icons would be unreadable against posters and cards - so
@@ -292,8 +296,8 @@ export function TopbarActions({
           ref={flagRef}
           type="button"
           onClick={() => setTourOpen((o) => !o)}
-          data-tip={tourOpen ? undefined : 'Resume tour'}
-          aria-label="Resume tour"
+          data-tip={tourOpen ? undefined : tourName}
+          aria-label={tourName}
           aria-haspopup="dialog"
           aria-expanded={tourOpen}
           className={`relative p-2 transition-colors ${floating ? 'rounded-full' : 'rounded-lg hov-surface'}`}
@@ -348,7 +352,7 @@ export function TopbarActions({
         <AnchoredPopup
           anchorRef={flagRef}
           onClose={() => setTourOpen(false)}
-          title="Pick the tour back up"
+          title={stoppedTitle ? 'Pick the tour back up' : 'Take the welcome tour'}
           width={292}
           align="end"
           caret
@@ -364,7 +368,7 @@ export function TopbarActions({
               className="h-[34px] px-3.5 rounded-[10px] text-[13px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
               style={{ background: 'var(--color-primary)', color: 'var(--color-bg)' }}
             >
-              Resume tour
+              {stoppedTitle ? 'Resume tour' : 'Start'}
             </button>
             <button
               type="button"

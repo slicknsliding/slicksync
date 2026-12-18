@@ -23,11 +23,12 @@ import {
   MagnifyingGlassIcon,
   SwatchIcon,
   RectangleStackIcon,
+  ChevronDownIcon,
 } from '@heroicons/react/24/outline';
 import { PanelSwitcher } from './PanelSwitcher';
 import { api } from '@/lib/api';
-import { useMenuArrangement } from '@/lib/arrange';
-import { arrangeMenu, menuIsArranged } from '@/lib/adminMenu';
+import { IN_STEP_PAGE, useMenuArrangement, usePurpose } from '@/lib/arrange';
+import { IN_STEP_MENU, IN_STEP_MORE, arrangeMenu, menuIsArranged, type MenuItem } from '@/lib/adminMenu';
 
 interface SidebarProps {
   isOpen?: boolean;
@@ -128,9 +129,12 @@ interface NavSectionProps {
   label: string;
   children: React.ReactNode;
   delay?: number;
+  /** Closed until its name is tapped (the short menu's More). */
+  folded?: boolean;
 }
 
-function NavSection({ label, children, delay = 0 }: NavSectionProps) {
+function NavSection({ label, children, delay = 0, folded = false }: NavSectionProps) {
+  const [open, setOpen] = useState(false);
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -142,9 +146,14 @@ function NavSection({ label, children, delay = 0 }: NavSectionProps) {
         className="px-3 py-2 text-xs font-semibold uppercase tracking-wider"
         style={{ color: 'var(--color-text-subtle)' }}
       >
-        {label}
+        {folded ? (
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="w-full flex items-center justify-between uppercase tracking-wider">
+            {label}
+            <ChevronDownIcon className={`w-4 h-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+          </button>
+        ) : label}
       </h3>
-      {children}
+      {(!folded || open) && children}
     </motion.div>
   );
 }
@@ -176,16 +185,21 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
   // same list the top bar uses: its pages in that order, then the ones it
   // hid under More. Without one, the sidebar's own two groups.
   const { menu } = useMenuArrangement();
+  const { inStep } = usePurpose();
   const sections = useMemo(() => {
+    const toItem = (i: MenuItem) => ({ name: i.label, href: i.href, icon: i.icon });
+    if (inStep) return [
+      { id: 'pages', label: 'Pages', items: IN_STEP_MENU.map(toItem) },
+      { id: 'more', label: 'More', items: IN_STEP_MORE.map(toItem), folded: true },
+    ];
     if (!menuIsArranged(menu)) return navigationSections;
     const { shown, more } = arrangeMenu(menu);
-    const toItem = (i: (typeof shown)[number]) => ({ name: i.label, href: i.href, icon: i.icon });
     return [
       { id: 'pages', label: 'Pages', items: shown.map(toItem) },
       ...(more.length ? [{ id: 'more', label: 'More', items: more.map(toItem) }] : []),
       navigationSections[2],
     ];
-  }, [menu]);
+  }, [menu, inStep]);
 
   const isItemActive = (href: string) => {
     if (href === '/') {
@@ -204,7 +218,7 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
   return (
     <SidebarFrame
       sections={sections}
-      homeHref="/"
+      homeHref={inStep ? IN_STEP_PAGE : '/'}
       isOpen={isOpen}
       onClose={onClose}
       isItemActive={isItemActive}
@@ -219,7 +233,7 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
  * button at the foot.
  */
 export function SidebarFrame({ sections, homeHref, isOpen = false, onClose, isItemActive, account }: {
-  sections: { id: string; label: string; items: { name: string; href: string; icon: React.ComponentType<{ className?: string }> }[] }[];
+  sections: { id: string; label: string; folded?: boolean; items: { name: string; href: string; icon: React.ComponentType<{ className?: string }> }[] }[];
   homeHref: string;
   isOpen?: boolean;
   onClose?: () => void;
@@ -325,7 +339,7 @@ export function SidebarFrame({ sections, homeHref, isOpen = false, onClose, isIt
             room left to scroll in that direction. */}
         <nav className="flex-1 p-3 space-y-5 overflow-y-auto overscroll-contain custom-scrollbar">
           {sections.map((section, sectionIndex) => (
-            <NavSection key={section.id} label={section.label} delay={sectionIndex * 0.1}>
+            <NavSection key={section.id} label={section.label} folded={section.folded} delay={sectionIndex * 0.1}>
               {section.items.map((item) => {
                 const itemIndex = globalIndex++;
                 return (

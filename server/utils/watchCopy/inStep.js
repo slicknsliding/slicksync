@@ -1,0 +1,307 @@
+// "Keep my apps in step" (client: app/(admin)/in-step): everyone's profiles on
+// every app, put on one row per person, and each row kept in step.
+//
+// A row is nothing new: it is the Keep in step setting (keepInStep.js) of one
+// of the people on it, with the others' sign-ins as linked places. Nobody is
+// merged and nothing is moved, so a row can be changed at any time.
+//
+// A place is one profile on one app, named "<person id>|<side>" - the side as
+// in watchCopy/index.js. `main` marks the profile a person here simply is; the
+// rest are profiles that count as part of somebody else. A row made only of
+// those has nobody to keep its setting, so one of them gets a person of its
+// own (what "Give them their own person" does on the Users page).
+
+const kis = require('./keepInStep')
+
+const APPS = ['stremio', 'nuvio', 'jellyfin', 'aiostreams', 'aiometadata']
+const PLACES_FOR_MS = 2 * 60 * 1000
+
+const fail = (message, status = 400) => Object.assign(new Error(message), { status })
+const parse = (json) => { try { return JSON.parse(json) || [] } catch { return [] } }
+const ownIndex = (u) => (Number(u.nuvioProfileId) > 0 ? Number(u.nuvioProfileId) : 1)
+
+const cache = new Map() // account -> { at, value }
+function forget(accountId) { cache.delete(accountId) }
+
+async function placesFor(prisma, deps, accountId, { fresh = false, now = Date.now() } = {}) {
+  const hit = cache.get(accountId)
+  if (!fresh && hit && now - hit.at < PLACES_FOR_MS) return hit.value
+  const value = await readPlaces(prisma, deps, accountId)
+  if (cache.size > 2000) cache.delete(cache.keys().next().value)
+  cache.set(accountId, { at: now, value })
+  return value
+}
+
+/**
+ * Every profile on every app signed in here, and how else each can be named:
+ * { places: [{ key, app, name, names, personId, main, splits, avatar, color, person, locked, unlock }], sameAs: { otherKey: key } }
+ * `splits`: a profile that can get a person of its own (not one that came in
+ * with a merge).
+ */
+async function readPlaces(prisma, deps, accountId) {
+  const users = await prisma.user.findMany({ where: { accountId }, orderBy: [{ position: 'asc' }, { id: 'asc' }] })
+  const creds = await prisma.userProviderCredential.findMany({ where: { userId: { in: users.map((u) => u.id) } } }).catch(() => [])
+  const byId = new Map(users.map((u) => [u.id, u]))
+  const places = []
+  const sameAs = {}
+  const person = (u) => ({ id: u.id, username: u.username, email: u.email || null, avatarUrl: u.avatarUrl || null, useGravatar: u.useGravatar === true, colorIndex: u.colorIndex ?? 0 })
+  const add = (place, u, names) => {
+    const all = [...new Set(names.map((n) => String(n || '').trim()).filter(Boolean))]
+    places.push({ avatar: null, color: null, locked: null, unlock: null, main: false, splits: false, ...place, name: all[0] || u.username, names: all, personId: u.id, person: place.main ? person(u) : null })
+  }
+
+  // Stremio: the account's own profile, and the others on it.
+  const stremio = users.filter((u) => (u.providerType || 'stremio') === 'stremio' && u.stremioAuthKey)
+  const profilesOf = new Map() // Stremio account -> its rows
+  await Promise.all(stremio.filter((u) => !u.stremioProfileId).map(async (u) => {
+    let rows = null
+    try {
+      const synced = await require('../stremioProfiles').syncProfiles(prisma, { accountId, mainUser: u, authKey: deps.decrypt(u.stremioAuthKey) })
+      rows = synced?.rows || null
+    } catch { /* Stremio isn't answering: what is known here will do */ }
+    if (!rows && u.stremioAccountId) rows = await prisma.stremioProfile.findMany({ where: { accountId, stremioAccountId: u.stremioAccountId } }).catch(() => [])
+    if (u.stremioAccountId) profilesOf.set(u.stremioAccountId, (rows || []).sort((a, b) => a.slot - b.slot))
+  }))
+  const listed = new Set()
+  for (const u of stremio) {
+    const rows = profilesOf.get(u.stremioAccountId) || []
+    const row = rows.find((r) => (u.stremioProfileId ? r.profileId === u.stremioProfileId : r.slot === 1))
+    add({ key: `${u.id}|stremio`, app: 'stremio', main: true }, u, rows.length > 1 ? [row?.name, u.username] : [u.username, row?.name])
+    if (u.stremioProfileId) continue
+    for (const r of rows.filter((x) => x.slot > 1)) {
+      const key = `${u.id}|stremio:${r.slot}`
+      const own = stremio.find((x) => x.stremioProfileId === r.profileId && x.stremioAccountId === u.stremioAccountId)
+      if (own) { sameAs[key] = `${own.id}|stremio`; continue }
+      const at = `${u.stremioAccountId}:${r.slot}`
+      if (listed.has(at)) continue
+      listed.add(at)
+      add({ key, app: 'stremio', splits: true, locked: r.authKey ? null : 'pin', unlock: r.authKey ? null : { app: 'stremio', userId: u.id, index: r.slot } }, u, [r.name || `Profile ${r.slot}`])
+    }
+  }
+  for (const c of creds.filter((x) => x.providerType === 'stremio' && x.stremioAuthKey)) {
+    const u = byId.get(c.userId)
+    add({ key: `${u.id}|stremio`, app: 'stremio', main: true }, u, [u.username])
+  }
+
+  // Nuvio: one read per account, however many people are on it.
+  const nuvio = [
+    ...users.filter((u) => u.providerType === 'nuvio' && u.nuvioRefreshToken).map((u) => ({ u, row: u, index: ownIndex(u), account: u.nuvioUserId || u.id })),
+    ...creds.filter((c) => c.providerType === 'nuvio' && c.nuvioRefreshToken).map((c) => ({ u: byId.get(c.userId), row: null, index: 1, account: c.nuvioUserId || c.id })),
+  ]
+  const nuvioAccounts = new Map()
+  for (const n of nuvio) nuvioAccounts.set(n.account, [...(nuvioAccounts.get(n.account) || []), n])
+  const { personWithSignIns } = require('./index')
+  await Promise.all([...nuvioAccounts.values()].map(async (on) => {
+    on.sort((a, b) => a.index - b.index)
+    let profiles = []
+    let avatars = null
+    for (const n of on) {
+      try {
+        const { rows } = await personWithSignIns(prisma, accountId, n.u.id)
+        const provider = deps.createProvider(rows.nuvio)
+        const read = await Promise.all([provider.getProfiles(), provider.getProfileAvatars?.().catch(() => null)])
+        profiles = read[0].map((p) => ({ index: Number(p.profile_index ?? p.profileIndex), name: p.name, color: p.avatar_color_hex || null })).filter((p) => p.index > 0)
+        avatars = read[1]
+        break
+      } catch { /* signed out on this one: the next person on the account may still be in */ }
+    }
+    n: for (const n of on) {
+      if (places.some((p) => p.key === `${n.u.id}|nuvio:${n.index}`)) continue n
+      const p = profiles.find((x) => x.index === n.index)
+      add({ key: `${n.u.id}|nuvio:${n.index}`, app: 'nuvio', main: true, avatar: avatars?.get(n.index)?.url || null, color: p?.color || null }, n.u, profiles.length > 1 ? [p?.name, n.u.username] : [n.u.username, p?.name])
+    }
+    for (const p of profiles.sort((a, b) => a.index - b.index)) {
+      const own = on.find((n) => n.index === p.index)
+      const key = own ? `${own.u.id}|nuvio:${p.index}` : `${on[0].u.id}|nuvio:${p.index}`
+      for (const n of on) if (`${n.u.id}|nuvio:${p.index}` !== key) sameAs[`${n.u.id}|nuvio:${p.index}`] = key
+      if (!own) add({ key, app: 'nuvio', splits: !!on[0].row, avatar: avatars?.get(p.index)?.url || null, color: p.color }, on[0].u, [p.name || `Profile ${p.index}`])
+    }
+  }))
+
+  // Jellyfin, AIOStreams and AIOMetadata: the sign-in, and its household.
+  const { describeHousehold } = require('../jellyfinProfiles')
+  const servers = [
+    ...users.filter((u) => u.providerType === 'jellyfin' && u.jellyfinToken).map((u) => ({ u, row: u })),
+    ...creds.filter((c) => c.providerType === 'jellyfin' && c.jellyfinToken).map((c) => ({ u: byId.get(c.userId), row: c })),
+  ]
+  for (const { u, row } of servers) {
+    const app = APPS.includes(row.jellyfinServerKind) ? row.jellyfinServerKind : 'jellyfin'
+    add({ key: `${u.id}|jellyfin`, app, main: true }, u, [u.username, row.jellyfinUserName])
+    if (app === 'jellyfin') continue
+    for (const h of await describeHousehold(prisma, u.id).catch(() => [])) {
+      const key = `${u.id}|jellyfin:${encodeURIComponent(h.name)}`
+      if (h.status === 'own') { sameAs[key] = `${h.person.id}|jellyfin`; continue }
+      if (h.status === 'untracked') continue
+      const locked = h.status === 'needs-pin' ? 'pin' : h.status === 'needs-sign-in' ? 'password' : null
+      add({ key, app, splits: row === u, avatar: h.avatarUrl, locked, unlock: locked ? { app, profileId: h.id } : null, profileId: h.id }, u, [h.name])
+    }
+  }
+  places.sort((a, b) => APPS.indexOf(a.app) - APPS.indexOf(b.app) || 0)
+  return { places, sameAs }
+}
+
+const norm = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+
+/**
+ * Who is who, by name: the same name on two apps is one row (then the same
+ * email; sign-ins that already are one person here stay together). `rows` (arrays
+ * of keys) are kept as they are and only filled up, never with one that was
+ * left out of that row (`leftOut`, a set per row). With one profile on each
+ * app there is nobody else it could be, so those go together whatever they
+ * are called.
+ */
+function matchRows(places, rows = [], leftOut = []) {
+  const byKey = new Map(places.map((p) => [p.key, p]))
+  const out = rows.map((keys) => keys.map((k) => byKey.get(k)).filter(Boolean))
+  const placed = new Set(out.flat().map((p) => p.key))
+  const open = places.filter((p) => !placed.has(p.key))
+  const hasApp = (row, app) => row.some((p) => p.app === app)
+  const namesOf = (p) => p.names.map(norm).filter(Boolean)
+  const same = (a, b) => namesOf(a).some((n) => namesOf(b).includes(n))
+  const samePerson = (a, b) => a.main && b.main && a.personId === b.personId
+  const sameEmail = (a, b) => a.main && b.main && a.person?.email && a.person.email.toLowerCase() === b.person?.email?.toLowerCase()
+  for (const p of open) {
+    const row = [samePerson, same, sameEmail].reduce((found, rule) => found || out.find((r, i) => !leftOut[i]?.has(p.key) && !hasApp(r, p.app) && r.some((x) => rule(x, p))), null)
+    if (row) row.push(p); else out.push([p])
+  }
+  if (!rows.length) {
+    const perApp = new Map()
+    for (const p of places) perApp.set(p.app, (perApp.get(p.app) || 0) + 1)
+    if (perApp.size > 1 && [...perApp.values()].every((n) => n === 1)) return [places.map((p) => p.key)]
+  }
+  return out.filter((r) => r.length).map((r) => r.map((p) => p.key))
+}
+
+/** The rows that are on: each Keep in step setting, with every place named in full. */
+async function currentRows(prisma, accountId, { places, sameAs }) {
+  const settings = await prisma.watchSyncSetting.findMany({ where: { accountId, enabled: true } })
+  if (!settings.length) return []
+  const byKey = new Map(places.map((p) => [p.key, p]))
+  const moves = await Promise.all(settings.map((s) => prisma.watchSyncMove.findFirst({ where: { userId: s.userId }, orderBy: { at: 'desc' } }).catch(() => null)))
+  return settings.map((s, i) => {
+    const members = parse(s.members)
+    const mode = new Map(members.map((m) => [m.side.includes('|') ? m.side : `${s.userId}|${m.side}`, m.mode]))
+    // Their own sign-ins take part unless told otherwise; the rest are the
+    // ones chosen. (The same rule as keepInStep.describe.)
+    const keys = new Set(places.filter((p) => p.main && p.personId === s.userId && (mode.get(p.key) || 'both') !== 'off').map((p) => p.key))
+    const leftOut = new Set()
+    for (const [key, m] of mode) {
+      const k = sameAs[key] || key
+      if (byKey.has(k)) (m === 'off' ? leftOut : keys).add(k)
+    }
+    const ordered = places.filter((p) => keys.has(p.key)).map((p) => p.key)
+    const last = moves[i]
+    return {
+      id: s.userId,
+      places: ordered,
+      leftOut,
+      since: s.enabledAt,
+      lastPass: s.lastPassAt,
+      error: s.lastError || null,
+      last: last ? { at: last.at, title: last.title, what: last.what, from: last.fromLabel, to: parse(last.toLabels) } : null,
+    }
+  })
+}
+
+/** What the page shows: every app's profiles, the rows that are on, and the rows it would make. */
+async function state(prisma, deps, accountId, { fresh = false } = {}) {
+  const found = await placesFor(prisma, deps, accountId, { fresh })
+  const seen = new Set()
+  const rows = (await currentRows(prisma, accountId, found))
+    .map((r) => ({ ...r, places: r.places.filter((k) => !seen.has(k) && seen.add(k)) }))
+    .filter((r) => r.places.length > 1)
+  return {
+    places: found.places.map(({ names, profileId, splits, ...p }) => p),
+    rows: rows.map(({ leftOut, ...r }) => r),
+    proposal: matchRows(found.places, rows.map((r) => r.places), rows.map((r) => r.leftOut)),
+  }
+}
+
+/**
+ * Keep exactly these rows in step: [[key, key], ...]. A row of one is left
+ * out, and whoever is on no row any more is switched off.
+ */
+async function saveRows(prisma, deps, accountId, rows, now = Date.now()) {
+  if (!Array.isArray(rows)) throw fail('Nothing to keep in step')
+  let found = await placesFor(prisma, deps, accountId)
+  let byKey = new Map(found.places.map((p) => [p.key, p]))
+  // One that is on already stays on, also while it can't be read.
+  const already = new Set((await currentRows(prisma, accountId, found)).flatMap((r) => r.places))
+  const used = new Set()
+  const wanted = []
+  for (const row of rows) {
+    const keys = [...new Set((Array.isArray(row) ? row : []).map(String))]
+    for (const k of keys) {
+      const p = byKey.get(k)
+      if (!p) throw fail('One of those profiles is no longer there - try again', 409)
+      if (p.locked && !already.has(k)) throw fail(`${p.name} on ${kis.APP_NAME[p.app]} needs its ${p.locked === 'pin' ? 'PIN' : 'password'} first`)
+      if (used.has(k)) throw fail(`${p.name} on ${kis.APP_NAME[p.app]} is on two rows`)
+      used.add(k)
+    }
+    if (keys.length > 1) wanted.push(keys)
+  }
+
+  const settings = await prisma.watchSyncSetting.findMany({ where: { accountId } })
+  const on = new Set(settings.filter((s) => s.enabled).map((s) => s.userId))
+  const holders = new Set()
+  const plan = []
+  // Who keeps a row's setting: someone it already belonged to, else the first
+  // person on it, else a profile that becomes a person for it.
+  for (const keys of wanted) {
+    const people = keys.map((k) => byKey.get(k)).filter((p) => p.main && !holders.has(p.personId))
+    const holder = people.find((p) => on.has(p.personId)) || people[0] || null
+    if (holder) holders.add(holder.personId)
+    plan.push({ keys, holderId: holder?.personId || null })
+  }
+  for (const row of plan) {
+    if (row.holderId) continue
+    const inside = row.keys.map((k) => byKey.get(k)).filter((x) => !x.main)
+    const p = inside.find((x) => x.splits)
+    if (!p && inside.length) throw fail(`${inside[0].name} is part of a merged sign-in, so it can't have a row of its own`)
+    if (!p) throw fail(`${byKey.get(row.keys[0]).person.username} is one person here, so their sign-ins stay on one row`)
+    const side = p.key.slice(p.key.indexOf('|') + 1)
+    const id = await deps.ownPerson({ personId: p.personId, app: p.app, side, profileId: p.profileId || null })
+    const newKey = `${id}|${side.startsWith('nuvio:') ? side : side.split(':')[0]}`
+    row.keys = row.keys.map((k) => (k === p.key ? newKey : k))
+    row.holderId = id
+  }
+  if (plan.some((r) => r.keys.some((k) => !byKey.has(k)))) {
+    found = await placesFor(prisma, deps, accountId, { fresh: true })
+    byKey = new Map(found.places.map((p) => [p.key, p]))
+  }
+
+  const offered = matchRows(found.places, plan.map((r) => r.keys))
+  for (const [i, row] of plan.entries()) {
+    const current = settings.find((s) => s.userId === row.holderId)
+    const modes = new Map(parse(current?.members).map((m) => { const k = m.side.includes('|') ? m.side : `${row.holderId}|${m.side}`; return [found.sameAs[k] || k, m.mode] }))
+    const members = []
+    // Their own places, named without a prefix: on the row or left out.
+    // (Their other Stremio profiles are only ever there in full.)
+    const isOwn = (p) => p.personId === row.holderId && (p.app !== 'stremio' || p.main)
+    for (const p of found.places.filter(isOwn)) {
+      members.push({ side: p.key.slice(p.key.indexOf('|') + 1), mode: row.keys.includes(p.key) ? chosen(modes.get(p.key)) : 'off' })
+    }
+    for (const k of row.keys) {
+      const p = byKey.get(k)
+      if (p && !isOwn(p)) members.push({ side: k, mode: chosen(modes.get(k)), label: p.name })
+    }
+    // What would have gone on this row by name and isn't there was left out on
+    // purpose: kept as that, so it isn't offered back.
+    const before = [...modes].filter(([, m]) => m === 'off').map(([k]) => k)
+    for (const k of new Set([...before, ...(offered[i] || [])])) {
+      const p = byKey.get(k)
+      if (p && !p.locked && !isOwn(p) && !row.keys.includes(k)) members.push({ side: k, mode: 'off', label: p.name })
+    }
+    const data = { accountId, enabled: true, members: JSON.stringify(members), ...(current?.enabled ? {} : { enabledAt: new Date(now), lastPassAt: null, lastError: null }) }
+    await prisma.watchSyncSetting.upsert({ where: { userId: row.holderId }, create: { userId: row.holderId, ...data }, update: data })
+  }
+  const off = settings.filter((s) => s.enabled && !plan.some((r) => r.holderId === s.userId)).map((s) => s.userId)
+  if (off.length) await prisma.watchSyncSetting.updateMany({ where: { accountId, userId: { in: off } }, data: { enabled: false } })
+  if (plan.length) kis.passNow()
+  return state(prisma, deps, accountId)
+}
+
+// "Only receives" set on a person's own page stays; anything else takes part fully.
+const chosen = (mode) => (mode === 'receive' ? 'receive' : 'both')
+
+module.exports = { state, saveRows, matchRows, placesFor, forget, forgetForTests: () => cache.clear() }
