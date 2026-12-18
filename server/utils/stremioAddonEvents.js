@@ -13,7 +13,7 @@
 // Stremio, and only addons whose manifest matches the type and id prefix are
 // asked.
 //
-// What this does and does not do follows CLAUDE.md "Watch tracking: two signals,
+// What this does and does not do follows docs/DEVELOPMENT.md "Watch tracking: two signals,
 // one job each". These are a live signal, so they feed Now Playing and the
 // instant "started watching" - nothing else:
 //

@@ -576,7 +576,7 @@ app.use('/api/ext', externalApiRouter({
 }));
 // Interactive docs for the /api/ext surface above (see server/utils/openapi.js
 // for why only that surface, not the whole app, gets a spec). Viewing the
-// docs needs no auth - same as API.md already being world-readable in the
+// docs needs no auth - same as docs/API.md already being world-readable in the
 // public repo - actually calling an endpoint from the "Try it out" panel
 // still needs a real API key. helmet's default CSP blocks swagger-ui-dist's
 // inline bootstrap script (a known helmet/swagger-ui-express conflict), so

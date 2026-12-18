@@ -101,7 +101,7 @@ sidebar, login page, invite pages, and the user-connect modal.
 ## License
 
 SlickSync is distributed under the MIT License, same as the original
-Syncio project. See [LICENSE](./LICENSE) for the full text, which
+Syncio project. See [LICENSE](../LICENSE) for the full text, which
 preserves the original project's copyright notice alongside this fork's.
 
 ## Upstream projects

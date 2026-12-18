@@ -1,6 +1,6 @@
 # Full install guide
 
-The [README](./README.md#install) has the short version. This page has the rest.
+The [README](../README.md#install) has the short version. This page has the rest.
 
 - [Good to know](#good-to-know)
 - [Settings](#settings)
@@ -20,7 +20,7 @@ The [README](./README.md#install) has the short version. This page has the rest.
 
 ## Settings
 
-They all go in `.env`, and every one of them is optional. [env.example](./env.example) lists them all; these are the ones people change:
+They all go in `.env`, and every one of them is optional. [env.example](../env.example) lists them all; these are the ones people change:
 
 | Setting | What it does |
 |---|---|

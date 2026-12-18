@@ -135,6 +135,9 @@ client/scripts
 client/next-env.d.ts
 client/.build-stamp
 
+# This machine's notes for a coding assistant (docs/DEVELOPMENT.md is the shared one)
+/CLAUDE.md
+
 # Notes Next.js writes for coding assistants on every `next dev`
 client/AGENTS.md
 client/CLAUDE.md

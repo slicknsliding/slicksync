@@ -44,4 +44,4 @@ The same two checks run automatically on every pull request.
 
 ## License
 
-By contributing you agree that your contribution is released under the project's [MIT license](./LICENSE).
+By contributing you agree that your contribution is released under the project's [MIT license](../LICENSE).

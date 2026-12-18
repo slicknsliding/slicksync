@@ -47,10 +47,16 @@ There is no separate migration step to run by hand — see below.
 
 Note: `docker-compose.private.yml` / `docker-compose.public.yml` in this repo (see Directory structure below) are
 repo-local files for building/running standalone (`docker compose -f docker-compose.private.yml up -d --build`,
-per [README.md](README.md)) — neither defines a `slicksync` profile. The actual VPS deploy commands above target a
+per [README.md](../README.md)) — neither defines a `slicksync` profile. The actual VPS deploy commands above target a
 host-level compose file that lives outside this repo (elsewhere under `/opt/docker/`, likely orchestrating several
 apps), which gates this service behind a `slicksync` profile. If the VPS deploy command ever needs to change,
 check that host-level file, not the compose files checked into this repo.
+
+## Cutting a release
+
+1. Add an entry to the top of `client/public/changelog.json` (it renders in the app under **Changelog**).
+2. Bump `version` in `package.json` to match. `node scripts/release-check.js vX.Y.Z` checks the two agree.
+3. Push an annotated `vX.Y.Z` tag on `main`. `private-release.yml` and `public-release.yml` build and publish the images.
 
 ## Watch tracking: two signals, one job each
 
@@ -147,7 +153,7 @@ Rules that keep falling out of this, each fixing a real reported bug:
 
 Background pollers have no request context to infer a viewer's timezone from, so "today" is an explicit setting:
 `AppAccount.sync.accountTimezone` (Settings → Privacy & Display), read via `resolveAccountTimezone()` in
-[server/utils/dateUtils.js](server/utils/dateUtils.js), defaulting to `ACCOUNT_TIMEZONE` env / `America/Los_Angeles`.
+[server/utils/dateUtils.js](../server/utils/dateUtils.js), defaulting to `ACCOUNT_TIMEZONE` env / `America/Los_Angeles`.
 Anything deciding what day something happened must use `getAccountDateString()`.
 
 The Settings page auto-fills this from the browser's own `Intl.DateTimeFormat().resolvedOptions().timeZone` the
@@ -196,9 +202,9 @@ Anything new that writes to a configuration follows the same sequence and is add
 
 - This deployment always runs with `INSTANCE=private`, using SQLite. The Postgres schema
   (`prisma/schema.postgres.prisma`) exists for the upstream "public" multi-tenant mode but is not used here.
-- Active schema: [prisma/schema.sqlite.prisma](prisma/schema.sqlite.prisma). The Dockerfile copies whichever
+- Active schema: [prisma/schema.sqlite.prisma](../prisma/schema.sqlite.prisma). The Dockerfile copies whichever
   schema matches `INSTANCE` to `prisma/schema.prisma` at build time.
-- **Schema changes require an image rebuild, not a manual migration.** [scripts/start.sh](scripts/start.sh) runs
+- **Schema changes require an image rebuild, not a manual migration.** [scripts/start.sh](../scripts/start.sh) runs
   automatically on container boot and does `bunx prisma db push --schema ... --accept-data-loss` (skipping
   `migrate deploy`, which is Postgres-only). So: edit the sqlite schema, commit, push, `git pull` + rebuild on the
   VPS, and `db push` applies it on startup.

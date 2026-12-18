@@ -193,7 +193,7 @@ Then run `docker compose up -d`.
 
 </details>
 
-Stuck, or running it for other people? See the [full install guide](./DOCKER.md).
+Stuck, or running it for other people? See the [full install guide](./docs/DOCKER.md).
 
 **Can't self-host?** [slicksync.vip](https://slicksync.vip) is the same app, free to register.
 
@@ -373,7 +373,7 @@ In the app, `/guides` explains each one.
 
 ---
 
-Built on [Syncio](https://github.com/iamneur0/syncio) by iamneur0. Thanks to [Avangelista](https://github.com/Avangelista) (Nuvio integration), [Sonicx161](https://github.com/Sonicx161/AIOManager) (Vault inspiration), [0xConstant1](https://github.com/0xConstant1) (LumiereDB) and [cedya77](https://github.com/cedya77/aiometadata) (AIOMetadata). [Original README](./README.upstream.md) · [MIT license](./LICENSE)
+Built on [Syncio](https://github.com/iamneur0/syncio) by iamneur0. Thanks to [Avangelista](https://github.com/Avangelista) (Nuvio integration), [Sonicx161](https://github.com/Sonicx161/AIOManager) (Vault inspiration), [0xConstant1](https://github.com/0xConstant1) (LumiereDB) and [cedya77](https://github.com/cedya77/aiometadata) (AIOMetadata). [Original README](./docs/README.upstream.md) · [MIT license](./LICENSE)
 
 <sub>With LumiereDB connected, some titles come from IMDb's public datasets. This product uses the TMDB API but is not endorsed or certified by TMDB. SlickSync isn't affiliated with or endorsed by any project, service or person named here.</sub>
 
