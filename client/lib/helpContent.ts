@@ -2049,7 +2049,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     title: 'Who showed or copied a Vault key',
     category: 'Vault & credentials',
     keywords: ['vault history', 'key history', 'who copied', 'who saw', 'revealed', 'access log', 'audit', 'shown', 'copied', 'security', 'too many', 'tested', 'test history', 'recovery kit', 'move code', 'new server', 'now checked at'],
-    answer: 'Press the clock button on a Vault card (in the v2 design: History in the card’s ⋯ menu). It lists each time the key was shown, copied, tested, changed or added, and each time it left SlickSync, with the device and the address it came from.',
+    answer: 'Press the clock button on a Vault card (in the v2 design: History in the card’s ⋯ menu). It lists each time the key was shown, copied, tested, changed or added, and each time a recovery kit or a move code took it along, with the device and the address it came from.',
     details: [
       '“Saved in a recovery kit” means someone downloaded a kit, which holds every key. “Sent to a new server” means a move code was used; the address under it is the server that took it.',
       '“Now checked at …” means the key now goes to another address when SlickSync checks it. Changing the address of the AI Services key in Settings is listed the same way.',
