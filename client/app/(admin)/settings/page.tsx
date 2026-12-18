@@ -1687,7 +1687,7 @@ export default function SettingsPage() {
 
                 <SettingRow
                   label="Vault notifications"
-                  description="Notify when a Vault entry is about to expire or an automated check starts failing"
+                  description="Notify when a Vault entry is about to expire, an automated check starts failing, or every key is saved in a kit or sent to a new server"
                 >
                   <ToggleSwitch
                     enabled={syncSettings.notifyOnVault || false}

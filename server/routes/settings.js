@@ -501,6 +501,9 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
           if (require('../utils/streamGate').deviceReachable(reqBase)) base = reqBase
         }
         if (!base) return res.status(400).json({ message: 'No reachable address known for this instance - the new server must be able to fetch from this one. Set PUBLIC_APP_URL, or open this page via the address your devices use.' })
+        // A code hands over every Vault key, so only a few an hour.
+        const vaultAccess = require('../utils/vaultAccess')
+        if (!vaultAccess.takeMoveSlot(accountId)) return res.status(429).json({ message: vaultAccess.MOVE_LIMIT_MESSAGE })
         const { mintOffer, encodeCode } = require('./migration')
         const { token, passphrase } = mintOffer(accountId)
         return res.json({ code: encodeCode(base, token, passphrase), expiresInMinutes: 15 })
@@ -562,8 +565,20 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
       try {
         const accountId = getAccountId(req) || 'default'
         const { passphrase } = req.body || {}
-        const { buildKit } = require('../utils/disasterRecoveryKit')
-        const kit = await buildKit(prisma, accountId, passphrase, req, { decrypt })
+        const { buildKit, MIN_PASSPHRASE_LENGTH } = require('../utils/disasterRecoveryKit')
+        // A kit holds every Vault key, so only a few an hour. A passphrase that
+        // is too short is turned away by buildKit and uses none of them up.
+        const vaultAccess = require('../utils/vaultAccess')
+        const counts = String(passphrase || '').length >= MIN_PASSPHRASE_LENGTH
+        if (counts && !vaultAccess.takeKitSlot(accountId)) return res.status(429).json({ message: vaultAccess.KIT_LIMIT_MESSAGE })
+        let kit
+        try {
+          kit = await buildKit(prisma, accountId, passphrase, req, { decrypt })
+        } catch (e) {
+          if (counts) vaultAccess.giveBackKitSlot(accountId)
+          throw e
+        }
+        await vaultAccess.wholeVaultLeft(prisma, { accountId, kind: 'kit', req })
         // Stamp when a kit was last produced, so the staleness reminder
         // (utils/recoveryKitReminder.js) can tell "never exported" from
         // "exported recently". Best-effort: failing to record this must
@@ -1885,7 +1900,16 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
       let effectiveKey = typeof apiKey === 'string' ? apiKey.trim() : ''
       if (!effectiveKey) {
         const entry = await findAiVaultEntry(accountId)
-        if (entry) effectiveKey = decrypt(entry.encryptedSecret, req)
+        if (entry) {
+          // The stored key, sent to an address it is not saved with.
+          const vaultAccess = require('../utils/vaultAccess')
+          const movedTo = vaultAccess.newCheckAddress(entry.testConfig, { baseUrl })
+          if (movedTo) {
+            if (!vaultAccess.takeRevealSlot(accountId)) return res.status(429).json({ message: vaultAccess.ADDRESS_LIMIT_MESSAGE })
+            await vaultAccess.recordVaultAccess(prisma, { accountId, entryId: entry.id, action: 'address', req, result: movedTo.host })
+          }
+          effectiveKey = decrypt(entry.encryptedSecret, req)
+        }
       }
       if (!effectiveKey) return res.status(400).json({ message: 'No API key to list models with' })
 
@@ -1966,8 +1990,13 @@ module.exports = ({ prisma, INSTANCE_TYPE, getAccountDek, getDecryptedManifestUr
       if (existing) {
         const data = { testConfig, testType: 'openai_compatible' }
         if (trimmedKey) data.encryptedSecret = encrypt(trimmedKey, req)
+        // Same rule as the Vault's own edit: the key goes to this address next.
+        const vaultAccess = require('../utils/vaultAccess')
+        const movedTo = vaultAccess.newCheckAddress(existing.testConfig, testConfig)
+        if (movedTo && !vaultAccess.takeRevealSlot(accountId)) return res.status(429).json({ message: vaultAccess.ADDRESS_LIMIT_MESSAGE })
         const updated = await prisma.vaultEntry.update({ where: { id: existing.id }, data })
-        if (trimmedKey) await require('../utils/vaultAccess').recordVaultAccess(prisma, { accountId, entryId: existing.id, action: 'changed', req })
+        if (movedTo) await vaultAccess.recordVaultAccess(prisma, { accountId, entryId: existing.id, action: 'address', req, result: movedTo.host })
+        if (trimmedKey) await vaultAccess.recordVaultAccess(prisma, { accountId, entryId: existing.id, action: 'changed', req })
         const verdict = await verifyAndRecordAiServices(accountId, updated)
         return res.json({ configured: true, ...verdict })
       }

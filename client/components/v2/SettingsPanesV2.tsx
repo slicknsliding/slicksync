@@ -215,7 +215,7 @@ const SYNCING_TILES: Tile[] = [
     hint: 'When the AIOStreams proxy (Now Playing polling) goes unreachable or recovers.' },
 ];
 const SAFE_TILES: Tile[] = [
-  { key: 'notifyOnVault', title: 'Vault', also: 'Vault notifications', line: 'A key ending soon or failing its check' },
+  { key: 'notifyOnVault', title: 'Vault', also: 'Vault notifications', line: 'A key ending soon, failing its check, or leaving in a kit' },
   { key: 'notifyOnBackup', title: 'Backup failed', also: 'Backup notifications', line: 'A good backup stays quiet',
     hint: 'Only if an automatic backup fails its check. A good backup stays silent; see its badge on Tasks.' },
   { key: 'notifyOnRecoveryKitStale', title: 'Recovery kit reminder', also: 'Recovery Kit reminders', line: 'When it’s over 60 days old',

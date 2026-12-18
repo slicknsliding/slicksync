@@ -4268,10 +4268,10 @@ export interface SyncHistoryEntry {
 export interface VaultHistoryEntry {
   id: string;
   at: string;
-  action: 'shown' | 'copied' | 'moved' | 'changed' | 'added' | 'swapped' | 'tested';
+  action: 'shown' | 'copied' | 'moved' | 'changed' | 'added' | 'swapped' | 'tested' | 'address' | 'kit' | 'sent';
   device: string | null;
   ip: string | null;
-  /** A Test's result: "ok", "rejected", "rejected:403" or "unknown". */
+  /** A Test's result: "ok", "rejected", "rejected:403" or "unknown". For 'address': the host the key is now checked at. */
   result?: string | null;
 }
 

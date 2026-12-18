@@ -625,7 +625,7 @@ app.use('/trax', require('./routes/traxAddon')({ prisma }));
 // One-code instance migration - /bundle is token-gated and allowlisted (the
 // caller is the receiving server, sessionless); offer/receive live under
 // /api/settings with normal auth.
-app.use('/api/migration', require('./routes/migration')({ prisma, decrypt }));
+app.use('/api/migration', require('./routes/migration')({ prisma, decrypt, buildConfigExportPayload: publicAuthRouterInstance.buildConfigExportPayload }));
 
 // Stream proxy router (no auth required - handles encrypted stream URLs)
 app.use('/stream', streamProxyRouter({ getServerKey }).router);

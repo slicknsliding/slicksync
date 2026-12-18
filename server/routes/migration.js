@@ -57,7 +57,7 @@ function decodeCode(code) {
   } catch { return null }
 }
 
-module.exports = ({ prisma, decrypt }) => {
+module.exports = ({ prisma, decrypt, buildConfigExportPayload }) => {
   const router = express.Router()
 
   // GET /bundle?token= - the one-time kit read. Public path, token-gated.
@@ -66,7 +66,8 @@ module.exports = ({ prisma, decrypt }) => {
       const offer = consumeOffer(String(req.query.token || ''))
       if (!offer) return res.status(404).json({ error: 'No such offer - codes are single-use and expire after 15 minutes. Generate a fresh one.' })
       const { buildKit } = require('../utils/disasterRecoveryKit')
-      const kit = await buildKit(prisma, offer.accountId, offer.passphrase, { appAccountId: offer.accountId }, { decrypt })
+      const kit = await buildKit(prisma, offer.accountId, offer.passphrase, { appAccountId: offer.accountId }, { decrypt, buildConfigExportPayload })
+      await require('../utils/vaultAccess').wholeVaultLeft(prisma, { accountId: offer.accountId, kind: 'sent', req })
       res.json({ kit })
     } catch (e) {
       console.error('[Migration] bundle failed:', e?.message)

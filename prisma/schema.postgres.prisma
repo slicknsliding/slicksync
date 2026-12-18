@@ -1631,8 +1631,8 @@ model VaultAccessLog {
   id        String   @id @default(cuid())
   accountId String   @default("default")
   entryId   String
-  action    String // shown | copied | moved | changed | added | swapped | tested
-  result    String? // a Test: "ok", "rejected" or "rejected:403"
+  action    String // shown | copied | moved | changed | added | swapped | tested | address | kit | sent
+  result    String? // a Test: "ok", "rejected" or "rejected:403"; address: the new host
   device    String? // "Chrome on Windows"
   ip        String?
   at        DateTime @default(now())
