@@ -20,6 +20,7 @@ import { AnchoredPopup } from '@/components/user/AnchoredPopup';
 import { PlayIcon } from '@heroicons/react/24/solid';
 import { buildNuvioAppUrl, buildStremioAppUrl } from '@/lib/appLinks';
 import { providerTypeLabel } from '@/lib/providers';
+import { airMoment } from '@/lib/airDate';
 
 // Dashboard "Coming up" calendar: the next upcoming episode for every show
 // someone here is mid-season on. Data is precomputed server-side by the
@@ -51,7 +52,7 @@ function epLabel(season: number, episode: number) {
 // "Today" / "Tomorrow" / weekday within a week / short date beyond that.
 function airLabel(iso: string): { text: string; soon: boolean } {
   const now = new Date();
-  const air = new Date(iso);
+  const air = airMoment(iso);
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfAir = new Date(air.getFullYear(), air.getMonth(), air.getDate()).getTime();
   const days = Math.round((startOfAir - startOfToday) / (24 * 60 * 60 * 1000));
@@ -66,7 +67,7 @@ function airLabel(iso: string): { text: string; soon: boolean } {
 // "Monday"s across different weeks.
 function dayHeaderLabel(iso: string): { text: string; soon: boolean } {
   const now = new Date();
-  const air = new Date(iso);
+  const air = airMoment(iso);
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfAir = new Date(air.getFullYear(), air.getMonth(), air.getDate()).getTime();
   const days = Math.round((startOfAir - startOfToday) / (24 * 60 * 60 * 1000));
@@ -87,7 +88,7 @@ function groupByDay(items: UpcomingEpisode[]): { key: string; ts: number; items:
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   for (const it of items) {
-    const air = new Date(it.airDate);
+    const air = airMoment(it.airDate);
     // Anything already past counts as today, same as airLabel() above.
     const ts = Math.max(new Date(air.getFullYear(), air.getMonth(), air.getDate()).getTime(), startOfToday);
     const key = String(ts);
@@ -111,7 +112,7 @@ function tileParts(ts: number) {
 // v2 tiles: "Tonight, 9 PM" / "Tomorrow, 9 PM" / "Thursday, 9 PM". The time is
 // left off when the air date has none (midnight).
 function airWhen(iso: string): string {
-  const air = new Date(iso);
+  const air = airMoment(iso);
   const day = airLabel(iso).text;
   const hasTime = air.getHours() !== 0 || air.getMinutes() !== 0;
   const word = day === 'Today' && hasTime && air.getHours() >= 17 ? 'Tonight' : day;
@@ -124,7 +125,7 @@ export type UpcomingFollower = { userId: string; name: string; season: number | 
 
 // An episode already out: "aired 2 h ago" (or "aired today" when the date has no time).
 function airedAgo(iso: string, now = Date.now()): string | null {
-  const air = new Date(iso);
+  const air = airMoment(iso);
   const ms = now - air.getTime();
   if (!(ms >= 0)) return null;
   if (air.getHours() === 0 && air.getMinutes() === 0) return 'aired today';
@@ -151,7 +152,7 @@ const imdbOf = (id: string) => /^tt\d+/.exec(id || '')?.[0] || null;
 
 // "in 33 h" / "in 4 days" - only when the air date has a time; nothing once it's out.
 function countdown(iso: string, now = Date.now()): { text: string | null; soon: boolean } {
-  const air = new Date(iso);
+  const air = airMoment(iso);
   const ms = air.getTime() - now;
   if (ms <= 0) return { text: null, soon: true };
   const hasTime = air.getHours() !== 0 || air.getMinutes() !== 0;

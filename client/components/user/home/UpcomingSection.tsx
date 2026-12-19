@@ -11,22 +11,14 @@ import { TVFocusable } from '@/components/tv/TVFocusable';
 import { cachedImageUrl } from '@/lib/posterUrl';
 import { useSharedNow } from '@/lib/useSharedNow';
 import { userUpcoming, type UpcomingEpisodeItem } from '@/lib/user-api';
+import { airMoment, hasAirTime, untilAir } from '@/lib/airDate';
 
 const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 
-function relative(at: Date, now: number): string {
-  const ms = at.getTime() - now;
-  if (ms <= 0) return 'Out now';
-  const h = Math.round(ms / 3600000);
-  if (h < 24) return `in ${Math.max(1, h)} h`;
-  const days = Math.round(ms / 86400000);
-  return `in ${days} ${days === 1 ? 'day' : 'days'}`;
-}
-
 function whenLabel(at: Date, now: number): string {
-  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = hasAirTime(at) ? ` · ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
   const today = dayKey(new Date(now)) === dayKey(at);
-  return `${today ? 'Today' : at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} · ${time}`;
+  return `${today ? 'Today' : at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}${time}`;
 }
 
 const code = (e: UpcomingEpisodeItem) => `S${String(e.season).padStart(2, '0')}E${String(e.episode).padStart(2, '0')}${e.title ? ` · ${e.title}` : ''}`;
@@ -45,11 +37,11 @@ export function UpcomingSection({ view }: { view: 'grid' | 'list' }) {
     return () => { stale = true; };
   }, [userId, authKey]);
 
-  const list = useMemo(() => (items && items.forUser === userId ? items.list : []), [items, userId]);
+  const list = useMemo(() => (items && items.forUser === userId ? [...items.list].sort((a, b) => airMoment(a.airDate).getTime() - airMoment(b.airDate).getTime()) : []), [items, userId]);
   const days = useMemo(() => {
     const m = new Map<string, { date: Date; count: number }>();
     for (const e of list) {
-      const d = new Date(e.airDate);
+      const d = airMoment(e.airDate);
       const k = dayKey(d);
       const cur = m.get(k);
       if (cur) cur.count++; else m.set(k, { date: d, count: 1 });
@@ -59,7 +51,7 @@ export function UpcomingSection({ view }: { view: 'grid' | 'list' }) {
   if (list.length === 0) return null;
 
   const todayKey = dayKey(new Date(now));
-  const shown = day ? list.filter((e) => dayKey(new Date(e.airDate)) === day) : list;
+  const shown = day ? list.filter((e) => dayKey(airMoment(e.airDate)) === day) : list;
 
   return (
     <section className="mb-8" aria-label="Upcoming">
@@ -90,10 +82,10 @@ export function UpcomingSection({ view }: { view: 'grid' | 'list' }) {
       {view === 'list' ? (
         <div className="rounded-2xl px-2" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-surface-border)' }}>
           {shown.map((e) => {
-            const at = new Date(e.airDate);
+            const at = airMoment(e.airDate);
             return (
               <div key={`${e.showId}-${e.season}-${e.episode}`} className="flex items-center gap-4 px-2 py-2.5 border-b last:border-b-0" style={{ borderColor: 'var(--color-surface-border)' }}>
-                <span className="w-24 shrink-0 text-[13px] font-semibold" style={{ color: 'var(--color-primary)' }}>{relative(at, now)}</span>
+                <span className="w-24 shrink-0 text-[13px] font-semibold" style={{ color: 'var(--color-primary)' }}>{untilAir(at, now)}</span>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {e.poster ? <img src={cachedImageUrl(e.poster, 64) || e.poster} alt="" className="w-[30px] h-[44px] rounded object-cover shrink-0" /> : <span className="w-[30px] h-[44px] rounded shrink-0" style={{ background: 'var(--color-surface-elevated)' }} />}
                 <span className="flex-1 min-w-0">
@@ -108,13 +100,13 @@ export function UpcomingSection({ view }: { view: 'grid' | 'list' }) {
       ) : (
         <div className="flex gap-3 overflow-x-auto pb-1">
           {shown.map((e) => {
-            const at = new Date(e.airDate);
+            const at = airMoment(e.airDate);
             return (
               <div key={`${e.showId}-${e.season}-${e.episode}`} className="shrink-0 w-[260px] sm:w-[280px] flex gap-3 p-3 rounded-2xl" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-surface-border)' }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {e.poster ? <img src={cachedImageUrl(e.poster, 154) || e.poster} alt="" className="w-[52px] h-[78px] rounded-lg object-cover shrink-0" /> : <span className="w-[52px] h-[78px] rounded-lg shrink-0" style={{ background: 'var(--color-surface-elevated)' }} />}
                 <span className="min-w-0">
-                  <span className="block text-xs font-semibold" style={{ color: 'var(--color-primary)' }}>{relative(at, now)}</span>
+                  <span className="block text-xs font-semibold" style={{ color: 'var(--color-primary)' }}>{untilAir(at, now)}</span>
                   <span className="block text-sm font-semibold truncate mt-0.5" style={{ color: 'var(--color-text)' }}>{e.showName || e.showId}</span>
                   <span className="block text-xs truncate" style={{ color: 'var(--color-text-muted)' }}>{code(e)}</span>
                   <span className="block text-xs mt-1.5" style={{ color: 'var(--color-text-muted)' }}>{whenLabel(at, now)}</span>
