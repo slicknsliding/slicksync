@@ -405,12 +405,8 @@ async function importFromAniList(url, tmdbKey) {
   const query = 'query ($userName: String, $status: MediaListStatus) {' +
     ' MediaListCollection(userName: $userName, type: ANIME, status: $status) {' +
     ' lists { name entries { media { title { english romaji } format startDate { year } } } } } }'
-  const res = await fetch('https://graphql.anilist.co', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ query, variables: { userName, status: status || undefined } }),
-    signal: AbortSignal.timeout(12000),
-  })
+  const anilist = require('./anilist')
+  const res = await anilist.send(query, { userName, status: status || undefined }, 12000)
   // AniList answers a missing OR private user with HTTP 404 and a body that
   // says which - so the body is read either way. Reporting a private list as
   // "not found" sends someone off checking a username that is spelled fine.
@@ -426,8 +422,7 @@ async function importFromAniList(url, tmdbKey) {
     // Distinguish "your list is empty" from "AniList is not answering" -
     // telling someone their list is empty when the service is down sends
     // them looking for a problem on their own account.
-    const { getServiceStatus } = require('./anilist')
-    const status = getServiceStatus()
+    const status = anilist.getServiceStatus()
     if (!status.available) throw new Error(status.reason)
     throw new Error('That AniList list is empty, private, or has nothing in that section')
   }
