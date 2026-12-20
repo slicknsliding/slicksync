@@ -293,6 +293,13 @@ async function recordEpisodeWatch(prisma, accountId, userId, item, users = []) {
         select: { videoId: true, durationSeconds: true, startTime: true }
       })
     ])
+    // Finished an episode: Stremio (and Keep in step, the same way) points the
+    // show at the next one at position 1, with the show's whole watch time still
+    // on it. Nobody has played that one yet. A show with no history at all keeps
+    // its row: for someone just connected it's the only sign they watch it.
+    const upNext = Number(item.state.timeOffset) === 1 && !(Number(item.state.timeWatched) > 0)
+    if (upNext && !existing && await prisma.episodeWatchHistory.findFirst({ where: { accountId: accountIdValue, userId, showId }, select: { id: true } })) return
+
     const sessionDuration = session?.videoId === videoId ? (session.durationSeconds || 0) : 0
     const durationSeconds = Math.max(existing?.durationSeconds || 0, sessionDuration) || undefined
 
