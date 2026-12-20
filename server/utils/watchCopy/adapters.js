@@ -7,6 +7,8 @@
 //   episode list from Cinemeta; a resume point is the item's position.
 // - Nuvio: per profile - watched_items (with the date), watch_progress and
 //   library_items, each an upsert or a delete by key.
+//   On both, a title marked finished loses the resume point it had, or it
+//   would stay in Continue Watching - unless they went back to it since.
 // - Jellyfin, AIOStreams, AIOMetadata: the server's own played marks (with
 //   the date) and resume positions, per household profile.
 
@@ -33,16 +35,46 @@ async function showVideos(id, fetchImpl = fetch) {
   // A miss (Cinemeta down, or no such show) is tried again after a few minutes.
   if (hit && Date.now() - hit.at < (hit.ids ? VIDEO_TTL : MISS_TTL)) return hit.ids
   let ids = null
+  let released = null
   try {
     const res = await fetchImpl(`${CINEMETA}/meta/series/${id}.json`, { signal: AbortSignal.timeout(10000) })
     if (res.ok) {
       const videos = (await res.json())?.meta?.videos
-      if (Array.isArray(videos) && videos.length) ids = orderVideos(videos)
+      if (Array.isArray(videos) && videos.length) {
+        ids = orderVideos(videos)
+        released = new Map(videos.map((v) => [String(v?.id), msOf(v?.released)]))
+      }
     }
   } catch { ids = null }
   if (videoCache.size > 3000) videoCache.delete(videoCache.keys().next().value)
-  videoCache.set(id, { at: Date.now(), ids })
+  videoCache.set(id, { at: Date.now(), ids, released })
   return ids
+}
+
+/** The next episode they haven't seen that is already out, or null. */
+function nextUnseen(showId, videoId, seen, ids, now) {
+  const released = videoCache.get(showId)?.released
+  for (let i = ids.indexOf(videoId) + 1; i > 0 && i < ids.length; i++) {
+    if ((released?.get(ids[i]) || 0) > now) return null
+    if (!seen.has(ids[i])) return ids[i]
+  }
+  return null
+}
+
+// Stremio lists a show while its position is above 0. Once the episode it
+// points at is watched, it moves on as Stremio's own apps do (stremio-core's
+// advance_to_video): the next episode at position 1, or 0 when there is none.
+function moveOn(st, showId, seen, ids, now) {
+  const next = nextUnseen(showId, st.video_id, seen, ids, now)
+  if (!next) { st.timeOffset = 0; return }
+  const [season, episode] = next.split(':').slice(-2).map(Number)
+  st.video_id = next
+  st.season = season
+  st.episode = episode
+  st.overallTimeWatched = (Number(st.overallTimeWatched) || 0) + (Number(st.timeWatched) || 0)
+  st.timeWatched = 0
+  st.flaggedWatched = 0
+  st.timeOffset = 1
 }
 
 // Undo leaves alone anything that changed after the copy - they watched it
@@ -75,7 +107,8 @@ const stremio = {
       t.inLibrary = it.removed !== true && it.temp !== true
       const at = msOf(st.lastWatched)
       touch(t, at)
-      const pos = Number(st.timeOffset) || 0
+      // Position 1 is Stremio's "up next", not somewhere they stopped.
+      const pos = Number(st.timeOffset) > 1 ? Number(st.timeOffset) : 0
       const dur = Number(st.duration) || 0
       if (it.type === 'movie') {
         if ((Number(st.timesWatched) || 0) > 0 || (Number(st.flaggedWatched) || 0) > 0) t.watchedAt = at || 0
@@ -130,19 +163,28 @@ const stremio = {
         newest = Math.max(newest, c.markWatched.at || now)
         wrote = true
       }
-      if (c.addEpisodes?.length) {
+      if (c.addEpisodes?.length || (c.endResume && item.type === 'series')) {
         const ids = await showVideos(item.id, deps.fetch)
         if (!ids) {
           failed.push({ key: item.key, reason: 'Stremio has no episode list for this show' })
         } else {
           const set = readWatched(st.watched, ids)
           const size = set.size
-          for (const e of c.addEpisodes) {
+          const stoppedAt = msOf(st.lastWatched)
+          let finishedAt = 0
+          for (const e of c.addEpisodes || []) {
             const vid = `${item.id}:${e.season}:${e.episode}`
-            if (ids.includes(vid)) { set.add(vid); newest = Math.max(newest, e.at || 0) }
+            if (ids.includes(vid)) { set.add(vid); newest = Math.max(newest, e.at || 0); finishedAt = Math.max(finishedAt, e.at || now) }
           }
           if (set.size > size) { st.watched = writeWatched(set, ids); wrote = true }
+          if (Number(st.timeOffset) > 0 && set.has(st.video_id) && (c.endResume || st.timeOffset === 1 || finishedAt >= stoppedAt)) {
+            moveOn(st, item.id, set, ids, now)
+            wrote = true
+          }
         }
+      } else if (c.endResume) {
+        st.timeOffset = 0
+        wrote = true
       }
       if (c.resume) {
         const r = c.resume
@@ -240,6 +282,7 @@ const nuvio = {
       if (pos <= 0 || (dur > 0 && pos >= dur * FINISHED)) continue
       const r = isEp ? { season: Number(p.season), episode: Number(p.episode), position: pos, duration: dur, at } : { position: pos, duration: dur, at }
       if (!t.resume || (r.at || 0) > (t.resume.at || 0)) t.resume = r
+      ;(t.stops = t.stops || []).push(r) // one per episode here, not one per show
     }
     for (const l of ws.library) {
       const id = l.content_id
@@ -261,19 +304,30 @@ const nuvio = {
     const watched = []
     const progress = []
     const library = []
+    const ended = [] // resume points of what is now finished
     // at: when the copy ran - undo leaves alone what changed after it.
     // progress holds what each resume point was before (null: there was none).
     const undo = { kind: 'nuvio', profileId, at: now, watched: [], progress: [], library: [] }
     for (const item of items) {
       const c = item.changes
       const ctype = item.type === 'movie' ? 'movie' : 'series'
+      const endResume = (season, episode, at) => {
+        for (const [key, row] of read.progress || []) {
+          if (nuvioId(row) !== item.id || (row.season ?? null) !== season || (row.episode ?? null) !== episode || msOf(row.last_watched) > at) continue
+          ended.push(key)
+          undo.progress.push({ key, before: { ...row } })
+        }
+      }
+      for (const r of c.endResume || []) endResume(r.season ?? null, r.episode ?? null, r.at)
       if (c.markWatched) {
         watched.push({ content_id: item.id, content_type: ctype, title: item.name || '', season: null, episode: null, watched_at: c.markWatched.at || now })
         undo.watched.push({ content_id: item.id, at: c.markWatched.at || now })
+        endResume(null, null, c.markWatched.at || now)
       }
       for (const e of c.addEpisodes || []) {
         watched.push({ content_id: item.id, content_type: ctype, title: item.name || '', season: e.season, episode: e.episode, watched_at: e.at || now })
         undo.watched.push({ content_id: item.id, season: e.season, episode: e.episode, at: e.at || now })
+        endResume(e.season, e.episode, e.at || now)
       }
       if (c.resume) {
         const r = c.resume
@@ -294,6 +348,7 @@ const nuvio = {
     }
     // What the tracker could read as playing: each resume point as written.
     const own = progress.map((p) => ({ id: p.content_id, lastWatched: p.last_watched, position: p.position }))
+    for (let i = 0; i < ended.length; i += 200) await provider.deleteWatchProgress(profileId, ended.slice(i, i + 200))
     for (let i = 0; i < watched.length; i += 500) await provider.pushWatchedItems(profileId, watched.slice(i, i + 500))
     for (let i = 0; i < progress.length; i += 200) await provider.pushWatchProgress(profileId, progress.slice(i, i + 200))
     // Nuvio quietly refuses a resume point older than the last time that

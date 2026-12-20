@@ -18,6 +18,8 @@
 // wrapped in a short timeout and a cache, and every failure returns null so
 // anime metadata can only ever ADD to what Cinemeta already provides.
 
+const { retryAfterMsFrom } = require('../providers/supabase')
+
 const ANILIST_URL = 'https://graphql.anilist.co'
 const TIMEOUT_MS = 6000
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000 // titles change slowly; airing data is the volatile part and still refreshes twice a day
@@ -64,6 +66,7 @@ function noteFailure(status, message) {
  * alongside an empty result - a successful call clears it.
  */
 function getServiceStatus() {
+  if (Date.now() < pausedUntil) return { available: false, reason: BUSY }
   if (!lastFailure) return { available: true, reason: null }
   // Stale failures are not worth reporting: the next successful call clears
   // this, so anything older than a few minutes is probably long fixed.
@@ -77,20 +80,36 @@ function getServiceStatus() {
   }
 }
 
+// AniList answers 429 to too many requests. Nothing is sent again until the
+// wait it asked for is over (a minute when it doesn't say), the list import
+// included: it counts everything this server sends together.
+const PAUSE_MS = 60 * 1000
+const BUSY = 'AniList is getting too many requests right now. Try again in a few minutes.'
+let pausedUntil = 0
+
+/** One request to AniList. Throws while it has asked for a pause. */
+async function send(gql, variables, timeoutMs = TIMEOUT_MS) {
+  const busy = () => Object.assign(new Error(BUSY), { status: 429 })
+  if (Date.now() < pausedUntil) throw busy()
+  const res = await fetch(ANILIST_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ query: gql, variables }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  if (res.status === 429) {
+    pausedUntil = Math.max(pausedUntil, Date.now() + (retryAfterMsFrom(res) || PAUSE_MS))
+    throw busy()
+  }
+  return res
+}
+
 async function query(gql, variables) {
   const key = `${gql}:${JSON.stringify(variables)}`
   const cached = cacheGet(key)
   if (cached !== undefined) return cached
   try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
-    const res = await fetch(ANILIST_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ query: gql, variables }),
-      signal: controller.signal,
-    })
-    clearTimeout(timer)
+    const res = await send(gql, variables)
     if (!res.ok) {
       // Read the body for AniList's own explanation - they put a plain
       // sentence in errors[0].message, which beats any wording invented here.
@@ -108,7 +127,7 @@ async function query(gql, variables) {
     cacheSet(key, data)
     return data
   } catch (e) {
-    noteFailure(0, e?.message || '')
+    noteFailure(e?.status || 0, e?.message || '')
     return null
   }
 }
@@ -293,6 +312,7 @@ async function resolveAbsoluteEpisode(anilistId, absoluteEpisode) {
 }
 
 module.exports = {
+  send,
   getServiceStatus,
   searchAnime,
   getAnimeById,

@@ -479,6 +479,7 @@ module.exports = {
   backendFetch,
   isCircuitOpen,
   isTransientFailure,
+  retryAfterMsFrom,
   SUPABASE_URL,
   SUPABASE_ANON_KEY,
   // The backend's own address for an account's config - public files (avatars) live under it.
