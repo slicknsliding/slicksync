@@ -282,6 +282,7 @@ const nuvio = {
       if (pos <= 0 || (dur > 0 && pos >= dur * FINISHED)) continue
       const r = isEp ? { season: Number(p.season), episode: Number(p.episode), position: pos, duration: dur, at } : { position: pos, duration: dur, at }
       if (!t.resume || (r.at || 0) > (t.resume.at || 0)) t.resume = r
+      ;(t.stops = t.stops || []).push(r) // one per episode here, not one per show
     }
     for (const l of ws.library) {
       const id = l.content_id
@@ -317,10 +318,7 @@ const nuvio = {
           undo.progress.push({ key, before: { ...row } })
         }
       }
-      if (c.endResume) {
-        const r = read.state.get(item.id)?.resume
-        if (r) endResume(r.season ?? null, r.episode ?? null, r.at)
-      }
+      for (const r of c.endResume || []) endResume(r.season ?? null, r.episode ?? null, r.at)
       if (c.markWatched) {
         watched.push({ content_id: item.id, content_type: ctype, title: item.name || '', season: null, episode: null, watched_at: c.markWatched.at || now })
         undo.watched.push({ content_id: item.id, at: c.markWatched.at || now })

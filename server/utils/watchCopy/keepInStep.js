@@ -156,18 +156,20 @@ function merge(reads) {
 function leftBehind(target, label, merged, moves) {
   const out = []
   for (const [key, t] of target.read.state) {
-    const r = t.resume
     const src = merged.get(key)
-    if (!r || !src) continue
-    const ep = t.type === 'series' ? epKey(r.season, r.episode) : null
-    const here = ep ? t.episodes.get(ep) : t.watchedAt
-    const there = ep ? src.episodes.get(ep) : src.watchedAt
-    if (here == null || there == null || Math.min(here, there) < (r.at || 0)) continue
+    if (!t.resume || !src) continue
+    const ended = (t.stops || [t.resume]).filter((r) => {
+      const ep = t.type === 'series' ? epKey(r.season, r.episode) : null
+      const here = ep ? t.episodes.get(ep) : t.watchedAt
+      const there = ep ? src.episodes.get(ep) : src.watchedAt
+      return here != null && there != null && Math.min(here, there) >= (r.at || 0)
+    })
+    if (!ended.length) continue
     const name = src.name || src.id
     const got = moves.filter((m) => m.title === name && m.to.includes(label)).map((m) => new Date(m.at).getTime())
     // Stremio says when an item was last saved: only one nobody saved since.
     const savedAt = target.kind === 'stremio' ? Date.parse(target.read.raw.get(key)?._mtime) : null
-    if (savedAt == null ? got.length : got.includes(savedAt)) out.push({ key, id: t.id, type: t.type, name, changes: { endResume: true }, quiet: true })
+    if (savedAt == null ? got.length : got.includes(savedAt)) out.push({ key, id: t.id, type: t.type, name, changes: { endResume: ended }, quiet: true })
   }
   return out
 }

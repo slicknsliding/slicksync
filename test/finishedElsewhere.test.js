@@ -178,6 +178,12 @@ test('a Nuvio resume point an earlier version left behind goes too', async () =>
   assert.deepEqual(w.data.progress, [])
 })
 
+test('…also behind a newer one of the same show, which stays', async () => {
+  const w = world({ library: [stremioShow({ at: DONE, video: ep(3), watched: [ep(1), ep(2)], position: 1 })], watched: [nuvioSeen(1, DONE), nuvioSeen(2, DONE)], progress: [nuvioStopped(2, DONE - 60 * MIN), nuvioStopped(3, DONE, 5 * MIN)], moves: [moveTo('Nuvio · Sam')] })
+  await w.pass()
+  assert.deepEqual(w.data.progress.map((p) => p.progress_key), [`${SHOW}_s1e3`])
+})
+
 test('a film stopped on Nuvio and finished on Stremio leaves Continue Watching', async () => {
   const film = { _id: 'tt9', type: 'movie', name: 'Film', removed: false, temp: false, _mtime: 'x', state: { timeOffset: 0, duration: 100 * MIN, timesWatched: 1, flaggedWatched: 1, lastWatched: new Date(FINISHED).toISOString() } }
   const w = world({ library: [film], progress: [{ content_id: 'tt9', content_type: 'movie', video_id: 'tt9', season: null, episode: null, position: 40 * MIN, duration: 100 * MIN, last_watched: STOPPED, progress_key: 'tt9' }] })
