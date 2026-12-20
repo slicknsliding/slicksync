@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.116.1",
+    "date": "2026-12-20",
+    "title": "1.116.1 - A show finished in another app leaves Continue Watching",
+    "features": [],
+    "bugFixes": [
+      "Keep in step: stop part-way in an episode, finish it in another app, and Stremio moves on to the next episode that’s out, or the show leaves Continue Watching when there isn’t one. Stremio used to tick the episode but keep it there with the time left. Nuvio drops the old resume point too, for episodes and movies. If you went back to it since, your place stays.",
+      "Shows that were already stuck are put right on the next sync when they’re among the last 30 titles kept in step and you haven’t opened them in Stremio since. Dismiss any others once.",
+      "Copy watch history clears the old resume point the same way, and Undo puts it back.",
+      "An upcoming episode with a date but no time shows on its own day in Coming up and a person’s Upcoming. West of UTC it showed the day before, with a made-up time.",
+      "When AniList says it’s getting too many requests, SlickSync waits as long as it asks before sending more, and a list import says so."
+    ]
+  },
+  {
     "version": "1.116.0",
     "date": "2026-12-18",
     "title": "1.116.0 - Keep in step for everyone on one page, and an easier install",

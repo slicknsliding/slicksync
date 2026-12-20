@@ -1,6 +1,6 @@
 {
   "name": "slicksync",
-  "version": "1.116.0",
+  "version": "1.116.1",
   "description": "Multi-platform sync for Stremio, Nuvio, Jellyfin, AIOStreams and AIOMetadata.",
   "main": "server/index.js",
   "scripts": {
