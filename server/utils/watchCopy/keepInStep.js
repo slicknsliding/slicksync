@@ -18,7 +18,7 @@
 // the "Keep my apps in step" page (inStep.js) ties one person's Stremio, Nuvio
 // and Jellyfin together when each is its own person here.
 
-const { plan } = require('./plan')
+const { plan, epKey } = require('./plan')
 const { ADAPTERS } = require('./adapters')
 const locks = require('./locks')
 
@@ -150,6 +150,28 @@ function merge(reads) {
   return out
 }
 
+// Up to 1.116.0 a title finished elsewhere kept its resume point here, and so
+// stayed in Continue Watching. Those are put right: one this place received,
+// stopped in something that is finished and was not opened again since.
+function leftBehind(target, label, merged, moves) {
+  const out = []
+  for (const [key, t] of target.read.state) {
+    const r = t.resume
+    const src = merged.get(key)
+    if (!r || !src) continue
+    const ep = t.type === 'series' ? epKey(r.season, r.episode) : null
+    const here = ep ? t.episodes.get(ep) : t.watchedAt
+    const there = ep ? src.episodes.get(ep) : src.watchedAt
+    if (here == null || there == null || Math.min(here, there) < (r.at || 0)) continue
+    const name = src.name || src.id
+    const got = moves.filter((m) => m.title === name && m.to.includes(label)).map((m) => new Date(m.at).getTime())
+    // Stremio says when an item was last saved: only one nobody saved since.
+    const savedAt = target.kind === 'stremio' ? Date.parse(target.read.raw.get(key)?._mtime) : null
+    if (savedAt == null ? got.length : got.includes(savedAt)) out.push({ key, id: t.id, type: t.type, name, changes: { endResume: true }, quiet: true })
+  }
+  return out
+}
+
 const placeLabel = (p) => `${p.name}${p.profile && p.profile !== p.name ? ` · ${p.profile}` : ''}`
 
 // One person, one pass. Returns what moved. Anything that kept a place from
@@ -183,6 +205,8 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
     const merged = merge(from.map((r) => ({ label: placeLabel(r.place), state: r.read.state })))
     const result = plan(merged, target.read.state, { watched: true, resume: true, sinceMs: since })
     const items = result.items.filter((i) => i.outcome === 'copy')
+    const copied = new Set(items.map((i) => i.key))
+    items.push(...leftBehind(target, placeLabel(p), merged, info.moves).filter((i) => !copied.has(i.key)))
     if (!items.length) continue
     // A copy into this sign-in is running: this place waits for the next pass.
     const lockKey = locks.keyOf(accountId, watchCopy.parseSide(p.side, userId).personId, target.kind)
@@ -192,7 +216,7 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
       require('../ownWrites').note(target.signInId, w.own)
       const failed = new Set((w.failed || []).map((f) => f.key))
       for (const i of items) {
-        if (failed.has(i.key)) continue
+        if (i.quiet || failed.has(i.key)) continue
         const m = moved.get(i.key) || { title: i.name || i.id, what: i.from.text, from: merged.get(i.key)?.from || '', to: new Set() }
         m.to.add(placeLabel(p))
         moved.set(i.key, m)
