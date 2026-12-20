@@ -57,6 +57,8 @@ const open = new Map<string, () => void>();
 /** The entry showing, as far as this knows: what each step left. */
 let showing: Marked | null = null;
 let skipping = false;
+/** The passes began on this page, over windows closed on it: they go on until it is left. */
+let leaving = false;
 let skipTimer = 0;
 let seq = 0;
 const steps = new WeakMap<Event, boolean>();
@@ -86,7 +88,8 @@ export function watchBackCloses(): () => void {
     showing = to;
     const wasSkipping = skipping;
     skipping = false;
-    const step = backStep(from, to, (t) => open.has(t), wasSkipping);
+    const step = backStep(from, to, (t) => open.has(t), wasSkipping && !leaving);
+    leaving = step === 'back' && (leaving || !wasSkipping) && !!from?.slickWindow && to.slickBase === from.slickWindow;
     if (step === 'close') {
       const token = from?.slickWindow as string;
       const close = open.get(token);

@@ -1507,7 +1507,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     answer: 'Sign in to two apps or more, check who is who, and press Start. From then on, what anyone finishes or stops part-way on one app shows up on their others.',
     steps: [
       'Open Keep my apps in step and sign in to two or more apps.',
-      'Press Next. Each row is one person, matched by name. Tap an app on a row to pick a different profile, or leave it out.',
+      'Press Next. Profiles with the same name are matched already. Tap one under Not matched to say who it is, or the X on a matched one to take it off.',
       'Press Start. The page shows what moved last for each person.',
     ],
     details: [
