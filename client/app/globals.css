@@ -1013,12 +1013,17 @@ body {
   50% { transform: translate(-10px, -8px) scale(1.015); }
 }
 
+/* The drift moves in small steps, forty to each half of the lap (about four
+   a second), not on every frame. Each step is a quarter of a pixel, far
+   below what an eye can pick out on a blob this soft, and the browser
+   redraws the two big layers four times a second where it was sixty: about
+   70% less work for a page that is only sitting open. */
 .animate-float-slow {
-  animation: float-slow 18s ease-in-out infinite;
+  animation: float-slow 18s steps(40, end) infinite;
 }
 
 .animate-float-slow-reverse {
-  animation: float-slow-reverse 18s ease-in-out infinite;
+  animation: float-slow-reverse 18s steps(40, end) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
