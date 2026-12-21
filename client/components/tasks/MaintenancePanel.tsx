@@ -145,14 +145,12 @@ export function MaintenancePanel() {
   );
 
   useEffect(() => {
+    // A shared install shows none of the sections these fill in.
+    if (isPublicInstance) return;
     const id = setTimeout(() => {
-      // A shared install refuses these three, and each section already
-      // reads "not available" without an answer, so it does not ask.
-      if (!isPublicInstance) {
-        api.getBackupTargets().then(setTargets).catch(() => setTargets(null));
-        api.getDataBackup().then(setDataBackup).catch(() => setDataBackup(null));
-        api.getDbMaintenance().then(setMaint).catch(() => setMaint(null));
-      }
+      api.getBackupTargets().then(setTargets).catch(() => setTargets(null));
+      api.getDataBackup().then(setDataBackup).catch(() => setDataBackup(null));
+      api.getDbMaintenance().then(setMaint).catch(() => setMaint(null));
       api.getUpdateCapability().then(setCapability).catch(() => setCapability(null));
       api.getSyncSettings().then((ss) => {
         setAutoUpdateEnabled(ss.autoUpdateEnabled === true);
@@ -313,6 +311,10 @@ export function MaintenancePanel() {
       {/* --- Background jobs (folded) --- */}
       <BackgroundJobs />
 
+      {/* Database upkeep, updates and both kinds of backup are done on the
+          server by whoever runs it. On a shared install that is someone else,
+          and every one of these could only read "not available". */}
+      {!isPublicInstance && (<>
       {/* --- Database upkeep --- */}
       <Card padding="lg">
         <h3 className="text-base font-semibold text-default mb-1">Database upkeep</h3>
@@ -724,6 +726,7 @@ export function MaintenancePanel() {
           </div>
         )}
       </Card>
+      </>)}
 
     </div>
   );

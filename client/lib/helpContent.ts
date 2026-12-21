@@ -3304,6 +3304,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Everyday tools: Users, Groups, Addons, Automation and AIOSync. Data & templates: addon templates, library, history and configuration. Backup & recovery: automatic backups, the disaster-recovery kit and Move to a New Server. Schedules & health: Maintenance, automatic sync, addon health checks and scheduled tasks.',
       'Switching tiles never loses anything you were in the middle of - an import or a code you were typing is still there when you come back.',
       'In page design v2, Tasks is one page in four sections - Runs by itself, Everyday, Your data and Keeping it safe. Each schedule shows when it runs next; change it from the tile\'s ⋯ → Change schedule. Rarely used and destructive actions (Delete all, Reset, Import) sit in each tile\'s ⋯ menu.',
+      'On a shared install such as slicksync.vip, backups, the recovery kit and Move to a New Server are not shown, and Maintenance holds only the watch history check. Whoever runs the server looks after the rest.',
     ],
     href: '/tasks',
     linkLabel: 'Open Tasks',

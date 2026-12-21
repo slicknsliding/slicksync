@@ -24,9 +24,13 @@ export function TaskCategoryTiles({ categories, active, onSelect, isTV }: {
   onSelect: (key: string) => void;
   isTV: boolean;
 }) {
+  // Three tiles (a shared install has no Backup & recovery) share the row on
+  // a computer; on a phone the third takes the full width under the first two.
+  const three = categories.length === 3;
   return (
-    <nav className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6" aria-label="Task categories">
-      {categories.map((c) => {
+    <nav className={three ? 'grid grid-cols-2 lg:grid-cols-3 gap-3 mb-6' : 'grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6'} aria-label="Task categories">
+      {categories.map((c, i) => {
+        const cell = three && i === 2 ? 'h-full col-span-2 lg:col-span-1' : 'h-full';
         const on = active === c.key;
         const Icon = c.icon;
         const tile = (
@@ -48,8 +52,8 @@ export function TaskCategoryTiles({ categories, active, onSelect, isTV }: {
           </button>
         );
         return isTV
-          ? <TVFocusable key={c.key} focusKey={taskTileTVKey(c.key)} onEnterPress={() => onSelect(c.key)} className="h-full">{tile}</TVFocusable>
-          : <div key={c.key} className="h-full">{tile}</div>;
+          ? <TVFocusable key={c.key} focusKey={taskTileTVKey(c.key)} onEnterPress={() => onSelect(c.key)} className={cell}>{tile}</TVFocusable>
+          : <div key={c.key} className={cell}>{tile}</div>;
       })}
     </nav>
   );
