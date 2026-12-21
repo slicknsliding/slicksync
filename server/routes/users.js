@@ -4413,17 +4413,17 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     const np = require('../utils/nuvioProfiles')
     // Any person on the account will do; the account's own sign-in reads it.
     const main = user.stremioProfileId ? await sp.mainPersonOf(prisma, accountId, user.stremioAccountId) : user
-    if (!main?.stremioAuthKey) return { status: 400, message: 'User is not connected to Stremio' }
+    if (!main?.stremioAuthKey) return { status: 400, message: 'User is not connected to Stremio', nothingToShow: true, provider: 'stremio' }
     let synced
     try {
       synced = await sp.syncProfiles(prisma, { accountId, mainUser: main, authKey: decrypt(main.stremioAuthKey, req) })
     } catch (e) {
       if (/session does not exist|unauthori[sz]ed|invalid auth| 401/i.test(e?.message || '')) {
-        return { status: 502, message: `${main.username || 'This person'}'s Stremio sign-in has expired - reconnect them to see their profiles` }
+        return { status: 502, message: `${main.username || 'This person'}'s Stremio sign-in has expired - reconnect them to see their profiles`, nothingToShow: true, provider: 'stremio' }
       }
       return { status: 502, message: "Could not read this account's profiles from Stremio just now" }
     }
-    if (!synced) return { status: 400, message: 'User is not connected to Stremio' }
+    if (!synced) return { status: 400, message: 'User is not connected to Stremio', nothingToShow: true, provider: 'stremio' }
     const groupKey = sp.groupKey(synced.account.id)
     const profiles = synced.rows.map((r) => ({
       index: r.slot,
@@ -4447,16 +4447,16 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     const user = await prisma.user.findFirst({ where: { id, accountId } })
     if (!user) return { status: 404, message: 'User not found' }
     if ((user.providerType || 'stremio') === 'stremio') return stremioProfileContext(req, accountId, user)
-    if (user.providerType !== 'nuvio' || !user.nuvioUserId) return { status: 400, message: 'User is not connected to Nuvio' }
+    if (user.providerType !== 'nuvio' || !user.nuvioUserId) return { status: 400, message: 'User is not connected to Nuvio', nothingToShow: true, provider: 'nuvio' }
     const provider = createProvider(user, { decrypt, req })
-    if (!provider) return { status: 400, message: 'User is not connected to Nuvio' }
+    if (!provider) return { status: 400, message: 'User is not connected to Nuvio', nothingToShow: true, provider: 'nuvio' }
     let raw = []
     try {
       raw = await provider.getProfiles()
     } catch (e) {
       // An expired sign-in won't fix itself on a retry - say what to do.
       if (/authentication expired|session does not exist|unauthori[sz]ed|invalid auth| 401/i.test(e?.message || '')) {
-        return { status: 502, message: `${user.username || 'This person'}'s Nuvio sign-in has expired - reconnect them to see their profiles` }
+        return { status: 502, message: `${user.username || 'This person'}'s Nuvio sign-in has expired - reconnect them to see their profiles`, nothingToShow: true, provider: 'nuvio' }
       }
       return { status: 502, message: "Could not read this account's profiles from Nuvio just now" }
     }
@@ -4604,6 +4604,13 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
   router.get('/:id/profiles', async (req, res) => {
     try {
       const ctx = await profileContext(req, req.params.id)
+      // A person who is not connected, or whose sign-in has expired, has no
+      // profiles to show: that is an answer, not a failure. The card leaves
+      // itself out for an empty list, and the Users page (which waits for
+      // these before it shows) can keep the answer instead of asking again,
+      // and waiting again, on every visit. Changing a profile still says why
+      // it cannot, through the routes below.
+      if (ctx.status && ctx.nothingToShow) return res.json({ provider: ctx.provider, persons: [], profiles: [], misplaced: null })
       if (ctx.status) return res.status(ctx.status).json({ message: ctx.message })
       res.json(await profilesView(ctx))
     } catch (error) {

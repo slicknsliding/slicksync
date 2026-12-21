@@ -66,6 +66,23 @@ t('SlickSync’s own answers are never retried: JSON 404, 401, 403, 400, 500, su
   }
 })
 
+t('SlickSync’s own 502, 503 and 504 are answers too: said once, not asked again', async () => {
+  for (const status of [502, 503, 504]) {
+    run(() => new Response('{"message":"That sign-in has expired"}', { status, headers: { 'content-type': 'application/json; charset=utf-8' } }))
+    const r = await fetchWithReadRetry('/x', {}, 'GET')
+    assert.equal(r.status, status)
+    assert.equal((await r.json()).message, 'That sign-in has expired')
+    assert.equal(calls, 1)
+  }
+  // A proxy's page with the same status still is a blip.
+  run(() => new Response('<html>Bad gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } }), () => new Response('{}', { status: 200 }))
+  assert.equal((await fetchWithReadRetry('/x', {}, 'GET')).status, 200)
+  assert.equal(calls, 2)
+  run(() => new Response('Bad Gateway', { status: 502, headers: { 'content-type': 'text/plain; charset=utf-8' } }), () => new Response('{}', { status: 200 }))
+  assert.equal((await fetchWithReadRetry('/x', {}, 'GET')).status, 200)
+  assert.equal(calls, 2)
+})
+
 t('writes are never sent twice', async () => {
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
     run(new TypeError('Failed to fetch'))

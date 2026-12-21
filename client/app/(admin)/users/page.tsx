@@ -5,7 +5,7 @@ import { LoadError, EmptyState } from '@/components/ui/LoadState';
 import Head from 'next/head';
 import { useState, useCallback, useEffect, useMemo, useRef, Fragment } from 'react';
 import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { useRouter } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { Button, Card, Avatar, Badge, StatusBadge, SearchInput, ConfirmModal, SyncBadge, ToggleSwitch, Modal, Input, UserAvatar, ContextMenu, useContextMenu, SelectAllCheckbox, SelectionCheckbox, PageToolbar } from '@/components/ui';
@@ -120,6 +120,9 @@ interface UserDisplay {
 
 // Same 30 days Metrics uses for "at risk".
 const DORMANT_DAYS = 30;
+// The cards under the list that this visit has already waited for once (see
+// the effect that fills extrasReady). Kept for as long as the app stays open.
+const extrasAsked = new Set<string>();
 
 function isDormant(lastActive?: string | null, createdAt?: string | null): boolean {
   const since = lastActive || createdAt;
@@ -524,18 +527,21 @@ export default function UsersPage() {
 
   useEffect(() => {
     if (isLoading) return;
-    const endpoints = [
-      ...nuvioLogins.map((l) => `/users/${encodeURIComponent(l.anchorId)}/profiles`),
-      ...stremioLogins.map((l) => `/users/${encodeURIComponent(l.anchorId)}/profiles`),
-      ...householdOwners.map((o) => `/jellyfin/users/${encodeURIComponent(o.id)}/household`),
+    const extras = [
+      ...[...nuvioLogins, ...stremioLogins].map((l) => ({ key: `/users/${encodeURIComponent(l.anchorId)}/profiles`, load: () => api.getProfiles(l.anchorId) })),
+      ...householdOwners.map((o) => ({ key: `/jellyfin/users/${encodeURIComponent(o.id)}/household`, load: () => api.getHousehold(o.id) })),
     ];
-    if (endpoints.every((e) => api.peekGet(e) !== undefined)) { setExtrasReady(true); return; }
+    // Only what this browser has never seen is waited for, and each of those
+    // once: a card that could not be read used to make every visit ask for
+    // all of them again and hold the whole list until the last one answered.
+    // The cards refresh themselves once they are on the page.
+    const unseen = extras.filter((x) => api.peekGet(x.key) === undefined && !extrasAsked.has(x.key));
+    if (!unseen.length) { setExtrasReady(true); return; }
     let cancelled = false;
-    Promise.allSettled([
-      ...nuvioLogins.map((l) => api.getProfiles(l.anchorId)),
-      ...stremioLogins.map((l) => api.getProfiles(l.anchorId)),
-      ...householdOwners.map((o) => api.getHousehold(o.id)),
-    ]).then(() => { if (!cancelled) setExtrasReady(true); });
+    Promise.allSettled(unseen.map((x) => x.load())).then(() => {
+      for (const x of unseen) extrasAsked.add(x.key);
+      if (!cancelled) setExtrasReady(true);
+    });
     return () => { cancelled = true; };
   }, [isLoading, nuvioLogins, stremioLogins, householdOwners]);
 
