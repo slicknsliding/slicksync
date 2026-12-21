@@ -146,9 +146,13 @@ export function MaintenancePanel() {
 
   useEffect(() => {
     const id = setTimeout(() => {
-      api.getBackupTargets().then(setTargets).catch(() => setTargets(null));
-      api.getDataBackup().then(setDataBackup).catch(() => setDataBackup(null));
-      api.getDbMaintenance().then(setMaint).catch(() => setMaint(null));
+      // A shared install refuses these three, and each section already
+      // reads "not available" without an answer, so it does not ask.
+      if (!isPublicInstance) {
+        api.getBackupTargets().then(setTargets).catch(() => setTargets(null));
+        api.getDataBackup().then(setDataBackup).catch(() => setDataBackup(null));
+        api.getDbMaintenance().then(setMaint).catch(() => setMaint(null));
+      }
       api.getUpdateCapability().then(setCapability).catch(() => setCapability(null));
       api.getSyncSettings().then((ss) => {
         setAutoUpdateEnabled(ss.autoUpdateEnabled === true);

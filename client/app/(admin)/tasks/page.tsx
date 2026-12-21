@@ -315,6 +315,10 @@ export default function TasksPage() {
   const [deletingBackup, setDeletingBackup] = useState<string | null>(null);
 
   const fetchBackups = () => {
+    // Backups are kept by a self-hosted install only. A shared one has no
+    // such list, and asking for it showed "HTTP 404: Not Found" on every
+    // visit to this page.
+    if ((process.env.NEXT_PUBLIC_INSTANCE_TYPE || 'private') === 'public') return;
     setLoadingBackups(true);
     api.listBackups()
       .then(setBackups)

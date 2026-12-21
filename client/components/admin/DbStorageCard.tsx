@@ -38,6 +38,8 @@ export function DbStorageCard() {
   const [report, setReport] = useState<DbSizeReport | null>(null);
 
   useEffect(() => {
+    // A shared install has no report to give: asking only earned a 404.
+    if ((process.env.NEXT_PUBLIC_INSTANCE_TYPE || 'private') === 'public') return;
     api.getDbSizeReport().then(setReport).catch(() => setReport({ supported: false }));
   }, []);
 
