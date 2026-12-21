@@ -83,6 +83,19 @@ function moveOn(st, showId, seen, ids, now) {
 const CHANGED_SLACK_MS = 2 * 60 * 1000
 const changedSince = (currentAt, copiedAt) => msOf(currentAt) > msOf(copiedAt) + CHANGED_SLACK_MS
 
+// Stremio orders Continue Watching by an item's _mtime, and its devices take
+// the server's copy of an item only when that _mtime is a whole second or more
+// past their own. So a copy is stamped with when the title was really watched:
+// it then sits where it would had it been watched in Stremio, not in front of
+// everything played there since. It is never stamped earlier than a second
+// past the item already there, or every device holding that one would keep
+// its own and write it back over the copy.
+function stremioStamp(there, watchedAt, now) {
+  const held = msOf(there?._mtime)
+  const least = held ? (Math.floor(held / 1000) + 1) * 1000 : 0
+  return new Date(Math.max(Math.min(watchedAt || 0, now), least) || now).toISOString()
+}
+
 function blankTitle(id, type, name, poster) {
   return { id, type, name: name || null, poster: poster || posterFor(id), watchedAt: null, episodes: new Map(), resume: null, inLibrary: false, lastActivity: 0 }
 }
@@ -155,12 +168,15 @@ const stremio = {
       }
       const st = next.state = next.state || {}
       let newest = msOf(st.lastWatched)
+      // When what this copy brings was really watched: the item's stamp.
+      let watchedAt = 0
       let wrote = false
       if (c.markWatched) {
         st.timesWatched = Math.max(1, Number(st.timesWatched) || 0)
         st.flaggedWatched = 1
         st.timeOffset = 0
         newest = Math.max(newest, c.markWatched.at || now)
+        watchedAt = Math.max(watchedAt, c.markWatched.at || now)
         wrote = true
       }
       if (c.addEpisodes?.length || (c.endResume && item.type === 'series')) {
@@ -174,7 +190,7 @@ const stremio = {
           let finishedAt = 0
           for (const e of c.addEpisodes || []) {
             const vid = `${item.id}:${e.season}:${e.episode}`
-            if (ids.includes(vid)) { set.add(vid); newest = Math.max(newest, e.at || 0); finishedAt = Math.max(finishedAt, e.at || now) }
+            if (ids.includes(vid)) { set.add(vid); newest = Math.max(newest, e.at || 0); watchedAt = Math.max(watchedAt, e.at || 0); finishedAt = Math.max(finishedAt, e.at || now) }
           }
           if (set.size > size) { st.watched = writeWatched(set, ids); wrote = true }
           if (Number(st.timeOffset) > 0 && set.has(st.video_id) && (c.endResume || st.timeOffset === 1 || finishedAt >= stoppedAt)) {
@@ -196,17 +212,20 @@ const stremio = {
           st.episode = r.episode
         } else st.video_id = item.id
         newest = Math.max(newest, r.at || now)
+        watchedAt = Math.max(watchedAt, r.at || now)
         next.temp = next.removed ? true : next.temp
         wrote = true
       }
       if (c.addLibrary) {
         next.removed = false
         next.temp = false
+        // Added to the library with nothing watched: added now, as in the app.
+        if (!watchedAt) watchedAt = now
         wrote = true
       }
       if (!wrote) continue
       if (newest) st.lastWatched = new Date(newest).toISOString()
-      next._mtime = new Date(now).toISOString()
+      next._mtime = stremioStamp(before, watchedAt, now)
       changes.push(next)
       undo.push({ id: item.id, before, mtime: next._mtime })
     }
@@ -230,9 +249,12 @@ const stremio = {
       // never listed, never in Continue Watching, never even synced to a
       // device. Copying the title again later writes a fresh item over it
       // (the reader only takes movies and shows).
+      // One second past the copy's stamp: enough for every device to take it,
+      // and the title stays where it was, not at the front.
+      const stamp = stremioStamp(cur, 0, now)
       const back = u.before
-        ? { ...u.before, _mtime: new Date(now).toISOString() }
-        : { _id: u.id, name: cur?.name || '', type: 'other', poster: '', posterShape: 'poster', removed: true, temp: false, _ctime: cur?._ctime || new Date(now).toISOString(), _mtime: new Date(now).toISOString(), state: { lastWatched: null, timeWatched: 0, timeOffset: 0, overallTimeWatched: 0, timesWatched: 0, flaggedWatched: 0, duration: 0, video_id: null, watched: null, noNotif: false }, behaviorHints: { defaultVideoId: null, featuredVideoId: null, hasScheduledVideos: false } }
+        ? { ...u.before, _mtime: stamp }
+        : { _id: u.id, name: cur?.name || '', type: 'other', poster: '', posterShape: 'poster', removed: true, temp: false, _ctime: cur?._ctime || new Date(now).toISOString(), _mtime: stamp, state: { lastWatched: null, timeWatched: 0, timeOffset: 0, overallTimeWatched: 0, timesWatched: 0, flaggedWatched: 0, duration: 0, video_id: null, watched: null, noNotif: false }, behaviorHints: { defaultVideoId: null, featuredVideoId: null, hasScheduledVideos: false } }
       puts.push(back)
     }
     for (let i = 0; i < puts.length; i += 50) await provider.addLibraryItem(puts.slice(i, i + 50))
