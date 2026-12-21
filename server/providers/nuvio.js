@@ -30,6 +30,25 @@ const { mapLimit } = require('../utils/mapLimit')
 const tokenCache = new Map()      // userId -> { accessToken, refreshToken }
 const refreshPromises = new Map() // userId -> Promise<string> (in-flight refresh)
 
+// Sign-ins Nuvio has said are gone, by Nuvio userId. A refresh token that is
+// not found, already used or whose session ended never works again, yet every
+// operation builds a fresh provider and each one asked for it anew: about a
+// thousand refused calls in three days on an instance with five such people.
+// The answer is remembered for that exact token, so a new one (the person
+// reconnected) is tried at once, and it is looked at again after a few hours
+// in case the answer was wrong.
+const deadSignIns = new Map() // userId -> { token, until }
+const DEAD_SIGN_IN_RECHECK_MS = 6 * 60 * 60 * 1000
+function isSignInGone(e) {
+  return (e?.status === 400 || e?.status === 401) && /invalid refresh token|refresh token not found|refresh_token_not_found|refresh_token_already_used|session_not_found/i.test(String(e?.message || ''))
+}
+function signInExpired(cause) {
+  const err = new Error('Provider authentication expired')
+  err.code = 'PROVIDER_AUTH_EXPIRED'
+  if (cause) err.cause = cause
+  return err
+}
+
 // One write at a time per person and profile. A list is replaced by deleting
 // it and inserting the new one, so two writes for the same list that overlap
 // can interleave (delete, delete, insert, insert) and leave it holding both,
@@ -250,14 +269,18 @@ function createNuvioProvider({ refreshToken: initialRefreshToken, userId, profil
     const existing = refreshPromises.get(userId)
     if (existing) return existing
 
+    const currentRefreshToken = tokenCache.get(userId)?.refreshToken || initialRefreshToken
+    const dead = deadSignIns.get(userId)
+    if (dead && dead.token === currentRefreshToken && Date.now() < dead.until) throw signInExpired()
+
     const promise = (async () => {
       try {
-        const currentRefreshToken = tokenCache.get(userId)?.refreshToken || initialRefreshToken
         const result = await refreshNuvioToken(currentRefreshToken, await getServerConfig())
         const newAccessToken = result.access_token
         const newRefreshToken = result.refresh_token || currentRefreshToken
 
         tokenCache.set(userId, { accessToken: newAccessToken, refreshToken: newRefreshToken })
+        deadSignIns.delete(userId)
 
         // The old refresh token is spent the moment Nuvio answers, so the new
         // one has to reach the database. A failed save is retried, and is not
@@ -277,10 +300,14 @@ function createNuvioProvider({ refreshToken: initialRefreshToken, userId, profil
         // A backend address that is refused is not an expired sign-in, and
         // reconnecting cannot help; the person is told what is actually wrong.
         if (e?.code === 'BACKEND_REFUSED') throw e
-        const err = new Error('Provider authentication expired')
-        err.code = 'PROVIDER_AUTH_EXPIRED'
-        err.cause = e
-        throw err
+        if (isSignInGone(e)) {
+          deadSignIns.set(userId, { token: currentRefreshToken, until: Date.now() + DEAD_SIGN_IN_RECHECK_MS })
+          // The token kept in memory is spent. Without this it went on being
+          // used ahead of the one in the database, so a person who
+          // reconnected stayed "expired" until the server restarted.
+          if (tokenCache.get(userId)?.refreshToken === currentRefreshToken) tokenCache.delete(userId)
+        }
+        throw signInExpired(e)
       } finally {
         refreshPromises.delete(userId)
       }
@@ -923,5 +950,6 @@ module.exports = {
     WRITE_RETRY,
     clearMetaCache() { metaCache.clear() },
     metaCacheSize() { return metaCache.size },
+    DEAD_SIGN_IN_RECHECK_MS,
   }
 }
