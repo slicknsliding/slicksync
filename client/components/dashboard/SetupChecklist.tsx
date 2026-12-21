@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { api } from '@/lib/api';
 import { CheckCircleIcon, ChevronDownIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Glide } from '@/components/ui/Glide';

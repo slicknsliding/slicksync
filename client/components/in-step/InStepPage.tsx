@@ -5,7 +5,7 @@
 // that only wants that (lib/arrange usePurpose), and there for anyone else.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, LockClosedIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Header } from '@/components/layout/Header';
 import { CreateUserModal } from '@/components/modals/CreateUserModal';

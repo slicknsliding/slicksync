@@ -3,7 +3,7 @@
 import { Fragment, useState, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { api, Invitation, Group, InviteRequest } from '@/lib/api';
 import { copyToClipboard } from '@/lib/clipboard';
 import { Header, Breadcrumbs } from '@/components/layout/Header';

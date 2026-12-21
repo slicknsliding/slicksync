@@ -10,7 +10,7 @@
 // Nuvio profile on the main profile's addons - the card says why.
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { ShieldCheckIcon } from '@heroicons/react/24/outline';
 import { toast } from '@/components/ui/Toast';
 import { MiniSwitch, chipClass } from '@/components/user/ScreenTimePanel';

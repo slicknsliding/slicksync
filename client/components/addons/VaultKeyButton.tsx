@@ -8,7 +8,7 @@
 // pick, and goes straight into the field, never into a message or address.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { KeyIcon } from '@heroicons/react/24/outline';
 import { AnchoredPopup } from '@/components/user/AnchoredPopup';
 import { toast } from '@/components/ui/Toast';

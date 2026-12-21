@@ -6,7 +6,7 @@
 // Searching swaps the sections for one ranked list. Sections move, fold and
 // hide through Arrange.
 
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import { ArrangeSection } from '@/components/ui/Arrange';
 import type { PageArrange } from '@/lib/arrange';

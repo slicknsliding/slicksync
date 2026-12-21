@@ -7,7 +7,7 @@
 // a passphrase) opens in a panel; Delete all and Reset sit in each tile's ⋯.
 
 import { Children, createContext, isValidElement, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import {
   ArrowDownTrayIcon, ArrowPathIcon, ArrowUpTrayIcon, ArrowsRightLeftIcon, ArchiveBoxIcon, ArrowUturnLeftIcon,
   BoltIcon, CheckCircleIcon, ClockIcon, Cog6ToothIcon, DocumentArrowDownIcon,

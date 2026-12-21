@@ -6,7 +6,7 @@
 // page itself (app/(admin)/users/[id]/page.tsx) keeps all the data and handlers.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { ShareIcon } from '@heroicons/react/24/outline';
 import { UserAvatar } from '@/components/ui';
 import { api, type User, type WatchCopySide } from '@/lib/api';

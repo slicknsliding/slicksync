@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import { JellyfinLogo } from '@/components/jellyfin/JellyfinLogo';
 import type { ConfigServerLink } from '@/lib/api';

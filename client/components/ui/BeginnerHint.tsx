@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { LightBulbIcon } from '@heroicons/react/24/outline';
 import { useBeginnerMode } from '@/lib/beginnerMode';
 

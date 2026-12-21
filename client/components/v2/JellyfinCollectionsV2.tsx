@@ -7,7 +7,7 @@
 // and handlers; this only draws them.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import {
   ChevronDownIcon, EyeIcon, EyeSlashIcon, ServerStackIcon, Squares2X2Icon, TrashIcon,
 } from '@heroicons/react/24/outline';

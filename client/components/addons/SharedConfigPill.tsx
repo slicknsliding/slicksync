@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { LinkIcon } from '@heroicons/react/24/outline';
 import { joinNames, type SharedPeer } from '@/lib/sharedConfig';
 

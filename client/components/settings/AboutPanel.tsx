@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { InformationCircleIcon } from '@heroicons/react/24/outline';
 import { Card } from '@/components/ui';
 import { PageSection } from '@/components/layout/PageContainer';

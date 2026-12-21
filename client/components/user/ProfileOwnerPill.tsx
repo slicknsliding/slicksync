@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { useRouter } from 'next/navigation';
 import { Badge } from '@/components/ui';
 import { useIsTV } from '@/lib/hooks/useIsTV';

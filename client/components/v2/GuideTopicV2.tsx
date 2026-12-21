@@ -7,7 +7,7 @@
 // and the related guides sit in a column on the right; on a phone they follow
 // at the end. Sections move, fold and hide through Arrange.
 
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { ArrowLeftIcon, LightBulbIcon } from '@heroicons/react/24/outline';
 import { ArrangeSection } from '@/components/ui/Arrange';
 import type { PageArrange } from '@/lib/arrange';

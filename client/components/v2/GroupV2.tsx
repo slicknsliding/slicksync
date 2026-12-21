@@ -7,7 +7,7 @@
 // data, handlers and modals, this only draws them.
 
 import { useEffect, useMemo, type ReactNode } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import {
   ArrowPathIcon, ArrowUturnLeftIcon, Bars3Icon, PencilIcon, PlusIcon, PowerIcon,
   PhotoIcon, PuzzlePieceIcon, TrashIcon, UserMinusIcon, UsersIcon, XMarkIcon,

@@ -8,7 +8,7 @@ import { api, Addon, StremioAddon, MergeCandidate, MergePreview, MergeInfo, User
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useTheme } from '@/lib/theme';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { Header, Breadcrumbs } from '@/components/layout/Header';
 import { NebulaPageHeading } from '@/components/layout/NebulaTopbar';
 import { PeopleNav } from '@/components/user/PeopleNav';
