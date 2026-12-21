@@ -14,8 +14,12 @@
 // rewrite adds nothing, so the backend took every visitor for 127.0.0.1 (the
 // Vault History, the sign-in limits). A header that is already there is left
 // alone.
+//
+// And it answers for page files of earlier versions, which a tab left open
+// across an update still asks for (see next-old-files.js).
 
 const http = require('http')
+const { fromEnvironment } = require('./next-old-files')
 
 const CAP_BYTES = 55 * 1024 * 1024
 
@@ -39,10 +43,20 @@ function capped(listener) {
   }
 }
 
+// Only where a built frontend and a data folder are (the container): null
+// anywhere else, and then nothing changes.
+let oldFiles = null
+try { oldFiles = fromEnvironment() } catch { oldFiles = null }
+// After the server is up: copying a few megabytes must not hold the start.
+if (oldFiles) setTimeout(() => { try { oldFiles.keepThisBuild() } catch {} }, 5000)
+
 const createServer = http.createServer
 http.createServer = function (...args) {
   const i = args.findIndex((a) => typeof a === 'function')
-  if (i >= 0) args[i] = capped(withVisitorAddress(args[i]))
+  if (i >= 0) {
+    const wrapped = oldFiles ? oldFiles.withOldFiles(args[i]) : args[i]
+    args[i] = capped(withVisitorAddress(wrapped))
+  }
   return createServer.apply(this, args)
 }
 
