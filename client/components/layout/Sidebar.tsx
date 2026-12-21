@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import Link from 'next/link';
+import { IntentLink } from './IntentLink';
 import { SlickSyncLogo } from '@/components/ui/SlickSyncLogo';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useDroppable } from '@dnd-kit/core';
@@ -90,7 +90,7 @@ function NavItem({ name, href, icon: Icon, isActive, index, onNavigate }: NavIte
       animate={{ opacity: 1, x: 0 }}
       transition={{ delay: index * 0.03 }}
     >
-      <Link
+      <IntentLink
         href={href}
         onClick={onNavigate}
         className={`nav-item-hover-pill relative flex items-center gap-3 px-3 py-2.5 rounded-xl group overflow-hidden ${isActive ? 'text-primary' : 'text-muted'} ${isOver ? 'side-link-over' : ''}`}
@@ -120,7 +120,7 @@ function NavItem({ name, href, icon: Icon, isActive, index, onNavigate }: NavIte
             Drop to move
           </span>
         )}
-      </Link>
+      </IntentLink>
     </motion.div>
   );
 }
@@ -297,7 +297,7 @@ export function SidebarFrame({ sections, homeHref, isOpen = false, onClose, isIt
           className="p-5 hidden md:block"
           style={{ borderBottom: '1px solid var(--color-surface-border)' }}
         >
-          <Link href={homeHref} className="flex items-center gap-3">
+          <IntentLink href={homeHref} className="flex items-center gap-3">
             <motion.div
               whileHover={{ scale: 1.08, rotate: 3 }}
               transition={{ duration: 0.2 }}
@@ -323,7 +323,7 @@ export function SidebarFrame({ sections, homeHref, isOpen = false, onClose, isIt
                 SlickSync
               </h1>
             </div>
-          </Link>
+          </IntentLink>
         </div>
 
         {/* Navigation Sections. overscroll-contain stops scroll chaining -

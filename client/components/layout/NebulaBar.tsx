@@ -9,7 +9,7 @@
 // bars can't drift apart. Colors come from the active theme's CSS variables.
 
 import { useBackCloses } from '@/lib/hooks/useBackCloses';
-import Link from 'next/link';
+import { IntentLink } from './IntentLink';
 import { usePathname, useRouter } from 'next/navigation';
 import { ComponentType, Fragment, ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotionConfig } from 'framer-motion';
@@ -319,7 +319,7 @@ export function NebulaBar({
     const isActiveLink = isActive(link.href);
     const Icon = link.icon;
     const navLink = (
-      <Link
+      <IntentLink
         href={link.href}
         tabIndex={isTV ? -1 : undefined}
         onClick={closeMobileNav}
@@ -328,7 +328,7 @@ export function NebulaBar({
       >
         {!words && <Icon className={isTV ? 'w-3.5 h-3.5 shrink-0' : 'w-4 h-4 shrink-0'} />}
         {link.label}
-      </Link>
+      </IntentLink>
     );
     // This row previously had no D-pad wiring at all - Up out of
     // a page's own TV content had nowhere to go, which is why
@@ -491,7 +491,7 @@ export function NebulaBar({
             </button>
           )}
           {!noLogo && (
-          <Link href={homeHref} aria-label="SlickSync home" className={isTV ? 'flex items-center gap-2 justify-center min-w-0' : `flex items-center gap-2 ${smallLogo ? 'md:gap-3' : 'md:gap-4'} justify-center min-w-0 shrink-0`}>
+          <IntentLink href={homeHref} aria-label="SlickSync home" className={isTV ? 'flex items-center gap-2 justify-center min-w-0' : `flex items-center gap-2 ${smallLogo ? 'md:gap-3' : 'md:gap-4'} justify-center min-w-0 shrink-0`}>
             <div
               data-fx-logo=""
               className={isTV ? 'w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0' : smallLogo ? 'w-8 h-8 md:w-11 md:h-11 rounded-lg md:rounded-xl flex items-center justify-center flex-shrink-0' : 'w-10 h-10 md:w-16 md:h-16 rounded-2xl flex items-center justify-center flex-shrink-0'}
@@ -515,7 +515,7 @@ export function NebulaBar({
             >
               SlickSync
             </b>
-          </Link>
+          </IntentLink>
           )}
           {/* One row, on the left: the links sit beside the logo. */}
           {inline && (

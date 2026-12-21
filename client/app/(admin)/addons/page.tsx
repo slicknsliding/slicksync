@@ -6,7 +6,7 @@ import { LoadError, EmptyState } from '@/components/ui/LoadState';
 import Head from 'next/head';
 import { useState, useCallback, useEffect, useMemo, useRef, Fragment } from 'react';
 import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { useRouter } from 'next/navigation';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { SharedConfigPill } from '@/components/addons/SharedConfigPill';

@@ -4,7 +4,7 @@ import { LoadError } from '@/components/ui/LoadState';
 import { useState, memo, useEffect, useMemo, useRef, useCallback, Suspense, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { useTheme } from '@/lib/theme';
