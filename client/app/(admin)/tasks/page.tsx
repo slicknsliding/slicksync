@@ -2709,19 +2709,20 @@ function ScheduledTasksSection({ syncFrequency, backupDays, healthCheckMinutes }
         {scheduledTasks.map((task) => (
           <div
             key={task.id}
-            className="flex items-center gap-4 p-3 rounded-xl bg-surface-hover border border-default"
+            className="flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-2.5 p-3 rounded-xl bg-surface-hover border border-default"
           >
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${task.iconBg}`}>
+            <div className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center ${task.iconBg}`}>
               {task.icon}
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1">
                 <h4 className="text-sm font-medium text-default truncate">{task.name}</h4>
-                <Badge variant="muted" size="sm">{task.frequency}</Badge>
+                <Badge variant="muted" size="sm" className="whitespace-nowrap shrink-0">{task.frequency}</Badge>
               </div>
               <p className="text-xs text-muted">{task.description}</p>
             </div>
-            <div className="text-right">
+            {/* A phone: the next run takes its own line under the row, how soon on the left and the date on the right. */}
+            <div className="basis-full sm:basis-auto flex sm:block flex-wrap items-baseline justify-between gap-x-3 text-left sm:text-right">
               <p className="text-sm font-medium text-primary">{formatNextRun(task.nextRun)}</p>
               <p className="text-xs text-subtle">{formatDateTime(task.nextRun)}</p>
             </div>

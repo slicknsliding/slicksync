@@ -2126,7 +2126,11 @@ select:not(.appearance-none) {
 }
 .stretch-handle-on { transform: scale(1.12); }
 .stretch-handle:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
-@media (pointer: coarse) { .stretch-handle { width: 36px; height: 36px; margin: -18px 0 0 -18px; } }
+/* A finger: the same 30px disc as a mouse (a bigger one covers the next
+   card's buttons), with a touch area that is taller, never wider: on a phone
+   it sits at the screen's edge. The button carries `absolute`, so the
+   icon-button touch rule leaves it on its corner. */
+@media (pointer: coarse) { .stretch-handle::after { inset: -7px 0 !important; } }
 .stretch-ghost {
   position: absolute; z-index: 20; pointer-events: none; border-radius: 16px;
   border: 2px dashed var(--color-primary); background: color-mix(in srgb, var(--color-primary) 14%, transparent);

@@ -147,8 +147,8 @@ export function StretchHandle({ arrange, id, kind = 'cards', label = 'cards' }: 
   const isTV = useIsTV();
   const ref = useRef<HTMLButtonElement | null>(null);
   const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
-  // While dragging: the first card's corner (x0, y0), the outline's size and its label, and how wide the grid is.
-  const [drag, setDrag] = useState<{ x0: number; y0: number; w: number; h: number; text: string; room: number } | null>(null);
+  // While dragging: the first card's corner (x0, y0), the outline's size and its label, how wide the grid is, and the furthest right the handle may sit.
+  const [drag, setDrag] = useState<{ x0: number; y0: number; w: number; h: number; text: string; room: number; most: number } | null>(null);
   const pending = useRef<(() => void) | null>(null);
   const on = arrange.arranging && !isTV;
 
@@ -156,6 +156,11 @@ export function StretchHandle({ arrange, id, kind = 'cards', label = 'cards' }: 
   const firstCard = () => {
     const h = host();
     return h ? [...h.children].find((c) => !(c as HTMLElement).dataset.stretchUi) as HTMLElement | undefined : undefined;
+  };
+  // The furthest right the handle's centre may sit: its 30px disc stays 2px inside the screen (a full-width card on a phone ends at the edge).
+  const mostRight = () => {
+    const h = host();
+    return h ? document.documentElement.clientWidth - h.getBoundingClientRect().left - h.clientLeft - 17 : Infinity;
   };
 
   // Sit on the first card's bottom-right corner, and follow it as things move.
@@ -168,7 +173,7 @@ export function StretchHandle({ arrange, id, kind = 'cards', label = 'cards' }: 
       const c = firstCard();
       if (!c) { setSpot(null); return; }
       const inset = kind === 'row' ? 22 : 0;
-      setSpot({ x: c.offsetLeft + c.offsetWidth - inset, y: c.offsetTop + c.offsetHeight - inset });
+      setSpot({ x: Math.min(c.offsetLeft + c.offsetWidth - inset, mostRight()), y: c.offsetTop + c.offsetHeight - inset });
     };
     place();
     const ro = new ResizeObserver(place);
@@ -207,13 +212,13 @@ export function StretchHandle({ arrange, id, kind = 'cards', label = 'cards' }: 
     const c = firstCard();
     if (!c) return;
     const left = c.getBoundingClientRect().left;
-    const x0 = c.offsetLeft, y0 = c.offsetTop, room = host()?.clientWidth || 0;
+    const x0 = c.offsetLeft, y0 = c.offsetTop, room = host()?.clientWidth || 0, most = mostRight();
     const btn = e.currentTarget;
     btn.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
       const m = measure(ev.clientX - left);
       pending.current = () => arrange.setCardSizing(id, m.keep);
-      setDrag({ x0, y0, room, w: m.w, h: m.h, text: m.text });
+      setDrag({ x0, y0, room, most, w: m.w, h: m.h, text: m.text });
     };
     const up = () => {
       btn.removeEventListener('pointermove', move);
@@ -246,7 +251,7 @@ export function StretchHandle({ arrange, id, kind = 'cards', label = 'cards' }: 
     arrange.setCardSizing(id, measure(wanted).keep);
   };
 
-  const at = drag ? { x: drag.x0 + drag.w, y: drag.y0 + drag.h } : spot;
+  const at = drag ? { x: Math.min(drag.x0 + drag.w, drag.most), y: drag.y0 + drag.h } : spot;
   return (
     <>
       {drag && (
@@ -259,7 +264,7 @@ export function StretchHandle({ arrange, id, kind = 'cards', label = 'cards' }: 
         ref={ref}
         type="button"
         data-stretch-ui="1"
-        className={`stretch-handle${drag ? ' stretch-handle-on' : ''}`}
+        className={`absolute stretch-handle${drag ? ' stretch-handle-on' : ''}`}
         style={{ left: at.x, top: at.y }}
         aria-label={`Card size of ${label}: drag, or press the left and right arrows`}
         title="Drag to make the cards bigger or smaller"
