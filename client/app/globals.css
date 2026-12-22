@@ -1929,6 +1929,19 @@ html[data-motion="reduced"] .animate-spin {
 @media (max-width: 420px) { .menu-where { display: none; } }
 /* One-row bar, scrolled: the bell and palette dock at its right end, so the links stop short of them. */
 .nebula-inline-docked { padding-right: 96px; }
+/* Phones, scrolled: the logo stays centered between two spacers, and moves left only when the bell
+   and palette docked at the right end (TopbarActions) would touch it. A name that still doesn't fit
+   wraps onto a second line, which is clipped away, so the mark is left on its own. */
+@media (max-width: 767px) {
+  .nebula-logo-docked { gap: 0; }
+  .nebula-logo-docked::before, .nebula-logo-docked::after { content: ''; flex: 1 1 0; min-width: calc(2.5rem + 6px); }
+  .nebula-logo-docked-actions::after { min-width: calc(3.25rem + 17px); }
+  .nebula-logo-docked-account::after { min-width: calc(7.625rem + 14px); }
+  .nebula-logo-docked > a { flex: 0 1 auto; flex-wrap: wrap; row-gap: 4rem; height: 2.5rem; clip-path: inset(-3rem); }
+  .nebula-logo-docked-small > a { height: 2rem; }
+  /* The mark shrinks no further than the glyph in it: in less room than that (max-width turns negative) it goes. */
+  .nebula-logo-docked > a > [data-fx-logo] { flex-shrink: 1; min-width: 0; max-width: calc((100% - 1.75rem) * 999); height: auto; aspect-ratio: 1; overflow: hidden; }
+}
 
 /* Page design v2 (components/v2). */
 .v2-status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; }

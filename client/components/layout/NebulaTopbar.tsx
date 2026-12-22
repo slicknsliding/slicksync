@@ -123,6 +123,7 @@ export function NebulaTopbar() {
       look={{ rows: arranged.rows ?? 2, logo: arranged.logo ?? 'large', align: arranged.align ?? 'center' }}
       homeHref={inStep ? IN_STEP_PAGE : '/'}
       menu={menu}
+      docksActions
       account={inStep ? null : <PanelSwitcher mode="admin" userInfo={accountInfo} onLogout={handleLogout} variant="compact" align="left" />}
     />
   );

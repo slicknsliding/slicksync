@@ -159,6 +159,7 @@ export function NebulaBar({
   homeHref,
   menu,
   account,
+  docksActions = false,
 }: {
   sections: NebulaNavSection[];
   /** Pages hidden from the bar, reached from a More pill at its end. */
@@ -171,6 +172,8 @@ export function NebulaBar({
   menu: { isOpen: boolean; onOpen: () => void; onClose: () => void };
   /** The account button; none while its menu is under More (the short menu). */
   account: ReactNode | null;
+  /** These pages have the search and bell buttons, which dock in the logo row once scrolled (TopbarActions). */
+  docksActions?: boolean;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -463,7 +466,7 @@ export function NebulaBar({
             bell inside this row, at the far end from the hamburger, once the
             page heading scrolls past, instead of floating them over the page
             under the bar. */}
-        <div data-nebula-logo-row className={isTV ? 'relative flex items-center justify-center gap-2 mb-1.5' : inline ? `relative flex items-center gap-3${placement === 'bar' ? ' pr-14' : ''}${isScrolled ? ' nebula-inline-docked' : ''}` : `relative flex items-center justify-center gap-2 md:gap-4${logoRowHidden ? ' hidden' : ''}`}>
+        <div data-nebula-logo-row className={isTV ? 'relative flex items-center justify-center gap-2 mb-1.5' : inline ? `relative flex items-center gap-3${placement === 'bar' ? ' pr-14' : ''}${isScrolled ? ' nebula-inline-docked' : ''}` : `relative flex items-center justify-center gap-2 md:gap-4${logoRowHidden ? ' hidden' : ''}${isScrolled ? ` nebula-logo-docked${smallLogo ? ' nebula-logo-docked-small' : ''}${!docksActions ? '' : placement === 'bar' && account ? ' nebula-logo-docked-actions nebula-logo-docked-account' : ' nebula-logo-docked-actions'}` : ''}`}>
           {/* Hamburger - never on TV (nav is always shown inline there
               instead, see navVisible below); on mobile AND desktop alike,
               only once scrolled - nav shows inline at the top of the page
