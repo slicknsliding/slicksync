@@ -191,10 +191,25 @@ function filterManifestByCatalogs(manifestObj, selectedCatalogIds) {
   return clone
 }
 
+/**
+ * The address an addon's manifest is read from: the link itself when it
+ * names a .json file, else the link with /manifest.json added. What follows
+ * a ? stays at the end, so a link that picks a version of an addon
+ * (?viewer=<name>) is asked for that version.
+ */
+function manifestAddress(raw) {
+  const link = String(raw || '').trim()
+  const at = link.search(/[?#]/)
+  const path = at < 0 ? link : link.slice(0, at)
+  const rest = at < 0 ? '' : link.slice(at)
+  return (path.endsWith('.json') ? path : `${path.replace(/\/+$/, '')}/manifest.json`) + rest
+}
+
 module.exports = {
   parseAddonIds,
   parseProtectedAddons,
   canonicalizeManifestUrl,
+  manifestAddress,
   normalizeUrl,
   isProdEnv,
   filterManifestByResources,

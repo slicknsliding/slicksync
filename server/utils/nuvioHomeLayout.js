@@ -94,7 +94,7 @@ async function fetchManifest(transportUrl, opts) {
   }
   const hit = manifestCache.get(transportUrl)
   if (hit && Date.now() - hit.at < MANIFEST_TTL_MS) return hit.value
-  const url = transportUrl.endsWith('.json') ? transportUrl : `${transportUrl.replace(/\/$/, '')}/manifest.json`
+  const url = require('./validation').manifestAddress(transportUrl)
   try {
     const res = await safeFetch(url, { signal: AbortSignal.timeout(6000) }, instancePolicy())
     if (!res.ok) return null

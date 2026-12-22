@@ -4139,9 +4139,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
           // a slow or dead addon server shouldn't fail the whole import.
           async function fetchManifest(transportUrl) {
             if (!transportUrl) return null
-            const manifestUrl = transportUrl.endsWith('.json')
-              ? transportUrl
-              : `${transportUrl.replace(/\/$/, '')}/manifest.json`
+            const manifestUrl = require('../utils/validation').manifestAddress(transportUrl)
             try {
               const controller = new AbortController()
               const timeout = setTimeout(() => controller.abort(), 5000)

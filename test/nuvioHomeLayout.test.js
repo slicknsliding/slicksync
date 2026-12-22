@@ -40,3 +40,12 @@ test('the editor keeps ids with colons whole and leaves out rows Home never show
   assert.deepEqual(items.map((i) => [i.catalog_id, i.catalogName]), [['list:one:top', 'One'], ['hidden', 'Hidden']])
   assert.deepEqual(unarranged.map((i) => [i.type, i.catalog_id, i.catalogName]), [['series', 'list:two:top', 'Two']])
 })
+
+test('a link that picks a version of an addon is asked for that version', () => {
+  const { manifestAddress } = require('../server/utils/validation')
+  assert.equal(manifestAddress('https://a.example/x/manifest.json?viewer=lee'), 'https://a.example/x/manifest.json?viewer=lee')
+  assert.equal(manifestAddress('https://a.example/x?viewer=lee'), 'https://a.example/x/manifest.json?viewer=lee')
+  assert.equal(manifestAddress('https://a.example/x/v/kids/manifest.json'), 'https://a.example/x/v/kids/manifest.json')
+  assert.equal(manifestAddress('https://a.example/x/'), 'https://a.example/x/manifest.json')
+  assert.equal(manifestAddress(' https://a.example/x '), 'https://a.example/x/manifest.json')
+})
