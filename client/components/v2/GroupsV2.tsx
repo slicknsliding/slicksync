@@ -92,7 +92,7 @@ export function GroupsV2({ groups, limits, arrange, view, syncing, onSync, onClo
   });
 
   const action = (g: V2GroupCard) => {
-    if (arrange.arranging) return <span className="flex items-center gap-1.5 shrink-0"><V2Grip label={`Drag ${g.name}`} /><ArrangeControls arrange={arrange} id={g.id} label={g.name} /></span>;
+    if (arrange.arranging) return <span className="v2-foot-tools flex items-center gap-1.5 shrink-0"><V2Grip label={`Drag ${g.name}`} /><ArrangeControls arrange={arrange} id={g.id} label={g.name} /></span>;
     const busy = syncing.has(g.id);
     return (
       <span className="v2-foot-stack inline-flex items-center gap-2 shrink-0">

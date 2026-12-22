@@ -2106,6 +2106,15 @@ select:not(.appearance-none) {
   .v2-grid[data-cards-phone="S"] .v2-foot-stack > span, .v2-grid[data-cards-phone="S"] .v2-foot-stack > span > span { display: flex; width: 100%; }
   .v2-grid[data-cards-phone="S"] .v2-foot-stack button { width: 100%; justify-content: center; }
 }
+/* The smallest phones: a group card's grip, two arrows and eye need more room
+   than the card has while arranging, so they sit closer together. Their wider
+   tap area is trimmed sideways to match, so no button takes its neighbor's taps. */
+@media (max-width: 374px) {
+  .v2-grid[data-cards-phone="S"] .v2-foot-tools { flex: 0 1 auto; min-width: 0; gap: 2px; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-tools > span { display: contents; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-tools .arrange-icon { flex: 0 1 30px; min-width: 0; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-tools .arrange-icon::after { inset: -7px -1px !important; }
+}
 /* Continue Watching banner cards (components/dashboard/ContinueBanners.tsx):
    sized by their own width, so Arrange's stretch handle tightens or grows them. */
 /* TV focus on picture cards (TVFocusable ringInside): a ring inside the
