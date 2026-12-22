@@ -6,7 +6,7 @@
 
 import { useRef, type ReactNode } from 'react';
 import { useListEffect } from '@/lib/effects';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import { V2MoreMenu } from './V2Detail';
 import { UserAvatar, Avatar } from '@/components/ui';

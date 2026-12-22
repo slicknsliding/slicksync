@@ -145,6 +145,8 @@ export function MaintenancePanel() {
   );
 
   useEffect(() => {
+    // A shared install shows none of the sections these fill in.
+    if (isPublicInstance) return;
     const id = setTimeout(() => {
       api.getBackupTargets().then(setTargets).catch(() => setTargets(null));
       api.getDataBackup().then(setDataBackup).catch(() => setDataBackup(null));
@@ -309,6 +311,10 @@ export function MaintenancePanel() {
       {/* --- Background jobs (folded) --- */}
       <BackgroundJobs />
 
+      {/* Database upkeep, updates and both kinds of backup are done on the
+          server by whoever runs it. On a shared install that is someone else,
+          and every one of these could only read "not available". */}
+      {!isPublicInstance && (<>
       {/* --- Database upkeep --- */}
       <Card padding="lg">
         <h3 className="text-base font-semibold text-default mb-1">Database upkeep</h3>
@@ -720,6 +726,7 @@ export function MaintenancePanel() {
           </div>
         )}
       </Card>
+      </>)}
 
     </div>
   );

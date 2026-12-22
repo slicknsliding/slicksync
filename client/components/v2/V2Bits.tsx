@@ -8,7 +8,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { CheckCircleIcon, CheckIcon, ChevronLeftIcon, EllipsisHorizontalIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';

@@ -89,6 +89,10 @@ interface FetchOptions extends RequestInit {
 // A read that fails because the connection blipped, or because the server is
 // restarting for an update, quietly tries again before it is called a failure.
 // Reads only (GET/HEAD): nothing that changes anything is ever sent twice.
+// SlickSync's own answer is never one of those, whatever its status: it
+// answers in JSON, and "this sign-in has expired" or "no key is set" (502 and
+// 503 from the server itself) used to be asked twice more, four seconds of
+// waiting for the same answer.
 const READ_RETRY_DELAYS_MS = [1000, 3000];
 
 /** The reverse proxy's own answer while a container is being recreated: plain text, not SlickSync's JSON. */
@@ -127,7 +131,8 @@ async function fetchWithReadRetry(url: string, init: RequestInit, method: string
       failure = err;
     }
     if (response) {
-      const blip = response.status === 502 || response.status === 503 || response.status === 504 || (await isProxyNotFound(response));
+      const gateway = response.status === 502 || response.status === 503 || response.status === 504;
+      const blip = gateway ? !(response.headers.get('content-type') || '').includes('json') : await isProxyNotFound(response);
       if (!blip || last) return response;
     } else {
       // A caller's own abort, a browser that says it is offline (the offline strip

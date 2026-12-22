@@ -5,8 +5,8 @@
 // that only wants that (lib/arrange usePurpose), and there for anyone else.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
-import { CheckIcon, ChevronRightIcon, LockClosedIcon } from '@heroicons/react/24/outline';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, LockClosedIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Header } from '@/components/layout/Header';
 import { CreateUserModal } from '@/components/modals/CreateUserModal';
 import { Avatar, Button } from '@/components/ui';
@@ -14,15 +14,19 @@ import { LoadError } from '@/components/ui/LoadState';
 import { toast } from '@/components/ui/Toast';
 import { api, type InStepApp, type InStepPlace, type InStepRow, type InStepState } from '@/lib/api';
 import { APPS, APP_ORDER } from '@/lib/appNames';
+import { IN_STEP_PAGE } from '@/lib/arrange';
 import { useLayoutMode } from '@/lib/layout-mode';
 import { formatRelativeTime } from '@/lib/relativeTime';
+import { useBackWhereFrom } from '@/lib/useBackWhereFrom';
 import { PlacePicker } from './PlacePicker';
+import { SamePicker } from './SamePicker';
 
 type Step = 'apps' | 'who' | 'on';
 type Open = { row: number; app: InStepApp; key: string | null };
 
 export function InStepPage() {
   const { layoutMode } = useLayoutMode();
+  const leave = useBackWhereFrom(IN_STEP_PAGE);
   const [data, setData] = useState<InStepState | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
   // Where the person went; without that, the rows that are on, or signing in.
@@ -31,6 +35,8 @@ export function InStepPage() {
   const [signIn, setSignIn] = useState<InStepApp | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
   const [open, setOpen] = useState<Open | null>(null);
+  // The profile being matched, by key.
+  const [matching, setMatching] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const anchor = useRef<HTMLButtonElement | null>(null);
 
@@ -62,8 +68,8 @@ export function InStepPage() {
 
   const go = (to: Step) => {
     setOpen(null);
-    // Rows of two or more first; somebody on one app only comes after.
-    if (to === 'who' && data) setDraft([...data.proposal].sort((a, b) => Number(b.length > 1) - Number(a.length > 1)));
+    setMatching(null);
+    if (to === 'who' && data) setDraft(data.proposal);
     setChosen(to);
     window.scrollTo({ top: 0 });
   };
@@ -109,10 +115,24 @@ export function InStepPage() {
     else setDraft(next);
   };
 
+  // Who a profile on its own could be: everyone matched, and the other apps' unmatched ones.
+  const alone = matching ? byKey.get(matching) : undefined;
+  const options = alone ? rows.flatMap((keys, row) => {
+    const first = byKey.get(keys[0]);
+    if (!first || keys.includes(alone.key) || (keys.length < 2 && first.app === alone.app)) return [];
+    return [{ row, name: faceOf(keys, byKey).name, app: first.app }];
+  }).sort((a, b) => rows[b.row].length - rows[a.row].length) : [];
+  const match = (row: number) => {
+    if (matching) setDraft(rows.map((r, i) => (i === row ? [...r, matching] : r.filter((k) => k !== matching))).filter((r) => r.length));
+    setMatching(null);
+  };
+  const takeOff = (row: number, key: string) => setDraft(put(rows, row, key, null));
+
+  const back = step === 'who' ? () => go('apps') : step === 'apps' && data?.rows.length ? () => go('on') : leave;
   const start = rows.some((r) => ready(r).length > 1);
   const trouble = (data?.rows || []).filter((r) => r.error);
   const line = step === 'apps' ? 'Sign in to two or more. That’s all it needs.'
-    : step === 'who' ? 'Same person, same row. Matched by name; tap one to change it.'
+    : step === 'who' ? 'Which profiles are the same person?'
     : trouble.length ? `${trouble.length === 1 ? faceOf(trouble[0].places, byKey).name : `${trouble.length} people`} ${trouble.length === 1 ? 'needs' : 'need'} a look`
     : waiting ? 'Taking a first look'
     : 'Everything is in step';
@@ -122,8 +142,9 @@ export function InStepPage() {
 
   return (
     <>
-      {!inBar && <Header title="Keep my apps in step" subtitle={line} />}
+      {!inBar && <Header title="Keep my apps in step" subtitle={line} leading={back && <Back onClick={back} />} />}
       <div className="relative mx-auto w-full max-w-[660px] px-4 pb-10 pt-6 sm:px-5">
+        {inBar && back && <div className="-ml-2 mb-2"><Back onClick={back} /></div>}
         {inBar && (
           <div className="mb-[18px] text-center">
             <h1 className="font-display text-2xl font-bold text-default">Keep my apps in step</h1>
@@ -158,63 +179,94 @@ export function InStepPage() {
               );
             })}
             <Button variant="primary" className="mt-4 w-full" disabled={signedIn.length < 2} onClick={() => go('who')}>Next</Button>
-            {data.rows.length > 0 && <Back onClick={() => go('on')} />}
           </Box>
         )}
 
-        {data && step !== 'apps' && (
+        {data && step === 'who' && (
           <Box>
-            {rows.map((keys, i) => {
-              const places = keys.map((k) => byKey.get(k)).filter((p): p is InStepPlace => !!p);
-              if (!places.length) return null;
-              const face = faceOf(keys, byKey);
-              const row = step === 'on' ? data.rows[i] : null;
-              // What's on it, and while picking, the apps nobody is picked on yet.
-              const chips: { app: InStepApp; p: InStepPlace | null }[] = row
-                ? places.map((p) => ({ app: p.app, p }))
-                : signedIn.flatMap((app): { app: InStepApp; p: InStepPlace | null }[] => {
-                  const on = places.filter((p) => p.app === app);
-                  return on.length ? on.map((p) => ({ app, p })) : [{ app, p: null }];
-                });
-              return (
-                <div key={row?.id ?? keys[0]} className="flex gap-3.5 border-t border-default py-3.5 first:border-t-0 first:pt-1 last:pb-1">
-                  <Avatar name={face.name} src={face.avatar} email={face.email} useGravatar={face.useGravatar} colorIndex={face.colorIndex} size="md" />
-                  <div className="min-w-0 flex-1">
-                    <b className="block truncate text-[15.5px] text-default">{face.name}</b>
-                    {row && <RowLine row={row} />}
-                    <div className="mt-2 flex flex-wrap gap-[7px]">
-                      {chips.map(({ app, p }) => {
-                        const key = p?.key ?? null;
-                        const isOpen = open?.row === i && open.app === app && open.key === key;
-                        return (
-                          <button
-                            key={key ?? app}
-                            type="button"
-                            disabled={busy}
-                            aria-haspopup="dialog"
-                            aria-expanded={isOpen}
-                            aria-label={`${APPS[app].name}: ${p ? p.name : 'nobody picked'}`}
-                            onClick={(e) => { anchor.current = e.currentTarget; setOpen(isOpen ? null : { row: i, app, key }); }}
-                            className={`inline-flex max-w-full items-center gap-[7px] rounded-full border py-1.5 pl-[7px] pr-[11px] text-[13px] transition-colors hover:border-primary disabled:opacity-60 ${p && !p.locked ? 'border-transparent bg-surface-hover text-default' : 'border-dashed border-default text-subtle'}`}
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={APPS[app].logo} alt="" className={`h-[18px] w-[18px] shrink-0 rounded-[5px] object-contain ${p && !p.locked ? '' : 'opacity-40'}`} />
-                            <span className="truncate">{p ? p.name : 'Pick one'}</span>
-                            {p?.locked && <LockClosedIcon className="h-3.5 w-3.5 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+            {!rows.some((r) => r.length > 1) && <p className="py-1.5 text-center text-sm text-muted">Nobody is matched yet. Tap a profile below.</p>}
+            {rows.map((keys, i) => (keys.length > 1 ? (
+              <Person key={keys[0]} face={faceOf(keys, byKey)}>
+                {keys.map((k) => byKey.get(k)).filter((p): p is InStepPlace => !!p).map((p) => {
+                  const isOpen = open?.row === i && open.key === p.key;
+                  return (
+                    <button
+                      key={p.key}
+                      type="button"
+                      aria-label={p.locked ? `${APPS[p.app].name}: ${p.name}, needs its ${p.locked === 'pin' ? 'PIN' : 'password'}` : `Take ${p.name} on ${APPS[p.app].name} off`}
+                      aria-haspopup={p.locked ? 'dialog' : undefined}
+                      aria-expanded={p.locked ? isOpen : undefined}
+                      onClick={(e) => {
+                        setMatching(null);
+                        if (!p.locked) { takeOff(i, p.key); return; }
+                        anchor.current = e.currentTarget;
+                        setOpen(isOpen ? null : { row: i, app: p.app, key: p.key });
+                      }}
+                      className={chip(!p.locked)}
+                    >
+                      <Logo app={p.app} dim={!!p.locked} />
+                      <span className="truncate">{p.name}</span>
+                      {p.locked ? <LockClosedIcon className="h-3.5 w-3.5 shrink-0" /> : <XMarkIcon className="h-3.5 w-3.5 shrink-0 text-subtle" />}
+                    </button>
+                  );
+                })}
+              </Person>
+            ) : null))}
+            {rows.some((r) => r.length === 1) && (
+              <div className="mt-2 border-t border-default pt-4">
+                <b className="block text-[14.5px] text-default">Not matched</b>
+                <p className="mt-px text-[13px] text-muted">These stay as they are. Tap one to match it.</p>
+                <div className="mt-2.5 flex flex-wrap gap-[7px]">
+                  {rows.filter((r) => r.length === 1).map(([k]) => byKey.get(k)).filter((p): p is InStepPlace => !!p).map((p) => (
+                    <button
+                      key={p.key}
+                      type="button"
+                      aria-haspopup="dialog"
+                      aria-expanded={matching === p.key}
+                      aria-label={`${APPS[p.app].name}: ${p.name}`}
+                      onClick={(e) => { anchor.current = e.currentTarget; setOpen(null); setMatching(matching === p.key ? null : p.key); }}
+                      className={chip(true)}
+                    >
+                      <Logo app={p.app} />
+                      <span className="truncate">{p.name}</span>
+                    </button>
+                  ))}
                 </div>
+              </div>
+            )}
+            <Button variant="primary" className="mt-4 w-full" disabled={!start} isLoading={busy} onClick={() => void save(rows)}>Start</Button>
+          </Box>
+        )}
+
+        {data && step === 'on' && (
+          <Box>
+            {data.rows.map((row, i) => {
+              const places = row.places.map((k) => byKey.get(k)).filter((p): p is InStepPlace => !!p);
+              if (!places.length) return null;
+              return (
+                <Person key={row.id} face={faceOf(row.places, byKey)} line={<RowLine row={row} />}>
+                  {places.map((p) => {
+                    const isOpen = open?.row === i && open.key === p.key;
+                    return (
+                      <button
+                        key={p.key}
+                        type="button"
+                        disabled={busy}
+                        aria-haspopup="dialog"
+                        aria-expanded={isOpen}
+                        aria-label={`${APPS[p.app].name}: ${p.name}`}
+                        onClick={(e) => { anchor.current = e.currentTarget; setOpen(isOpen ? null : { row: i, app: p.app, key: p.key }); }}
+                        className={chip(!p.locked)}
+                      >
+                        <Logo app={p.app} dim={!!p.locked} />
+                        <span className="truncate">{p.name}</span>
+                        {p.locked && <LockClosedIcon className="h-3.5 w-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </Person>
               );
             })}
-            {step === 'who' && (
-              <>
-                <Button variant="primary" className="mt-4 w-full" disabled={!start} isLoading={busy} onClick={() => void save(rows)}>Start</Button>
-                <Back onClick={() => go('apps')} />
-              </>
-            )}
           </Box>
         )}
 
@@ -247,6 +299,8 @@ export function InStepPage() {
         />
       )}
 
+      {alone && <SamePicker key={alone.key} anchorRef={anchor} name={alone.name} options={options} onPick={match} onClose={() => setMatching(null)} />}
+
       <CreateUserModal
         isOpen={signInOpen}
         app={signIn ?? 'stremio'}
@@ -264,7 +318,28 @@ function Box({ children }: { children: React.ReactNode }) {
 }
 
 function Back({ onClick }: { onClick: () => void }) {
-  return <button type="button" onClick={onClick} className="mt-2 w-full rounded-xl py-2 text-sm font-medium text-muted transition-colors hover:text-default">Back</button>;
+  return <Button variant="ghost" size="sm" leftIcon={<ArrowLeftIcon className="w-4 h-4" />} onClick={onClick}>Back</Button>;
+}
+
+const chip = (on: boolean) => `inline-flex max-w-full items-center gap-[7px] rounded-full border py-1.5 pl-[7px] pr-[11px] text-[13px] transition-colors hover:border-primary disabled:opacity-60 ${on ? 'border-transparent bg-surface-hover text-default' : 'border-dashed border-default text-subtle'}`;
+
+function Logo({ app, dim = false }: { app: InStepApp; dim?: boolean }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={APPS[app].logo} alt="" className={`h-[18px] w-[18px] shrink-0 rounded-[5px] object-contain ${dim ? 'opacity-40' : ''}`} />;
+}
+
+/** One person: their picture and name, and their profiles under it. */
+function Person({ face, line, children }: { face: ReturnType<typeof faceOf>; line?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex gap-3.5 border-t border-default py-3.5 first:border-t-0 first:pt-1 last:pb-1">
+      <Avatar name={face.name} src={face.avatar} email={face.email} useGravatar={face.useGravatar} colorIndex={face.colorIndex} size="md" />
+      <div className="min-w-0 flex-1">
+        <b className="block truncate text-[15.5px] text-default">{face.name}</b>
+        {line}
+        <div className="mt-2 flex flex-wrap gap-[7px]">{children}</div>
+      </div>
+    </div>
+  );
 }
 
 /** Who a row is: the name most of its profiles go by, and the first picture there is. */

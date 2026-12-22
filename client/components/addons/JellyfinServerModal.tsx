@@ -10,7 +10,7 @@
 // SlickSync connects with their sign-in and nothing is typed.
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { ArrowPathIcon, CheckCircleIcon, ChevronDownIcon, EyeIcon, EyeSlashIcon, TrashIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Modal, Button, ConfirmModal, ToggleSwitch } from '@/components/ui';
 import { AnchoredPopup } from '@/components/user/AnchoredPopup';

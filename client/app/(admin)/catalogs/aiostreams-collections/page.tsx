@@ -18,7 +18,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import {
   ArrowLeftIcon, PlusIcon, EyeSlashIcon, EyeIcon, TrashIcon, ArrowUturnLeftIcon, Squares2X2Icon,
   ArrowUpTrayIcon, DocumentDuplicateIcon,

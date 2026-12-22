@@ -43,7 +43,8 @@ const BETWEEN_USERS_MS = 250 // gentle on provider APIs when sweeping many users
 // apart would read, on every account at once, as the account having changed.
 // 2: a Stremio addon without a UUID is its whole address, no longer its last
 // path segment ("manifest.json" for nearly every addon).
-const FINGERPRINT_VERSION = 2
+// 3: two versions of one setup (/v/<variant>, /t/<tag>, ?viewer=) are two addons.
+const FINGERPRINT_VERSION = 3
 
 function parseGuardState(raw) {
   if (!raw) return {}
@@ -62,11 +63,11 @@ function describeAddon(a) {
   }
 }
 
-function computeFingerprint(addons, providerType) {
+function computeFingerprint(addons, providerType, { ignoreVariant = false } = {}) {
   const { canonicalizeManifestUrl } = require('./validation')
   const { createManifestFingerprint } = require('./sync')
   const urlOnly = (providerType || 'stremio') !== 'stremio'
-  const fp = createManifestFingerprint(canonicalizeManifestUrl, { urlOnly })
+  const fp = createManifestFingerprint(canonicalizeManifestUrl, { urlOnly, ignoreVariant })
   const keys = (Array.isArray(addons) ? addons : []).map(fp).sort()
   const hash = crypto.createHash('sha256').update(keys.join('\n')).digest('hex').slice(0, 16)
   return { keys, hash }
@@ -93,6 +94,19 @@ function upgradeState(state) {
     changed = true
   }
   return changed
+}
+
+/**
+ * Whether an account that differs from a baseline recorded before version 3
+ * differs only in what that version could not see. A sync that skipped such a difference still
+ * recorded the group's addresses as the baseline, so the account never held
+ * them: that is ours to put right with a sync, not someone else's change.
+ */
+function hiddenByOldIdentity(baseline, live, providerType) {
+  if (!baseline || baseline.v >= 3 || !Array.isArray(baseline.addons)) return false
+  const old = { ignoreVariant: true }
+  const stored = baseline.addons.map((a) => ({ transportUrl: a?.url || '' }))
+  return computeFingerprint(stored, providerType, old).hash === computeFingerprint(live, providerType, old).hash
 }
 
 /**
@@ -132,6 +146,7 @@ async function acceptExternalState(prisma, userId) {
   const user = await prisma.user.findFirst({ where: { id: userId }, select: { guardStateJson: true } })
   if (!user) return false
   const state = parseGuardState(user.guardStateJson)
+  upgradeState(state)
   const ext = state.external
   if (!ext) return false
   state.byProvider = state.byProvider || {}
@@ -173,10 +188,6 @@ async function checkUser(prisma, user, req, deps, { prefetchedAddons = null } = 
   const { canonicalizeManifestUrl } = require('./validation')
   const provider = user.providerType || 'stremio'
   const state = parseGuardState(user.guardStateJson)
-  if (upgradeState(state)) {
-    await prisma.user.update({ where: { id: user.id }, data: { guardStateJson: JSON.stringify(state) } })
-  }
-  const asserted = state.byProvider?.[provider]
 
   let live = prefetchedAddons
   if (!Array.isArray(live)) {
@@ -191,10 +202,20 @@ async function checkUser(prisma, user, req, deps, { prefetchedAddons = null } = 
   const { keys: currentKeys, hash: currentHash } = computeFingerprint(live, provider)
   const currentAddons = live.map(describeAddon)
 
+  // Only once the account has been read: whether a baseline from before is
+  // still good depends on what the account holds now.
+  const hidden = hiddenByOldIdentity(state.byProvider?.[provider], live, provider)
+  if (upgradeState(state)) {
+    await prisma.user.update({ where: { id: user.id }, data: { guardStateJson: JSON.stringify(state) } })
+  }
+  const baseline = state.byProvider?.[provider]
+  const asserted = hidden && baseline.hash !== currentHash ? null : baseline
+
   // First sight: adopt quietly as the baseline.
   if (!asserted) {
     state.byProvider = state.byProvider || {}
     state.byProvider[provider] = { keys: currentKeys, hash: currentHash, addons: currentAddons, assertedAt: new Date().toISOString(), v: FINGERPRINT_VERSION }
+    if (state.external && state.external.provider === provider) delete state.external
     await prisma.user.update({ where: { id: user.id }, data: { guardStateJson: JSON.stringify(state) } })
     return { verdict: 'adopted', liveAddons: live, external: null }
   }

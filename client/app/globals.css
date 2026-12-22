@@ -1013,12 +1013,17 @@ body {
   50% { transform: translate(-10px, -8px) scale(1.015); }
 }
 
+/* The drift moves in small steps, forty to each half of the lap (about four
+   a second), not on every frame. Each step is a quarter of a pixel, far
+   below what an eye can pick out on a blob this soft, and the browser
+   redraws the two big layers four times a second where it was sixty: about
+   70% less work for a page that is only sitting open. */
 .animate-float-slow {
-  animation: float-slow 18s ease-in-out infinite;
+  animation: float-slow 18s steps(40, end) infinite;
 }
 
 .animate-float-slow-reverse {
-  animation: float-slow-reverse 18s ease-in-out infinite;
+  animation: float-slow-reverse 18s steps(40, end) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2121,7 +2126,14 @@ select:not(.appearance-none) {
 }
 .stretch-handle-on { transform: scale(1.12); }
 .stretch-handle:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
-@media (pointer: coarse) { .stretch-handle { width: 36px; height: 36px; margin: -18px 0 0 -18px; } }
+/* A finger: the same 30px disc as a mouse (a bigger one covers the next
+   card's buttons), with a touch area that is taller, never wider: on a phone
+   it sits at the screen's edge. The button carries `absolute`, so the
+   icon-button touch rule leaves it on its corner. */
+@media (pointer: coarse) { .stretch-handle::after { inset: -7px 0 !important; } }
+/* A grid that stays one per row on a phone (Tasks: a tile's buttons need the
+   width) has no size to pick there. */
+@media (max-width: 599px) { .stretch-wide-only > .stretch-handle { display: none; } }
 .stretch-ghost {
   position: absolute; z-index: 20; pointer-events: none; border-radius: 16px;
   border: 2px dashed var(--color-primary); background: color-mix(in srgb, var(--color-primary) 14%, transparent);

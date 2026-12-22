@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import {
   ChevronDownIcon, UserPlusIcon, ArrowUturnLeftIcon, SparklesIcon, EyeSlashIcon, EyeIcon,
   QuestionMarkCircleIcon, ArrowTopRightOnSquareIcon, ArrowsPointingInIcon, LockClosedIcon,

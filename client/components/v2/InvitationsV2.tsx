@@ -5,7 +5,7 @@
 // uses left and when they end, with Copy link. Both sections can be moved,
 // folded and hidden, and single invites hidden, through Arrange.
 
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { useRouter } from 'next/navigation';
 import {
   ArrowTopRightOnSquareIcon, ClipboardDocumentIcon, DocumentDuplicateIcon, EyeIcon, LinkIcon, PencilSquareIcon, QrCodeIcon, TrashIcon,

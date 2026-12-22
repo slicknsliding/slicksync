@@ -1,5 +1,33 @@
 [
   {
+    "version": "1.117.0",
+    "date": "2026-12-22",
+    "title": "1.117.0 - Lighter pages, and tabs that keep working after an update",
+    "features": [
+      "Pages load only their own code. Opening a page used to fetch the code for every page in the menu, and a page for every card in a list. A link now fetches its page when you point at it, tab to it or touch it, and once the page you’re on has finished loading. Every page downloads less and shows sooner, on phones most of all.",
+      "The guides behind the search (Ctrl+K) load the first time it’s opened, not with every page.",
+      "The Users list shows straight away. One expired or disconnected sign-in held the whole list for about four seconds.",
+      "A page left open asks less of your device: the background glow drifts in small steps and looks the same.",
+      "Open tabs keep working after an update. From this version on, SlickSync keeps the page files of the last few versions, so a tab left open across a later update still loads what it needs.",
+      "A title copied into Stremio keeps its place in Continue Watching. It used to land in front of everything played there since; it now sits where it would if it had been watched in Stremio, by when it was really watched. Undo leaves the title where it was. Nuvio, Jellyfin, AIOStreams and AIOMetadata already kept the real date.",
+      "Keep my apps in step shows who is matched first: the second page lists the people already matched, and everyone else in one short list to tap and match. Back sits at the top and returns to the page you came from."
+    ],
+    "bugFixes": [
+      "On a shared install such as slicksync.vip, Tasks opened with “HTTP 404: Not Found”. It now shows only what works there: Backups, the recovery kit, Move to a New Server and the backup schedule are for self-hosted installs, and Maintenance holds only the watch history check. Self-hosted installs are unchanged.",
+      "Swapping an addon for another version of the same setup is synced. Two links to one AIOStreams or AIOMetadata setup that ask for different versions of it (/v/…, /t/…, ?viewer=) counted as the same addon, so the swap showed as Synced and never reached Stremio or Nuvio.",
+      "The Synced badge follows a change at once. After a group or an addon was changed, or someone was signed in again, open pages kept their old Synced or Reconnect badge for a few minutes. It now updates within seconds, for Stremio and Nuvio.",
+      "Nuvio Home rows: a catalog whose id contains a colon keeps its whole id, and rows that Nuvio’s Home never shows are no longer offered. An addon link that picks a version (?viewer=) is read as that version there and on the person’s page.",
+      "Reconnecting Nuvio works straight away. A Nuvio sign-in that Nuvio no longer accepts was tried again on every operation, and after a reconnect the old one stayed in use until a restart. It’s now checked every few hours, and a reconnect is used at once.",
+      "A rejected sign-in on a merged person is asked once an hour. A merged person’s second app was asked every couple of minutes for as long as its sign-in stayed rejected, on Stremio, Nuvio and Jellyfin alike. Stremio is also no longer asked every ten minutes for the profiles of an account whose sign-in it refused.",
+      "Back leaves a page in one press after several popups were opened and closed on it.",
+      "Arranging on a phone: the round handle that sets how big a row’s cards are sits on its card again. It had dropped below its group and let the page slide sideways in Safari.",
+      "Tasks on a phone always shows one tile per row, so a tile’s buttons stay inside it and the page can’t slide sideways. The handle that sets the tile size shows on bigger screens only. A Scheduled Tasks row shows its whole title, with the next run on its own line.",
+      "Images hold the package versions they were checked with, the published ones and one you build yourself.",
+      "The database tools that run at start use patched versions of two packages that had security advisories.",
+      "The server log starts without a rate limiter warning."
+    ]
+  },
+  {
     "version": "1.116.1",
     "date": "2026-12-20",
     "title": "1.116.1 - A show finished in another app leaves Continue Watching",

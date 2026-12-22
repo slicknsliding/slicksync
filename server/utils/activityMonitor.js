@@ -291,6 +291,7 @@ async function readAccountActivity(prisma, accountId, decrypt, getAccountId, onl
             }
           }
 
+          require('./deadSignInBackoff').noteNotRejected(user)
           if (user.providerConnectionError) {
             await clearConnectionError(user.id)
             await require('./connectionAlerts').onConnectionRecovered(prisma, accountId, user)
@@ -315,6 +316,10 @@ async function readAccountActivity(prisma, accountId, decrypt, getAccountId, onl
           const pausedByLimit = user.providerType === 'jellyfin'
             && await require('./screenTime').isStreamingPaused(prisma, accountId, user.__recordAs || user.id).catch(() => false)
           if (!pausedByLimit) {
+            // A merged sign-in has no row to hold this, so the back-off is told too.
+            const backoff = require('./deadSignInBackoff')
+            if (isAuthFailure(error.message)) backoff.noteRejected(user)
+            else backoff.noteNotRejected(user)
             const prefix = isAuthFailure(error.message) ? 'Reconnect needed: ' : 'Connection issue: '
             const since = await recordConnectionError(user, prefix + error.message)
             if (since) await require('./connectionAlerts').onConnectionFailed(prisma, accountId, user, prefix + error.message, since)

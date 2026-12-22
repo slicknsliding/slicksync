@@ -72,4 +72,21 @@ function handleEventsRequest(req, res, getAccountId) {
   })
 }
 
-module.exports = { emitLive, handleEventsRequest }
+/**
+ * For a router whose writes change what people should have (groups, addons):
+ * after each one that succeeds, sync badges re-check instead of waiting for
+ * their next poll, and the remembered sync status is dropped.
+ */
+function emitSyncAfterWrites(getAccountId) {
+  return (req, res, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      res.on('finish', () => {
+        if (res.statusCode >= 400) return
+        try { emitLive(getAccountId(req), 'sync') } catch { /* optional */ }
+      })
+    }
+    next()
+  }
+}
+
+module.exports = { emitLive, handleEventsRequest, emitSyncAfterWrites }

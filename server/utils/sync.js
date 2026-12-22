@@ -662,10 +662,18 @@ function staleManifestKeys(current, desired, fingerprint) {
 // by ID/URL only, not manifest content - see the comment at the bottom of
 // this function for why the Stremio branch also dropped deep manifest
 // comparison.
-function createManifestFingerprint(canonicalizeManifestUrl, { urlOnly = false } = {}) {
-  const normalizeUrl = (u) => {
+//
+// ignoreVariant gives the identity as it was before versions of one setup
+// were told apart. Only Account Guard asks for it, to read baselines recorded
+// back then.
+function createManifestFingerprint(canonicalizeManifestUrl, { urlOnly = false, ignoreVariant = false } = {}) {
+  const canonical = (u) => {
     try { return canonicalizeManifestUrl ? canonicalizeManifestUrl(u) : String(u || '').trim().toLowerCase() } catch { return String(u || '').trim().toLowerCase() }
   }
+  const normalizeUrl = (u) => (ignoreVariant ? canonical(u).split('?')[0] : canonical(u))
+  // Which version of a setup an address asks for: AIOStreams' /v/<variant>,
+  // AIOMetadata's /t/<tag>, and the query canonicalizing keeps (?viewer=).
+  const variantOf = (u) => (ignoreVariant ? '' : canonical(u).match(/(?:\/[vt]\/[^/?]+)?(?:\?.*)?$/)[0])
 
   return (addon) => {
     // URL-only mode: canonical URL is the identity (non-Stremio providers)
@@ -675,7 +683,9 @@ function createManifestFingerprint(canonicalizeManifestUrl, { urlOnly = false } 
     // An address with an addon ID in its path (e.g. /stremio/00000000-0000-
     // 4000-8000-000000000000/<encrypted>/manifest.json, AIOStreams-style) is
     // identified by that ID: the encrypted part beside it can change while it
-    // is still the same addon. Every other address is identified by the whole
+    // is still the same addon. The version it asks for (see variantOf) counts
+    // too: without it, swapping one version for another read as "Synced" and
+    // was never sent. Every other address is identified by the whole
     // address, canonicalized. (It used to be the last path segment - which is
     // "manifest.json" for nearly every addon, so Cinemeta, Torrentio and
     // OpenSubtitles all looked like the same addon and only the count was
@@ -685,7 +695,7 @@ function createManifestFingerprint(canonicalizeManifestUrl, { urlOnly = false } 
       const urlObj = new URL(url)
       const pathParts = urlObj.pathname.split('/').filter(Boolean)
       const uuidMatch = pathParts.find(part => /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(part))
-      url = uuidMatch || normalizeUrl(url)
+      url = uuidMatch ? uuidMatch + variantOf(url) : normalizeUrl(url)
     } catch {
       url = normalizeUrl(url)
     }

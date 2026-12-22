@@ -5,7 +5,7 @@ const http = require('node:http')
 const path = require('node:path')
 const vm = require('node:vm')
 const express = require('express')
-const rateLimit = require('express-rate-limit')
+const { rateLimit } = require('express-rate-limit')
 
 // The limiters and the /health probe live in server/index.js, which starts the
 // server as soon as it is loaded - so the pieces under test are read out of its

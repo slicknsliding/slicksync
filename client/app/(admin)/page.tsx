@@ -4,7 +4,7 @@ import { LoadBanner } from '@/components/ui/LoadState';
 import { useRouter } from 'next/navigation';
 import { memo, useEffect, useState, useMemo, useCallback, useRef, Fragment } from 'react';
 import { motion } from 'framer-motion';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { Header } from '@/components/layout/Header';
 import { NebulaPageHeading, NEBULA_GLASS_CLASS, nebulaGlassStyle, NebulaGlassStripe } from '@/components/layout/NebulaTopbar';
 import { useIsTV } from '@/lib/hooks/useIsTV';

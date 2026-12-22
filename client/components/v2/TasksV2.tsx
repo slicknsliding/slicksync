@@ -7,7 +7,7 @@
 // a passphrase) opens in a panel; Delete all and Reset sit in each tile's ⋯.
 
 import { Children, createContext, isValidElement, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import {
   ArrowDownTrayIcon, ArrowPathIcon, ArrowUpTrayIcon, ArrowsRightLeftIcon, ArchiveBoxIcon, ArrowUturnLeftIcon,
   BoltIcon, CheckCircleIcon, ClockIcon, Cog6ToothIcon, DocumentArrowDownIcon,
@@ -17,7 +17,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { Badge, Button, Modal, UserAvatar } from '@/components/ui';
 import { ArrangeBar, ArrangeGrid, ArrangeGrip, ArrangeIconButton, ArrangeSection, HiddenTray, StretchHandle } from '@/components/ui/Arrange';
-import { SortableItem, useSortableScope, usePageArrangement, usePinned, type PageArrange } from '@/lib/arrange';
+import { SortableItem, useSortableScope, usePageArrangement, usePinned, cardAttrsOf, type PageArrange } from '@/lib/arrange';
 import { pinFirst } from '@/lib/arrange-core';
 import { api, type AddonSnapshot, type BackupFile, type Group, type User } from '@/lib/api';
 import { displayEmail, providerBadgeVariant, providerTypeLabel } from '@/lib/providers';
@@ -26,12 +26,17 @@ import { toast } from '@/components/ui/Toast';
 import { V2MoreMenu, type V2MenuItem } from './V2Detail';
 import { V2Button, V2Status } from './V2Bits';
 
-export const TASK_SECTIONS = [
+// A shared install is run by someone else. Backups, the recovery kit and
+// moving to a new server are that person's tools, done on the server itself,
+// so the people using a shared install are not shown them.
+const SHARED_INSTALL = (process.env.NEXT_PUBLIC_INSTANCE_TYPE || 'private') === 'public';
+const EVERY_SECTION = [
   { key: 'schedules', label: 'Runs by itself' },
   { key: 'everyday', label: 'Everyday' },
   { key: 'data', label: 'Your data' },
   { key: 'safe', label: 'Keeping it safe' },
 ] as const;
+export const TASK_SECTIONS = SHARED_INSTALL ? EVERY_SECTION.filter((s) => s.key !== 'safe') : EVERY_SECTION;
 
 export type TasksV2Props = {
   arrange: PageArrange;
@@ -195,8 +200,11 @@ function TileGrid({ section, children }: { section: string; children: ReactNode 
     enabled: arranging,
     layout: 'tiles',
   });
+  // A phone always shows one tile per row (a tile's buttons need the width), so only the size for wider screens is used
+  // and the handle is not shown there (stretch-wide-only in globals.css).
+  const wideSize = ctx?.arrange.cardSizing(section).w;
   return (
-    <div className="v2-tiles v2-tiles-2" {...(ctx?.arrange.cardAttrs(section) || {})}>
+    <div className="v2-tiles v2-tiles-2 stretch-wide-only" {...cardAttrsOf(wideSize ? { w: wideSize } : {})}>
       {ordered.map((key, i) => {
         const el = byKey.get(key)!;
         if (!ctx) return <div key={key} className="min-w-0">{el}</div>;
@@ -301,12 +309,13 @@ function PassphraseField({ value, onChange, placeholder }: { value: string; onCh
   );
 }
 
-const ALL_TILE_KEYS = [
+const EVERY_TILE_KEY = [
   'schedules/Sync every group', 'schedules/Backup', 'schedules/Check addons', 'schedules/Maintenance',
   'everyday/Sync everyone', 'everyday/Addons', 'everyday/Automation', 'everyday/AIOSync',
   'data/Libraries', 'data/Watch history', 'data/Addon templates', 'data/Configuration',
   'safe/Backups', 'safe/Recovery kit', 'safe/Move to a new server',
 ];
+const ALL_TILE_KEYS = SHARED_INSTALL ? EVERY_TILE_KEY.filter((k) => k !== 'schedules/Backup' && !k.startsWith('safe/')) : EVERY_TILE_KEY;
 
 export function TasksV2(p: TasksV2Props) {
   const { arrange: sections0, busy } = p;
@@ -333,7 +342,7 @@ export function TasksV2(p: TasksV2Props) {
   const then = (fn: () => void) => () => { setPanel(null); fn(); };
 
   const newest = p.backups[0];
-  const schedulesOn = (p.syncFrequency !== '0' ? 1 : 0) + (p.backupDays > 0 ? 1 : 0) + (p.healthCheckMinutes > 0 ? 1 : 0);
+  const schedulesOn = (p.syncFrequency !== '0' ? 1 : 0) + (!SHARED_INSTALL && p.backupDays > 0 ? 1 : 0) + (p.healthCheckMinutes > 0 ? 1 : 0);
   const on = (yes: boolean) => <V2Status tone={yes ? 'live' : 'off'}>{yes ? 'On' : 'Off'}</V2Status>;
 
   const dropFor = (onDrop: (e: React.DragEvent) => void): React.HTMLAttributes<HTMLDivElement> => ({
@@ -357,14 +366,14 @@ export function TasksV2(p: TasksV2Props) {
               { label: 'Delete all groups', icon: <TrashIcon className={ic} />, onClick: p.onDeleteAllGroups, danger: true },
             ]}
           />
-          <TaskTile
+          {!SHARED_INSTALL && (<TaskTile
             icon={<ArchiveBoxIcon className="w-[18px] h-[18px]" />}
             title="Backup"
             line={p.backupDays > 0 ? `${backupLabel(p.backupDays)}${nextLine(nextBackup(p.backupDays))}${newest ? ` · last ran ${p.formatBackupDate(newest.createdAt)}` : ''}` : 'Not scheduled'}
             state={on(p.backupDays > 0)}
             button={<V2Button disabled={busy.isBackupRunning} onClick={p.onBackupNow}>{busy.isBackupRunning ? 'Backing up…' : 'Run now'}</V2Button>}
             more={[{ label: 'Change schedule', icon: <ClockIcon className={ic} />, onClick: () => setPanel('sched-backup') }]}
-          />
+          />)}
           <TaskTile
             icon={<HeartIcon className="w-[18px] h-[18px]" />}
             title="Check addons"
@@ -376,7 +385,7 @@ export function TasksV2(p: TasksV2Props) {
           <TaskTile
             icon={<WrenchScrewdriverIcon className="w-[18px] h-[18px]" />}
             title="Maintenance"
-            line="Off-site backups, database upkeep and updates"
+            line={SHARED_INSTALL ? 'Check watch history for wrong records' : 'Off-site backups, database upkeep and updates'}
             button={<V2Button onClick={p.onOpenMaintenance}>Open</V2Button>}
           />
         </TileGrid>

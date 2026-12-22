@@ -15,7 +15,7 @@ import {
   ArrowsRightLeftIcon,
 } from '@heroicons/react/24/outline';
 import { api } from '@/lib/api';
-import { searchHelp, HelpEntry } from '@/lib/helpContent';
+import type { HelpEntry } from '@/lib/helpContent';
 import { searchSettings } from '@/lib/settingsIndex';
 import { cachedImageUrl } from '@/lib/posterUrl';
 import { usePageDesign } from '@/lib/arrange';
@@ -322,10 +322,20 @@ export function CommandPalette() {
   // the Vault page and silently hid four genuinely useful guides about it.
   // Now it always runs alongside, and selecting one opens the full topic
   // page (/guides/[id]) instead of leaving you with a two-line blurb.
+  // The guides are one large file, so it is fetched when the palette first
+  // opens rather than with every page (it used to load, and be read through,
+  // on every page of the app whether or not anyone searched).
+  const [searchHelp, setSearchHelp] = useState<((q: string, limit?: number) => HelpEntry[]) | null>(null);
+  useEffect(() => {
+    if (!isOpen || searchHelp) return;
+    let gone = false;
+    import('@/lib/helpContent').then((m) => { if (!gone) setSearchHelp(() => m.searchHelp); }).catch(() => {});
+    return () => { gone = true; };
+  }, [isOpen, searchHelp]);
   const helpResults: HelpEntry[] = useMemo(() => {
-    if (!query.trim()) return [];
+    if (!query.trim() || !searchHelp) return [];
     return searchHelp(query, 4);
-  }, [query]);
+  }, [query, searchHelp]);
 
   useEffect(() => { setActiveIndex(0); }, [query]);
 

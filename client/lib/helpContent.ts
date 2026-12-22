@@ -1507,7 +1507,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     answer: 'Sign in to two apps or more, check who is who, and press Start. From then on, what anyone finishes or stops part-way on one app shows up on their others.',
     steps: [
       'Open Keep my apps in step and sign in to two or more apps.',
-      'Press Next. Each row is one person, matched by name. Tap an app on a row to pick a different profile, or leave it out.',
+      'Press Next. Profiles with the same name are matched already. Tap one under Not matched to say who it is, or the X on a matched one to take it off.',
       'Press Start. The page shows what moved last for each person.',
     ],
     details: [
@@ -1695,7 +1695,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Open the page and press Arrange.',
       'Drag the grip to move a section (on a phone, press and hold the grip, then drag). The up and down arrows move it too, the eye hides it, and the chevron folds it.',
       'Where sections can sit side by side, Width sets Full, Half or Third. A phone always stacks sections full width.',
-      'To change how big cards are, drag the round handle on the first card’s corner: out for bigger cards, in for smaller ones. A grid snaps to whole cards per row and shows how many before you let go. A phone and a bigger screen each keep their own size. With the handle focused, the left and right arrows do the same. Works on Addons, Groups, Catalogs, Users, Invitations, the Vault, Tasks, Discover and the Dashboard’s Needs you, Continue Watching and Coming up.',
+      'To change how big cards are, drag the round handle on the first card’s corner: out for bigger cards, in for smaller ones. A grid snaps to whole cards per row and shows how many before you let go. A phone and a bigger screen each keep their own size. With the handle focused, the left and right arrows do the same. Works on Addons, Groups, Catalogs, Users, Invitations, the Vault, Tasks, Discover and the Dashboard’s Needs you, Continue Watching and Coming up. On a phone, Tasks stays one per row.',
       'On Users and Addons (page design v2) you can also pin a person or addon so it always sits first, or hide a single one. On Users a pinned person moves only among the pinned ones at the front.',
       'Press Done. While you are arranging, hidden things wait in a "Hidden" tray at the bottom - tap one to bring it back.',
       'Changed your mind? Undo steps back one change at a time, and Cancel puts the page back exactly as it was before you pressed Arrange. Reset goes all the way back to SlickSync’s own layout.',
@@ -3304,6 +3304,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Everyday tools: Users, Groups, Addons, Automation and AIOSync. Data & templates: addon templates, library, history and configuration. Backup & recovery: automatic backups, the disaster-recovery kit and Move to a New Server. Schedules & health: Maintenance, automatic sync, addon health checks and scheduled tasks.',
       'Switching tiles never loses anything you were in the middle of - an import or a code you were typing is still there when you come back.',
       'In page design v2, Tasks is one page in four sections - Runs by itself, Everyday, Your data and Keeping it safe. Each schedule shows when it runs next; change it from the tile\'s ⋯ → Change schedule. Rarely used and destructive actions (Delete all, Reset, Import) sit in each tile\'s ⋯ menu.',
+      'On a shared install such as slicksync.vip, backups, the recovery kit and Move to a New Server are not shown, and Maintenance holds only the watch history check. Whoever runs the server looks after the rest.',
     ],
     href: '/tasks',
     linkLabel: 'Open Tasks',

@@ -5,11 +5,14 @@ FROM oven/bun:1-alpine AS base
 RUN apk add --no-cache libc6-compat openssl3 curl npm
 WORKDIR /app
 
-# Deps stage - install dependencies
+# Deps stage - install dependencies. The lock files come along so that
+# --frozen-lockfile has something to hold to. Without them bun found no lock,
+# resolved the newest matching version of every package at build time, and an
+# image carried versions that no test had run against.
 FROM base AS deps
 WORKDIR /app
-COPY package*.json ./
-COPY client/package*.json ./client/
+COPY package*.json bun.lock ./
+COPY client/package*.json client/bun.lock ./client/
 COPY prisma ./prisma/
 RUN bun install --frozen-lockfile
 RUN cd client && bun install --frozen-lockfile
@@ -22,7 +25,7 @@ RUN cd client && bun install --frozen-lockfile
 # being dropped by this install.
 FROM base AS prod-deps
 WORKDIR /app
-COPY package*.json ./
+COPY package*.json bun.lock ./
 COPY prisma ./prisma/
 RUN bun install --frozen-lockfile --production
 

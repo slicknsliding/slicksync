@@ -3,7 +3,7 @@
 import { Fragment, useState, useEffect, useCallback, useMemo, useRef, type CSSProperties, type Ref } from 'react';
 import { useDndMonitor, useDroppable } from '@dnd-kit/core';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { Header, Breadcrumbs } from '@/components/layout/Header';
 import { Card, Button, Modal, PosterThumb, Badge, MediaDetailModal, ContextMenu, useContextMenu } from '@/components/ui';
 import { showDeletedWithUndo } from '@/components/ui/undoToast';

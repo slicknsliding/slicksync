@@ -145,6 +145,11 @@ const TASK_CATEGORIES = [
   { key: 'schedule', label: 'Schedules & health', description: 'Maintenance that runs for you', icon: ClockIcon, count: 4 },
 ] as const;
 type TaskCategoryKey = typeof TASK_CATEGORIES[number]['key'];
+// A shared install is run by someone else. Backups, the recovery kit and
+// moving to a new server are that person's tools, done on the server itself,
+// so the people using a shared install are not shown them.
+const SHARED_INSTALL = (process.env.NEXT_PUBLIC_INSTANCE_TYPE || 'private') === 'public';
+const SHOWN_CATEGORIES = SHARED_INSTALL ? TASK_CATEGORIES.filter((c) => c.key !== 'backup') : TASK_CATEGORIES;
 const TASK_SECTION_KEYS: string[] = TASK_SECTIONS.map((s) => s.key);
 // Classic's own sections, one per card, each filed under the tile it opens
 // under. Not the v2 key list: v2's sections are different groupings.
@@ -166,7 +171,7 @@ const CLASSIC_TASK_SECTIONS = [
   { key: 'health', label: 'Addon Health Check', category: 'schedule' },
   { key: 'scheduled', label: 'Scheduled Tasks', category: 'schedule' },
 ] as const;
-const CLASSIC_TASK_KEYS: string[] = CLASSIC_TASK_SECTIONS.map((s) => s.key);
+const CLASSIC_TASK_KEYS: string[] = CLASSIC_TASK_SECTIONS.filter((s) => !(SHARED_INSTALL && s.category === 'backup')).map((s) => s.key);
 const CLASSIC_CATEGORY: Record<string, TaskCategoryKey> = Object.fromEntries(CLASSIC_TASK_SECTIONS.map((s) => [s.key, s.category]));
 const CLASSIC_LABEL: Record<string, string> = Object.fromEntries(CLASSIC_TASK_SECTIONS.map((s) => [s.key, s.label]));
 const TASKS_SUBTITLE = 'Manage and export all your SlickSync data';
@@ -315,6 +320,10 @@ export default function TasksPage() {
   const [deletingBackup, setDeletingBackup] = useState<string | null>(null);
 
   const fetchBackups = () => {
+    // Backups are kept by a self-hosted install only. A shared one has no
+    // such list, and asking for it showed "HTTP 404: Not Found" on every
+    // visit to this page.
+    if (SHARED_INSTALL) return;
     setLoadingBackups(true);
     api.listBackups()
       .then(setBackups)
@@ -1321,7 +1330,7 @@ export default function TasksPage() {
         />
       </>) : (<>
         <ArrangeBar arrange={classicArrange} />
-        <TaskCategoryTiles categories={TASK_CATEGORIES} active={taskCategory} onSelect={(key) => setTaskCategory(key as TaskCategoryKey)} isTV={isTV} />
+        <TaskCategoryTiles categories={SHOWN_CATEGORIES} active={taskCategory} onSelect={(key) => setTaskCategory(key as TaskCategoryKey)} isTV={isTV} />
         {/* Every category stays mounted and is only hidden, so switching
             between them keeps a half-done import, the chosen user in a
             dialog and the file inputs exactly as they were. */}
@@ -2048,7 +2057,7 @@ export default function TasksPage() {
             icon={<WrenchScrewdriverIcon className="w-5 h-5 text-primary" />}
             iconBg="bg-primary-muted"
             title="Maintenance"
-            description="Off-site backups, database upkeep, and updates"
+            description={SHARED_INSTALL ? 'Check watch history for wrong records' : 'Off-site backups, database upkeep, and updates'}
           >
             <ActionButton
               onClick={() => setIsMaintenanceOpen(true)}
@@ -2700,19 +2709,20 @@ function ScheduledTasksSection({ syncFrequency, backupDays, healthCheckMinutes }
         {scheduledTasks.map((task) => (
           <div
             key={task.id}
-            className="flex items-center gap-4 p-3 rounded-xl bg-surface-hover border border-default"
+            className="flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-2.5 p-3 rounded-xl bg-surface-hover border border-default"
           >
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${task.iconBg}`}>
+            <div className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center ${task.iconBg}`}>
               {task.icon}
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1">
                 <h4 className="text-sm font-medium text-default truncate">{task.name}</h4>
-                <Badge variant="muted" size="sm">{task.frequency}</Badge>
+                <Badge variant="muted" size="sm" className="whitespace-nowrap shrink-0">{task.frequency}</Badge>
               </div>
               <p className="text-xs text-muted">{task.description}</p>
             </div>
-            <div className="text-right">
+            {/* A phone: the next run takes its own line under the row, how soon on the left and the date on the right. */}
+            <div className="basis-full sm:basis-auto flex sm:block flex-wrap items-baseline justify-between gap-x-3 text-left sm:text-right">
               <p className="text-sm font-medium text-primary">{formatNextRun(task.nextRun)}</p>
               <p className="text-xs text-subtle">{formatDateTime(task.nextRun)}</p>
             </div>

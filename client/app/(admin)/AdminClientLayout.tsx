@@ -4,6 +4,7 @@ import { ArrangeProvider, StartPageRedirect } from "@/lib/arrange";
 import { useState, useEffect, createContext, useContext, ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { trackGuideNavigation } from "@/lib/guideReturn";
+import { trackPage } from "@/lib/useBackWhereFrom";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { AdminAuthGate } from "@/components/layout/AdminAuthGate";
 import { NebulaTopbar } from "@/components/layout/NebulaTopbar";
@@ -142,9 +143,11 @@ export default function AdminClientLayout({
     setIsMobileMenuOpen(false);
   }, [pathname]);
 
-  // Where a guide's Back should return to - see lib/guideReturn.
+  // Where a guide's Back, and Keep my apps in step's, should return to - see
+  // lib/guideReturn and lib/useBackWhereFrom.
   useEffect(() => {
     trackGuideNavigation(pathname, window.location.search);
+    trackPage(pathname, window.location.search);
   }, [pathname]);
 
   // Prevent body scroll when mobile menu is open - but only for Original's

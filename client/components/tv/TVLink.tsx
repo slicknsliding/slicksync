@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { IntentLink } from '@/components/layout/IntentLink';
 import { useRouter } from 'next/navigation';
 import { ComponentProps } from 'react';
 import { useIsTV } from '@/lib/hooks/useIsTV';
@@ -29,9 +30,9 @@ export function TVLink({ href, children, className, style, focusWrapperClassName
   const router = useRouter();
 
   const link = (
-    <Link href={href} tabIndex={isTV ? -1 : undefined} className={className} style={style} {...rest}>
+    <IntentLink href={href} tabIndex={isTV ? -1 : undefined} className={className} style={style} {...rest}>
       {children}
-    </Link>
+    </IntentLink>
   );
 
   if (!isTV) return link;

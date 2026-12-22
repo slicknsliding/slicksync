@@ -7,6 +7,11 @@
 // details are saved: the wait is kept per set of details, so a reconnect is
 // read on the very next pass. A connection problem that is not a rejection
 // (a server down, a timeout) is never slowed down.
+//
+// A merged person's other sign-ins have no row of their own to hold
+// "Reconnect needed", so the reads say what they saw (noteRejected,
+// noteNotRejected) and when one was first rejected is kept here. They then
+// follow the same rule, not every pass for as long as they stay rejected.
 
 const crypto = require('crypto')
 
@@ -15,10 +20,30 @@ const REJECTED = 'Reconnect needed: '
 
 // person + sign-in details -> when it was last asked.
 const lastAsked = new Map()
+// person + sign-in details -> { since: first rejected, seen: last rejected }.
+const rejected = new Map()
 
 function detailsMark(user) {
   const parts = [user.providerType, user.stremioAuthKey, user.nuvioRefreshToken, user.jellyfinServerUrl, user.jellyfinToken].map((x) => String(x || ''))
   return crypto.createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 16)
+}
+
+const keyOf = (user) => `${user.id}:${detailsMark(user)}`
+
+/** A read of this sign-in was rejected just now. */
+function noteRejected(user, now = Date.now()) {
+  if (!user || user.__stremioProfileRowId) return
+  const key = keyOf(user)
+  const held = rejected.get(key)
+  rejected.set(key, { since: held ? held.since : now, seen: now })
+  if (rejected.size > 2000) {
+    for (const [k, r] of rejected) if (now - r.seen > 3 * HOUR_MS) rejected.delete(k)
+  }
+}
+
+/** A read of this sign-in worked, or failed for a reason that is not a rejection. */
+function noteNotRejected(user) {
+  if (user && rejected.size) rejected.delete(keyOf(user))
 }
 
 /**
@@ -28,10 +53,13 @@ function detailsMark(user) {
  */
 function shouldSkipLiveRead(user, now = Date.now()) {
   if (!user || user.__stremioProfileRowId) return false
-  if (!String(user.providerConnectionError || '').startsWith(REJECTED)) return false
-  const since = user.providerConnectionErrorAt ? new Date(user.providerConnectionErrorAt).getTime() : NaN
+  const saved = String(user.providerConnectionError || '').startsWith(REJECTED)
+  if (!saved && !rejected.size) return false
+  const key = keyOf(user)
+  // Since when: its own row says, or, for a sign-in with no row, the reads did.
+  let since = saved && user.providerConnectionErrorAt ? new Date(user.providerConnectionErrorAt).getTime() : NaN
+  if (!Number.isFinite(since)) since = rejected.get(key)?.since ?? NaN
   if (!Number.isFinite(since) || now - since < HOUR_MS) return false
-  const key = `${user.id}:${detailsMark(user)}`
   const last = lastAsked.get(key)
   if (last !== undefined && now - last < HOUR_MS) return true
   lastAsked.set(key, now)
@@ -41,4 +69,4 @@ function shouldSkipLiveRead(user, now = Date.now()) {
   return false
 }
 
-module.exports = { shouldSkipLiveRead, HOUR_MS, forgetForTests: () => lastAsked.clear() }
+module.exports = { shouldSkipLiveRead, noteRejected, noteNotRejected, HOUR_MS, forgetForTests: () => { lastAsked.clear(); rejected.clear() } }

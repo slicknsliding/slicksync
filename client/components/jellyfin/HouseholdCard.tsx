@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState, type InputHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import {
   ChevronDownIcon, UserPlusIcon, EyeSlashIcon, EyeIcon, KeyIcon,
   QuestionMarkCircleIcon, ArrowTopRightOnSquareIcon, ArrowsPointingInIcon, PlusIcon, LockClosedIcon, LinkIcon, Squares2X2Icon,

@@ -7,7 +7,7 @@
 // sign-in for good.
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import { IntentLink as Link } from '@/components/layout/IntentLink';
 import { api, type WatchCopyOffer } from '@/lib/api';
 
 const LOOK: Record<string, string> = {
