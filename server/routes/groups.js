@@ -12,6 +12,8 @@ const { removeUserFromGroup, setGroupMembers, idsInAccount } = require('../utils
 // Export a function that returns the router, allowing dependency injection
 module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, assignUserToGroup, getDecryptedManifestUrl, manifestUrlHmac, decrypt, createProvider }) => {
   const router = express.Router();
+  // A change to a group changes what its people should have.
+  router.use(require('../utils/liveEvents').emitSyncAfterWrites(getAccountId));
 
   // PUT /api/groups/reorder - bulk update group display order (drag-and-
   // drop), same pattern as addons.js's own /reorder. Registered before

@@ -432,6 +432,8 @@ async function reloadAddon(prisma, getAccountId, addonId, req, { filterManifestB
 // Export a function that returns the router, allowing dependency injection
 module.exports = ({ prisma, getAccountId, decrypt, encrypt, getDecryptedManifestUrl, scopedWhere, INSTANCE_TYPE, manifestHash, filterManifestByResources, filterManifestByCatalogs, manifestUrlHmac }) => {
   const router = express.Router();
+  // A change to an addon changes what the people who have it should have.
+  router.use(require('../utils/liveEvents').emitSyncAfterWrites(getAccountId));
   // Same rule as instancePolicy() in utils/safeUrl.js, read from the type this
   // router was built with.
   const addressPolicy = { allowPrivate: INSTANCE_TYPE !== 'public' };

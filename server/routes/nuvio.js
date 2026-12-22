@@ -33,6 +33,8 @@ const OAUTH_SESSION_TTL_MS = 5 * 60 * 1000;
 
 module.exports = ({ prisma, getAccountId, encrypt, decrypt }) => {
   const router = express.Router();
+  // A sign-in that worked changes what a sync badge should say.
+  const signedIn = require('../utils/liveEvents').emitSyncAfterWrites(getAccountId);
 
   // "Sign in a Nuvio TV": the TV (or computer) shows a code; typed into the
   // person page, SlickSync looks it up with that person's Nuvio sign-in so
@@ -148,7 +150,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt }) => {
   });
 
   // Connect a user to Nuvio (store encrypted refresh token)
-  router.post('/connect', async (req, res) => {
+  router.post('/connect', signedIn, async (req, res) => {
     try {
       const { userId, email, password, refreshToken: oauthRefreshToken } = req.body;
       const oauthNuvioUserId = req.body.providerUserId;
@@ -225,7 +227,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt }) => {
   });
 
   // Connect via credentials or OAuth (validate + optionally create user)
-  router.post('/connect-authkey', async (req, res) => {
+  router.post('/connect-authkey', signedIn, async (req, res) => {
     try {
       const { email, password, username, groupName, colorIndex, create, refreshToken: oauthRefreshToken } = req.body;
       // Which of the account's profiles this user will manage. Nuvio numbers
@@ -415,7 +417,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt }) => {
   })
 
   // Exchange approved OAuth session for tokens
-  router.post('/exchange-oauth', async (req, res) => {
+  router.post('/exchange-oauth', signedIn, async (req, res) => {
     try {
       const { code, deviceNonce, anonToken } = req.body
       if (!code || !deviceNonce || !anonToken) {

@@ -7,6 +7,8 @@ const { validateStremioCredentials, sanitizeUrl } = require('../utils/helpers');
 
 module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup, INSTANCE_TYPE }) => {
   const router = express.Router();
+  // A sign-in that worked changes what a sync badge should say.
+  const signedIn = require('../utils/liveEvents').emitSyncAfterWrites(getAccountId);
 
   // A name nobody in this account has yet: the one asked for, else the
   // account's own, with a number on the end when someone already has it.
@@ -70,7 +72,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup, I
   });
 
   // Register a new Stremio account
-  router.post('/register', async (req, res) => {
+  router.post('/register', signedIn, async (req, res) => {
     try {
       const { email, password, username, groupName, colorIndex } = req.body
       if (!email || !password) {
@@ -202,7 +204,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup, I
   })
 
   // Connect with email/password
-  router.post('/connect', async (req, res) => {
+  router.post('/connect', signedIn, async (req, res) => {
     try {
       const { email, password, username, groupName } = req.body;
       console.log('🔍 POST /api/stremio/connect', { hasEmail: !!email, hasUsername: !!username, hasGroup: !!groupName })
@@ -513,7 +515,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup, I
   });
 
   // Connect using existing Stremio authKey (create new SlickSync user)
-  router.post('/connect-authkey', async (req, res) => {
+  router.post('/connect-authkey', signedIn, async (req, res) => {
     try {
       const { username, email, authKey, groupName, colorIndex, create } = req.body
       if (!authKey) return res.status(400).json({ message: 'authKey is required' })
