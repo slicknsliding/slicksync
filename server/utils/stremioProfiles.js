@@ -18,6 +18,8 @@ const TIMEOUT_MS = 15000
 // How often the activity read asks Stremio which profiles an account has.
 const DISCOVER_EVERY_MS = 6 * 60 * 60 * 1000
 // A look that failed - Stremio not answering, say - is tried again sooner.
+// Not one Stremio refused: that sign-in cannot work until someone signs in
+// again, and a new sign-in is looked at on the next pass.
 const DISCOVER_RETRY_MS = 10 * 60 * 1000
 
 // Stremio profiles carry a picture, not a color; tiles get one by slot.
@@ -204,6 +206,7 @@ async function dropKey(prisma, rowId) {
 
 const isMainSignIn = (u) => (u.providerType || 'stremio') === 'stremio' && !!u.stremioAuthKey && !u.stremioProfileId
 
+// person -> { at: when last asked, key: the sign-in it was asked with }.
 const lastDiscovery = new Map()
 
 /**
@@ -215,13 +218,13 @@ const lastDiscovery = new Map()
 async function discover(prisma, accountId, users, now = Date.now()) {
   const { dec } = crypt(accountId)
   for (const user of users.filter(isMainSignIn)) {
-    const last = lastDiscovery.get(user.id) || 0
-    if (now - last < DISCOVER_EVERY_MS) continue
-    lastDiscovery.set(user.id, now)
+    const last = lastDiscovery.get(user.id)
+    if (last && last.key === user.stremioAuthKey && now - last.at < DISCOVER_EVERY_MS) continue
+    lastDiscovery.set(user.id, { at: now, key: user.stremioAuthKey })
     try {
       await syncProfiles(prisma, { accountId, mainUser: user, authKey: dec(user.stremioAuthKey) })
     } catch (e) {
-      lastDiscovery.set(user.id, now - DISCOVER_EVERY_MS + DISCOVER_RETRY_MS)
+      if (!isAuthFailure(e.message)) lastDiscovery.set(user.id, { at: now - DISCOVER_EVERY_MS + DISCOVER_RETRY_MS, key: user.stremioAuthKey })
       console.warn(`[StremioProfiles] Could not read the profiles of ${user.id}:`, e.message)
     }
   }
