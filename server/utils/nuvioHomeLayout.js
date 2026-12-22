@@ -32,6 +32,28 @@ function isValidItem(i) {
   return i && typeof i.addon_id === 'string' && typeof i.catalog_id === 'string'
 }
 
+/**
+ * Whether Nuvio would put this catalog on Home at all - the same rule its
+ * phone and TV apps use. Search-only catalogs never appear. Otherwise the
+ * manifest's own showInHome decides, and without one a catalog appears only
+ * when nothing has to be picked first: a required genre with a default is
+ * fine, any other required extra is not.
+ */
+function canShowOnHome(catalog) {
+  const extra = (Array.isArray(catalog?.extra) ? catalog.extra : []).filter((e) => e && typeof e.name === 'string')
+  const nameOf = (e) => e.name.trim().toLowerCase()
+  const short = (Array.isArray(catalog?.extraRequired) ? catalog.extraRequired : []).filter((n) => typeof n === 'string')
+  const required = [
+    ...extra.filter((e) => e.isRequired === true).map(nameOf),
+    ...short.map((n) => n.trim().toLowerCase()),
+  ].filter(Boolean)
+  if (required.includes('search')) return false
+  if (typeof catalog?.showInHome === 'boolean') return catalog.showInHome
+  const genreHasDefault = extra.some((e) => nameOf(e) === 'genre'
+    && ['string', 'number'].includes(typeof e.default) && String(e.default).trim() !== '')
+  return required.every((n) => n === 'genre' && genreHasDefault)
+}
+
 /** Reads every bucket, returning the blobs plus which one has the most rows. */
 async function readAllBuckets(provider, profileId) {
   const buckets = {}
@@ -106,7 +128,9 @@ async function readLayoutForEdit(provider, profileId, liveAddons, opts) {
   const { buckets, source } = await readAllBuckets(provider, profileId)
   const arranged = (Array.isArray(source?.blob?.items) ? source.blob.items : []).filter(isValidItem)
 
-  // addon id -> { name, catalogs: Map(type:catalogId -> catalog name) }
+  // addon id -> { name, catalogs: Map(type:catalogId -> { type, id, name, onHome }) }
+  // The type and id travel in the value: an id can hold colons of its own, so
+  // the key cannot be split back apart.
   //
   // Built from each addon's REAL manifest, fetched from its transport URL.
   // That fetch is not optional: Nuvio stores only { url, name } per addon
@@ -127,7 +151,7 @@ async function readLayoutForEdit(provider, profileId, liveAddons, opts) {
     if (!addonId) return
     const catalogs = new Map()
     for (const c of Array.isArray(manifest?.catalogs) ? manifest.catalogs : []) {
-      if (c?.id) catalogs.set(`${c.type}:${c.id}`, c.name || c.id)
+      if (c?.id) catalogs.set(`${c.type}:${c.id}`, { type: c.type, id: c.id, name: c.name || c.id, onHome: canShowOnHome(c) })
     }
     byAddon.set(addonId, { name: manifest?.name || addon?.transportName || addonId, catalogs })
   })
@@ -136,7 +160,7 @@ async function readLayoutForEdit(provider, profileId, liveAddons, opts) {
     const addon = byAddon.get(item.addon_id)
     return {
       addonName: addon?.name || item.addon_id,
-      catalogName: addon?.catalogs?.get(`${item.type}:${item.catalog_id}`) || item.catalog_id,
+      catalogName: addon?.catalogs?.get(`${item.type}:${item.catalog_id}`)?.name || item.catalog_id,
       // A row whose addon is no longer installed still renders in the editor
       // (removing it is a decision, not something to do behind their back).
       orphaned: !addon,
@@ -161,8 +185,10 @@ async function readLayoutForEdit(provider, profileId, liveAddons, opts) {
 
   const unarranged = []
   for (const [addonId, addon] of byAddon.entries()) {
-    for (const [key, name] of addon.catalogs.entries()) {
-      const [type, catalogId] = key.split(':')
+    for (const { type, id: catalogId, name, onHome } of addon.catalogs.values()) {
+      // Never offer a row the device would not show. One that is already
+      // arranged stays in the list above, whatever this says.
+      if (!onHome) continue
       if (seen.has(`${addonId}:${type}:${catalogId}`)) continue
       unarranged.push({
         addon_id: addonId, type, catalog_id: catalogId,
@@ -224,4 +250,4 @@ async function writeLayout(provider, profileId, items) {
   return { rows: clean.length, buckets: written }
 }
 
-module.exports = { readLayoutForEdit, writeLayout, readAllBuckets, fetchManifest }
+module.exports = { canShowOnHome, readLayoutForEdit, writeLayout, readAllBuckets, fetchManifest }
