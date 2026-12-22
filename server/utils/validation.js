@@ -43,8 +43,20 @@ function parseProtectedAddons(field, req) {
   return []
 }
 
+// The query parameters that pick a version of an addon rather than decorate
+// its address: AIOMetadata answers ?viewer=<name> and ?tag=<name> with that
+// person's rows. Two links that differ there are two addons.
+const SELECTOR_PARAMS = ['tag', 'v', 'viewer']
+
+function selectorQuery(query) {
+  const params = new URLSearchParams(query)
+  const kept = SELECTOR_PARAMS.filter((name) => params.get(name)).map((name) => `${name}=${encodeURIComponent(params.get(name).trim())}`)
+  return kept.length ? `?${kept.join('&')}` : ''
+}
+
 /**
  * Canonicalize manifest URLs for comparison
+ * (client/app/(admin)/users/[id]/page.tsx has a copy: change both)
  */
 function canonicalizeManifestUrl(raw) {
   if (!raw) return ''
@@ -54,13 +66,17 @@ function canonicalizeManifestUrl(raw) {
     s = s.replace(/^@+/, '')
     // Lowercase and strip protocol
     let u = s.replace(/^https?:\/\//i, '').toLowerCase()
-    // Strip query string and hash fragments
-    u = u.split('?')[0].split('#')[0]
+    // Strip hash fragments, and the query string but for the part that picks
+    // a version of the addon
+    u = u.split('#')[0]
+    const at = u.indexOf('?')
+    const selector = at < 0 ? '' : selectorQuery(u.slice(at + 1))
+    if (at >= 0) u = u.slice(0, at)
     // Remove trailing '/manifest.json'
     u = u.replace(/\/manifest\.json$/i, '')
     // Remove trailing slashes
     u = u.replace(/\/+$/g, '')
-    return u
+    return u + selector
   } catch {
     return String(raw).trim().toLowerCase()
   }

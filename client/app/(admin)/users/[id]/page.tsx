@@ -108,7 +108,7 @@ interface WatchTimeDataPoint {
 // Mirrors server/utils/validation.js's canonicalizeManifestUrl() - Account
 // Addons' transportUrl (raw, as installed on the provider account) rarely
 // matches a SlickSync Addon's stored manifestUrl by exact string equality
-// (http vs https, trailing /manifest.json, query strings, case), so a naive
+// (http vs https, trailing /manifest.json, most query strings, case), so a naive
 // === comparison silently fails to find the match even when it's the same
 // addon. Keep this in sync with the server version if that one changes.
 function canonicalizeManifestUrl(raw: string | null | undefined): string {
@@ -117,10 +117,15 @@ function canonicalizeManifestUrl(raw: string | null | undefined): string {
     let s = String(raw).trim();
     s = s.replace(/^@+/, '');
     let u = s.replace(/^https?:\/\//i, '').toLowerCase();
-    u = u.split('?')[0].split('#')[0];
+    u = u.split('#')[0];
+    const at = u.indexOf('?');
+    const params = new URLSearchParams(at < 0 ? '' : u.slice(at + 1));
+    if (at >= 0) u = u.slice(0, at);
+    // These pick a version of the addon, so two links that differ there are two addons.
+    const kept = ['tag', 'v', 'viewer'].filter((name) => params.get(name)).map((name) => `${name}=${encodeURIComponent((params.get(name) || '').trim())}`);
     u = u.replace(/\/manifest\.json$/i, '');
     u = u.replace(/\/+$/g, '');
-    return u;
+    return kept.length ? `${u}?${kept.join('&')}` : u;
   } catch {
     return String(raw).trim().toLowerCase();
   }
