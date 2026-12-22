@@ -6,8 +6,7 @@ shutdownState.guardRepeatingJobs();
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
-const { ipKeyGenerator } = rateLimit;
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const multer = require('multer');
 const { PrismaClient } = require('@prisma/client');
 // Ensure Prisma uses the right provider at runtime
