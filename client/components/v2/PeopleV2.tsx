@@ -306,7 +306,7 @@ function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, o
       <V2Card action={action}>
         {/* Peek at a person reads who this card is from here. */}
         <span data-peek-id={p.id} hidden />
-        <div className="flex items-center gap-3.5 min-w-0">
+        <div className="v2-card-head flex items-center gap-3.5 min-w-0">
           <UserAvatar userId={p.id} name={p.name} email={p.email} colorIndex={p.colorIndex} src={p.avatarUrl || undefined} useGravatar={p.useGravatar} size="lg" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0"><span className="text-[17px] font-semibold text-default break-words min-w-0"><Highlight text={p.name} /></span>{pinMark}</div>

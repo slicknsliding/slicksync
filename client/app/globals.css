@@ -2090,6 +2090,21 @@ select:not(.appearance-none) {
   .v2-grid[data-cards-phone="S"] .v2-card-foot { padding-top: 6px; justify-content: flex-end; }
   .v2-grid[data-cards-phone="S"] .v2-card-foot > span:first-child { display: none; }
   .v2-grid[data-cards-phone="S"] .text-\[17px\], .v2-grid[data-cards-phone="S"] .text-lg { font-size: 14.5px; }
+  /* Two per row on a phone is narrower than any card on a wider screen: the
+     picture takes a line of its own (the menu button stays in the corner) and
+     the name and pills under it get the card's whole width. A pill longer
+     than that is cut short instead of poking out of the card. */
+  .v2-grid[data-cards-phone="S"] .v2-card-head { flex-direction: column; align-items: flex-start; gap: 8px; padding-right: 0; }
+  .v2-grid[data-cards-phone="S"] .v2-card-head > .flex-1 { flex: none; width: 100%; }
+  .v2-grid[data-cards-phone="S"] .v2-card .v2-chip { max-width: 100%; min-width: 0; overflow: hidden; }
+  .v2-grid[data-cards-phone="S"] .v2-card .v2-chip:not(:has(*)) { display: inline-block; text-overflow: ellipsis; }
+  .v2-grid[data-cards-phone="S"] .v2-card .v2-chip > .v2-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* A group card's Limits and Sync, and a join request's Reject and Approve,
+     do not fit side by side at that width: one under the other, each as wide
+     as the card. */
+  .v2-grid[data-cards-phone="S"] .v2-foot-stack { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; align-items: stretch; gap: 6px; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-stack > span, .v2-grid[data-cards-phone="S"] .v2-foot-stack > span > span { display: flex; width: 100%; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-stack button { width: 100%; justify-content: center; }
 }
 /* Continue Watching banner cards (components/dashboard/ContinueBanners.tsx):
    sized by their own width, so Arrange's stretch handle tightens or grows them. */

@@ -90,7 +90,7 @@ function Groups({ a, max }: { a: V2Addon; max?: number }) {
       {list.map((g, i) => (
         <span key={`${g.name}-${i}`} className="v2-chip gap-1.5 !pl-[3px] text-default" style={{ borderColor: `color-mix(in srgb, ${avatarColorFill(g.colorIndex ?? 0)} 55%, transparent)` }}>
           <GroupPicture name={g.name} avatarUrl={g.avatarUrl} colorIndex={g.colorIndex} size="xs" ring={false} />
-          {g.name}
+          <span className="v2-chip-text">{g.name}</span>
         </span>
       ))}
       {max && a.groups.length > max && <span className="v2-chip text-muted">+{a.groups.length - max}</span>}
@@ -189,8 +189,8 @@ export function AddonsV2({ addons, arrange, addonArrange, view, reloading, onRel
           ? { color: c, borderColor: 'transparent', background: `${c}26` }
           : { color: c, borderColor: 'transparent', background: 'var(--color-surface-hover)' }}
       >
-        <span style={{ width: 8, height: 8, borderRadius: 99, background: c, display: 'inline-block' }} />
-        {a.tag}
+        <span style={{ width: 8, height: 8, borderRadius: 99, background: c, display: 'inline-block', flexShrink: 0 }} />
+        <span className="v2-chip-text">{a.tag}</span>
       </span>
     );
   };
@@ -240,7 +240,7 @@ export function AddonsV2({ addons, arrange, addonArrange, view, reloading, onRel
   const tile = (a: V2Addon) => (
     <V2Item key={a.id} {...itemProps(a, 'card')}>
       <V2Card action={selecting ? undefined : action(a)} footer={selecting ? 'Tap to pick' : undefined}>
-        <div className="flex items-center gap-3.5 min-w-0">
+        <div className="v2-card-head flex items-center gap-3.5 min-w-0">
           <Logo a={a} size={48} />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">{nameOf(a, 'text-[17px] font-semibold text-default break-words min-w-0')}{shield(a)}{pinMark(a)}</div>

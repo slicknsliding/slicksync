@@ -95,7 +95,7 @@ export function GroupsV2({ groups, limits, arrange, view, syncing, onSync, onClo
     if (arrange.arranging) return <span className="flex items-center gap-1.5 shrink-0"><V2Grip label={`Drag ${g.name}`} /><ArrangeControls arrange={arrange} id={g.id} label={g.name} /></span>;
     const busy = syncing.has(g.id);
     return (
-      <span className="inline-flex items-center gap-2 shrink-0">
+      <span className="v2-foot-stack inline-flex items-center gap-2 shrink-0">
         {/* The card is a link: a press on the pill opens its popup, not the
             group. Only the pill's own press - the popup is in a portal, and
             its switches and fields keep their clicks. */}
@@ -150,7 +150,7 @@ export function GroupsV2({ groups, limits, arrange, view, syncing, onSync, onClo
         {shown.map((g) => (
           <V2Item key={g.id} view="card" {...itemProps(g)} working={syncing.has(g.id)} className="h-full">
             <V2Card action={action(g)} style={groupWash(g.colorIndex)}>
-              <div className="flex items-center gap-3.5 min-w-0">
+              <div className="v2-card-head flex items-center gap-3.5 min-w-0">
                 {picture(g, 'lg', true)}
                 <div className="flex-1 min-w-0">
                   <div className="fx-name text-lg font-semibold text-default truncate">{g.name}</div>
