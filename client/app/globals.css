@@ -2131,6 +2131,9 @@ select:not(.appearance-none) {
    it sits at the screen's edge. The button carries `absolute`, so the
    icon-button touch rule leaves it on its corner. */
 @media (pointer: coarse) { .stretch-handle::after { inset: -7px 0 !important; } }
+/* A grid that stays one per row on a phone (Tasks: a tile's buttons need the
+   width) has no size to pick there. */
+@media (max-width: 599px) { .stretch-wide-only > .stretch-handle { display: none; } }
 .stretch-ghost {
   position: absolute; z-index: 20; pointer-events: none; border-radius: 16px;
   border: 2px dashed var(--color-primary); background: color-mix(in srgb, var(--color-primary) 14%, transparent);

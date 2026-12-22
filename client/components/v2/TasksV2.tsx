@@ -17,7 +17,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { Badge, Button, Modal, UserAvatar } from '@/components/ui';
 import { ArrangeBar, ArrangeGrid, ArrangeGrip, ArrangeIconButton, ArrangeSection, HiddenTray, StretchHandle } from '@/components/ui/Arrange';
-import { SortableItem, useSortableScope, usePageArrangement, usePinned, type PageArrange } from '@/lib/arrange';
+import { SortableItem, useSortableScope, usePageArrangement, usePinned, cardAttrsOf, type PageArrange } from '@/lib/arrange';
 import { pinFirst } from '@/lib/arrange-core';
 import { api, type AddonSnapshot, type BackupFile, type Group, type User } from '@/lib/api';
 import { displayEmail, providerBadgeVariant, providerTypeLabel } from '@/lib/providers';
@@ -200,8 +200,11 @@ function TileGrid({ section, children }: { section: string; children: ReactNode 
     enabled: arranging,
     layout: 'tiles',
   });
+  // A phone always shows one tile per row (a tile's buttons need the width), so only the size for wider screens is used
+  // and the handle is not shown there (stretch-wide-only in globals.css).
+  const wideSize = ctx?.arrange.cardSizing(section).w;
   return (
-    <div className="v2-tiles v2-tiles-2" {...(ctx?.arrange.cardAttrs(section) || {})}>
+    <div className="v2-tiles v2-tiles-2 stretch-wide-only" {...cardAttrsOf(wideSize ? { w: wideSize } : {})}>
       {ordered.map((key, i) => {
         const el = byKey.get(key)!;
         if (!ctx) return <div key={key} className="min-w-0">{el}</div>;
