@@ -291,6 +291,24 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
     return String(id || '').replace(/-/g, '').toLowerCase()
   }
 
+  /**
+   * An item's length (ms). AIOMetadata lists the title's usual runtime, while
+   * the place someone stopped is in the file they played, which can be a longer
+   * cut: 165 minutes into a 235 minute one listed at 179 would read as the end.
+   * Its percentage is of the file, so together with the place it gives the
+   * file's length. Every other server's own runtime is used as it is.
+   */
+  function lengthMs(it) {
+    const listed = ticksToMs(it?.RunTimeTicks)
+    if (serverKind !== 'aiometadata') return listed
+    const percent = Number(it?.UserData?.PlayedPercentage)
+    const position = Number(it?.UserData?.PlaybackPositionTicks)
+    if (!(percent > 0 && percent < 100) || !(position > 0)) return listed
+    const real = ticksToMs((position / percent) * 100)
+    // Within a second is the same length, rounded.
+    return Math.abs(real - listed) > 1000 ? real : listed
+  }
+
   function movieIdOf(item) {
     return stremioIdFromProviderIds(item.ProviderIds) || decodePackedId(item.Id)?.base || null
   }
@@ -362,12 +380,15 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
     const useServerPosters = sample ? await imagesOpen(serverKey, sample) : false
     const serverPoster = (it) => (useServerPosters ? serverPosterUrl(base, it) : null)
 
+    // What is playing carries no percentage; its saved place does.
+    const savedLength = new Map(resume.map((it) => [normId(it.Id), lengthMs(it)]))
+
     // Candidates are ranked by when they were last touched; a live one is "now".
     const entries = new Map()
     function consider(it, { livePos = null, liveAt = null, paused = false, device = null } = {}) {
       if (!it || (it.Type !== 'Movie' && it.Type !== 'Episode')) return
       const ud = it.UserData || {}
-      const durationMs = ticksToMs(it.RunTimeTicks)
+      const durationMs = (livePos != null && savedLength.get(normId(it.Id))) || lengthMs(it)
       let id, type, name, videoId = null, season = null, episode = null
       if (it.Type === 'Movie') {
         id = movieIdOf(it)
@@ -721,7 +742,7 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
           played: ud.Played === true,
           playedAt: dateMs(ud.LastPlayedDate) || null,
           positionMs: ticksToMs(ud.PlaybackPositionTicks),
-          durationMs: ticksToMs(it.RunTimeTicks),
+          durationMs: lengthMs(it),
           name: it.Name || null,
         }
         if (it.Type === 'Movie') {
