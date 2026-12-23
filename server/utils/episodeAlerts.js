@@ -19,7 +19,7 @@
  */
 
 const { fetchMetadata, postDiscord } = require('./notify')
-const { getAccountDayNumber, resolveAccountTimezone } = require('./dateUtils')
+const { getAccountDayNumber, resolveAccountTimezone, airedAt } = require('./dateUtils')
 
 const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000 // 6h - episode drops are a daily-scale event
 const FIRST_RUN_DELAY_MS = 3 * 60 * 1000 // let boot-time work settle first
@@ -30,27 +30,15 @@ function episodeOrder(season, episode) {
 }
 
 /**
- * A metadata provider's `released` field is a plain calendar day (typically
- * serialized as literal T00:00:00.000Z, not a real airtime), so its OWN
- * calendar-day components are read as encoded (timeZone: 'UTC'), not
- * converted through the account's timezone - that would shift a July 30
- * release date to July 29 for a UTC-7 account, moving the bug in the wrong
- * direction. It's `todayDayNumber` (see resolveTodayDayNumber below) that
- * needs to be account-timezone-aware, not this.
+ * Latest episode in the list that is out: its air time has passed, or, when
+ * its date has no time, that day has started where the account is
+ * (dateUtils.airedAt).
  */
-function releasedDayNumber(ep) {
-  const d = new Date(ep.released)
-  if (isNaN(d.getTime())) return null
-  return getAccountDayNumber(d, 'UTC')
-}
-
-/** Latest episode in the list whose released day is on or before today (in the account's own timezone - see module comment / getAccountDayNumber). */
-function latestReleasedEpisode(allEpisodes, todayDayNumber) {
+function latestReleasedEpisode(allEpisodes, now, timeZone) {
   let latest = null
   for (const ep of allEpisodes) {
-    if (!ep.released) continue
-    const day = releasedDayNumber(ep)
-    if (day === null || day > todayDayNumber) continue
+    const at = airedAt(ep.released, timeZone)
+    if (at === null || at > now) continue
     if (!latest || episodeOrder(ep.season, ep.episode) > episodeOrder(latest.season, latest.episode)) {
       latest = ep
     }
@@ -58,15 +46,14 @@ function latestReleasedEpisode(allEpisodes, todayDayNumber) {
   return latest
 }
 
-/** Soonest episode whose released day is still after today (by air date, account-timezone-aware). */
-function nextUpcomingEpisode(allEpisodes, todayDayNumber) {
+/** Soonest episode that is not out yet, by the same rule. */
+function nextUpcomingEpisode(allEpisodes, now, timeZone) {
   let next = null
-  let nextDay = Infinity
+  let nextAt = Infinity
   for (const ep of allEpisodes) {
-    if (!ep.released) continue
-    const day = releasedDayNumber(ep)
-    if (day === null || day <= todayDayNumber) continue
-    if (day < nextDay) { next = ep; nextDay = day }
+    const at = airedAt(ep.released, timeZone)
+    if (at === null || at <= now) continue
+    if (at < nextAt) { next = ep; nextAt = at }
   }
   return next
 }
@@ -217,12 +204,12 @@ async function checkForNewEpisodes(prisma) {
   // Resolved once per account (not per show) and cached for this run - shows
   // can span multiple accounts, and each account may have its own configured
   // timezone (AppAccount.sync.accountTimezone).
-  const todayDayNumberByAccount = new Map()
-  async function todayDayNumberFor(accountId) {
-    if (todayDayNumberByAccount.has(accountId)) return todayDayNumberByAccount.get(accountId)
-    const tz = await resolveAccountTimezone(prisma, accountId)
-    const value = getAccountDayNumber(new Date(), tz)
-    todayDayNumberByAccount.set(accountId, value)
+  const clockByAccount = new Map()
+  async function clockFor(accountId) {
+    if (clockByAccount.has(accountId)) return clockByAccount.get(accountId)
+    const timeZone = await resolveAccountTimezone(prisma, accountId)
+    const value = { timeZone, todayDayNumber: getAccountDayNumber(new Date(), timeZone) }
+    clockByAccount.set(accountId, value)
     return value
   }
 
@@ -243,13 +230,14 @@ async function checkForNewEpisodes(prisma) {
       const metadata = await fetchMetadata(show.showId, 'series', show.videoId, await omdbKeyFor(show.accountId))
       if (!metadata?.allEpisodes?.length) continue
 
-      const todayDayNumber = await todayDayNumberFor(show.accountId)
-      const latest = latestReleasedEpisode(metadata.allEpisodes, todayDayNumber)
+      const { timeZone, todayDayNumber } = await clockFor(show.accountId)
+      const now = Date.now()
+      const latest = latestReleasedEpisode(metadata.allEpisodes, now, timeZone)
       if (!latest) continue
 
       // Upcoming-episode + display fields for the "Coming up" calendar, kept
       // fresh on every poll independently of the alert baseline below.
-      const next = nextUpcomingEpisode(metadata.allEpisodes, todayDayNumber)
+      const next = nextUpcomingEpisode(metadata.allEpisodes, now, timeZone)
       const nextFields = {
         showName: metadata.title || show.showName || null,
         poster: metadata.poster || show.poster || null,
@@ -390,4 +378,4 @@ function scheduleEpisodeAlerts(prisma) {
   setInterval(run, POLL_INTERVAL_MS)
 }
 
-module.exports = { scheduleEpisodeAlerts, checkForNewEpisodes, getUpcomingEpisodes, dismissUpcomingEpisode, muteShow, unmuteShow, getMutedShows }
+module.exports = { scheduleEpisodeAlerts, checkForNewEpisodes, latestReleasedEpisode, nextUpcomingEpisode, getUpcomingEpisodes, dismissUpcomingEpisode, muteShow, unmuteShow, getMutedShows }

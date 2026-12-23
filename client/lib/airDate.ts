@@ -1,11 +1,13 @@
 /**
  * When an episode airs, as a local Date. Metadata often gives only a calendar
- * day, written as midnight UTC; read as a moment, that lands on the evening
- * before for anyone west of UTC. Those become midnight of that day here, and
- * local midnight is how the upcoming lists recognize a date with no time.
+ * day, written as midnight UTC (with a few seconds on top for episodes that
+ * came out together); read as a moment, that lands on the evening before for
+ * anyone west of UTC. Those become midnight of that day here, and local
+ * midnight is how the upcoming lists recognize a date with no time.
+ * server/utils/dateUtils.js airedAt reads dates the same way.
  */
 export function airMoment(iso: string): Date {
-  const day = /^(\d{4})-(\d{2})-(\d{2})(?:T00:00(?::00(?:\.0+)?)?(?:Z|\+00:00))?$/.exec(iso || '');
+  const day = /^(\d{4})-(\d{2})-(\d{2})(?:T00:00(?::\d{2}(?:\.\d+)?)?(?:Z|\+00:00))?$/.exec(iso || '');
   return day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : new Date(iso);
 }
 

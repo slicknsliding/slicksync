@@ -28,7 +28,7 @@ const ZONES = ['America/Los_Angeles', 'America/New_York', 'UTC', 'Asia/Tokyo', '
 for (const tz of ZONES) {
   test(`a date with no time keeps its day and shows no time (${tz})`, opts, () => {
     const seen = inZone(tz, `
-      return ['2026-12-24T00:00:00.000Z', '2026-12-24T00:00:00Z', '2026-12-24'].map((iso) => {
+      return ['2026-12-24T00:00:00.000Z', '2026-12-24T00:00:00Z', '2026-12-24', '2026-12-24T00:00:07.000Z', '2026-12-24T00:00:59Z'].map((iso) => {
         const at = airMoment(iso)
         return [at.getFullYear(), at.getMonth() + 1, at.getDate(), hasAirTime(at)]
       })`)
