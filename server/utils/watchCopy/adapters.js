@@ -15,6 +15,8 @@
 const { orderVideos, readWatched, writeWatched } = require('./stremioWatched')
 const { epKey } = require('./plan')
 const { mapLimit } = require('../mapLimit')
+const { airedAt } = require('../dateUtils')
+const { UP_NEXT_MS } = require('../../providers/jellyfin')
 
 const FINISHED = 0.9
 const msOf = (v) => {
@@ -437,6 +439,51 @@ async function markPlayedOn(provider, itemId, at, profile = null) {
   return provider.setPlayedAt(itemId, at, profile)
 }
 
+// "Next episode in Continue Watching" (Keep in step, a switch per person).
+// These servers list a show there only while one of its episodes is started,
+// so the episode after the ones just finished is started one second in
+// (UP_NEXT_MS): what playing a second of it does. It is the next one in order
+// they haven't seen, as on Stremio (moveOn, above), and only one that is out;
+// one they started or finished is never touched. A show has one such start at
+// a time: an earlier one nobody played is taken off.
+// Returns the episode started, or null.
+async function startNext(provider, read, item, eps, { profile, timeZone, now, fetchImpl }) {
+  const added = item.changes.addEpisodes
+  const order = eps.filter((e) => e.season > 0 && !e.missing).sort((a, b) => a.season - b.season || a.episode - b.episode)
+  const finished = new Set(added.map((e) => epKey(e.season, e.episode)))
+  let last = -1
+  order.forEach((e, i) => { if (finished.has(epKey(e.season, e.episode))) last = i })
+  if (last < 0) return null
+  // What the server held before this copy: 0 finished, above 0 a position.
+  const was = (e) => read.positions?.get(e.itemId)
+  const ours = (e) => was(e) > 0 && was(e) <= UP_NEXT_MS
+  let next = null
+  for (const e of order.slice(last + 1)) {
+    if (finished.has(epKey(e.season, e.episode)) || was(e) === 0) continue
+    if (was(e) > UP_NEXT_MS) return null // they are part-way through it
+    next = e
+    break
+  }
+  if (!next) return null
+  // A real Jellyfin has the file. The others list episodes ahead of time and
+  // go by the day each one comes out (Cinemeta's when the server gives none).
+  if (provider.serverKind === 'aiostreams' || provider.serverKind === 'aiometadata') {
+    let aired = next.aired
+    if (!aired && (await showVideos(item.id, fetchImpl))) aired = videoCache.get(item.id)?.released?.get(`${item.id}:${next.season}:${next.episode}`) || null
+    const at = aired ? airedAt(new Date(aired), timeZone) : null
+    if (at == null || at > now) return null
+  }
+  if (!ours(next)) {
+    // Dated just after the episode they finished, so the show sits in
+    // Continue Watching where it would had they watched it there.
+    const watched = Math.max(0, ...added.map((e) => e.at || 0))
+    await provider.setPosition(next.itemId, UP_NEXT_MS, profile, watched ? Math.min(watched + 1000, now) : null)
+  }
+  // One they have now finished is no longer started: marking it did that.
+  for (const e of order) if (e !== next && ours(e) && !finished.has(epKey(e.season, e.episode))) await provider.setPosition(e.itemId, 0, profile).catch(() => {})
+  return next
+}
+
 const jellyfin = {
   async read(provider, profile) {
     const rows = await provider.watchState(profile || null)
@@ -450,12 +497,15 @@ const jellyfin = {
       // was watched on it, so the page can offer "Pick the match".
       const key = r.id || (name ? `name:${name.toLowerCase()}` : null)
       if (!key) continue
-      let t = state.get(key)
-      if (!t) { t = blankTitle(r.id || null, isEp ? 'series' : 'movie', name, r.id ? undefined : null); state.set(key, t) }
-      touch(t, r.playedAt || 0)
       // Stopped in the last tenth counts as finished, as on the other providers.
       const nearEnd = !r.played && r.durationMs > 0 && r.positionMs >= r.durationMs * FINISHED
       if (nearEnd) r = { ...r, played: true }
+      // One second in is the next episode put in Continue Watching (startNext).
+      // Nobody played it, so it says nothing about the title.
+      if (!r.played && r.positionMs > 0 && r.positionMs <= UP_NEXT_MS) continue
+      let t = state.get(key)
+      if (!t) { t = blankTitle(r.id || null, isEp ? 'series' : 'movie', name, r.id ? undefined : null); state.set(key, t) }
+      touch(t, r.playedAt || 0)
       const inProgress = !r.played && r.positionMs > 0
       if (isEp) {
         if (r.season == null || r.episode == null || r.season <= 0) continue
@@ -518,6 +568,10 @@ const jellyfin = {
         if (c.resume) {
           const id = byKey.get(epKey(c.resume.season, c.resume.episode))
           if (id) { await provider.setPosition(id, c.resume.position, profile, c.resume.at); undo.positions.push({ itemId: id, before: before(id), set: c.resume.position }); wanted.set(id, c.resume.position) }
+        } else if (deps.upNext && c.addEpisodes?.length) {
+          // Never fails the title: what they finished is already marked.
+          const next = await startNext(provider, read, item, eps, { profile, timeZone: deps.timeZone, now: deps.now || Date.now(), fetchImpl: deps.fetch }).catch(() => null)
+          if (next) { undo.positions.push({ itemId: next.itemId, before: before(next.itemId), set: UP_NEXT_MS }); wanted.set(next.itemId, UP_NEXT_MS) }
         }
       } catch (e) {
         failed.push({ key: item.key, reason: e?.message || 'The server refused' })

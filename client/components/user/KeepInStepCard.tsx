@@ -4,12 +4,16 @@
 // watch history: one switch per person, and for each of their sign-ins and
 // profiles whether it sends and receives, only receives, or is left out -
 // chosen from a small popup anchored to that row. "Recently moved" lists what
-// it carried across.
+// it carried across. Someone with a Jellyfin, AIOStreams or AIOMetadata
+// sign-in also gets "Next episode in Continue Watching", their own switch.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import { ChevronDownIcon, CheckIcon } from '@heroicons/react/24/outline';
 import { ToggleSwitch } from '@/components/ui';
 import { toast } from '@/components/ui/Toast';
+import { Tv } from '@/components/tv/Tv';
+import { useIsTV } from '@/lib/hooks/useIsTV';
 import { api, type KeepInStep, type KeepInStepMode } from '@/lib/api';
 
 const MODE_LABEL: Record<KeepInStepMode, string> = {
@@ -38,9 +42,18 @@ function ago(at: string) {
 const MENU_HEIGHT = 150;
 
 function ModePicker({ mode, onPick }: { mode: KeepInStepMode; onPick: (m: KeepInStepMode) => void }) {
+  const isTV = useIsTV();
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  // TV: once the choices close, the remote goes back to the button.
+  const btnKey = `kis-mode-${useId()}`;
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open) { wasOpen.current = true; return; }
+    if (wasOpen.current && isTV) setTimeout(() => { try { setFocus(btnKey); } catch {} }, 0);
+    wasOpen.current = false;
+  }, [open, isTV, btnKey]);
   const toggle = () => {
     if (!open && ref.current) {
       const below = ref.current.getBoundingClientRect().bottom;
@@ -63,6 +76,7 @@ function ModePicker({ mode, onPick }: { mode: KeepInStepMode; onPick: (m: KeepIn
   }, [open]);
   return (
     <div ref={ref} className="relative shrink-0 ml-auto">
+      <Tv on={isTV} onEnter={toggle} focusKey={btnKey}>
       <button
         type="button"
         onClick={toggle}
@@ -72,11 +86,12 @@ function ModePicker({ mode, onPick }: { mode: KeepInStepMode; onPick: (m: KeepIn
         {MODE_LABEL[mode]}
         <ChevronDownIcon className="w-3 h-3 opacity-60" />
       </button>
+      </Tv>
       {open && (
         <div data-mh-root="" className={`absolute z-30 right-0 w-56 rounded-xl border border-default p-1.5 shadow-2xl ${up ? 'bottom-full mb-2' : 'top-full mt-2'}`} style={{ background: 'var(--color-surface)' }}>
           {(['both', 'receive', 'off'] as KeepInStepMode[]).map((m) => (
+            <Tv key={m} on={isTV} onEnter={() => { setOpen(false); onPick(m); }}>
             <button
-              key={m}
               type="button"
               onClick={() => { setOpen(false); onPick(m); }}
               className="w-full flex items-center justify-between gap-2 text-left text-sm px-3 py-2 rounded-lg hover:bg-surface-hover text-default"
@@ -84,6 +99,7 @@ function ModePicker({ mode, onPick }: { mode: KeepInStepMode; onPick: (m: KeepIn
               {MODE_LABEL[m]}
               {m === mode && <CheckIcon className="w-4 h-4 text-primary" />}
             </button>
+            </Tv>
           ))}
         </div>
       )}
@@ -92,6 +108,7 @@ function ModePicker({ mode, onPick }: { mode: KeepInStepMode; onPick: (m: KeepIn
 }
 
 export function KeepInStepCard({ userId }: { userId: string }) {
+  const isTV = useIsTV();
   const [data, setData] = useState<KeepInStep | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -100,7 +117,7 @@ export function KeepInStepCard({ userId }: { userId: string }) {
   }, [userId]);
   useEffect(() => { load(); }, [load]);
 
-  const save = async (patch: { enabled?: boolean; members?: { side: string; mode: KeepInStepMode }[] }) => {
+  const save = async (patch: { enabled?: boolean; nextUp?: boolean; members?: { side: string; mode: KeepInStepMode }[] }) => {
     setSaving(true);
     try {
       setData(await api.saveKeepInStep(userId, patch));
@@ -114,6 +131,10 @@ export function KeepInStepCard({ userId }: { userId: string }) {
   if (!data || (data.places?.length ?? 0) < 2) return null;
   const setMode = (side: string, mode: KeepInStepMode) =>
     save({ members: data.places.map((p) => ({ side: p.side, mode: p.side === side ? mode : p.mode })) });
+  const flip = () => { if (!saving) void save({ enabled: !data.enabled }); };
+  // Jellyfin, AIOStreams and AIOMetadata list only started episodes in Continue Watching.
+  const hasServer = data.places.some((p) => p.provider === 'jellyfin');
+  const flipNextUp = () => { if (!saving) void save({ nextUp: !data.nextUp }); };
 
   return (
     <div className="rounded-2xl relative overflow-hidden" style={{ background: 'color-mix(in srgb, var(--color-surface) 55%, transparent)', backdropFilter: 'blur(18px)', border: '1px solid var(--color-surface-border)' }}>
@@ -125,7 +146,9 @@ export function KeepInStepCard({ userId }: { userId: string }) {
             <div className="text-sm text-muted mt-0.5">From now on, whatever they finish or stop part-way on one sign-in shows up on the others within a few minutes.</div>
           </div>
           <div className="shrink-0 pt-0.5">
-            <ToggleSwitch checked={data.enabled} disabled={saving} onChange={() => save({ enabled: !data.enabled })} title={data.enabled ? 'Turn Keep in step off' : 'Turn Keep in step on'} />
+            <Tv on={isTV} onEnter={flip}>
+              <ToggleSwitch checked={data.enabled} disabled={saving} onChange={flip} title={data.enabled ? 'Turn Keep in step off' : 'Turn Keep in step on'} />
+            </Tv>
           </div>
         </div>
 
@@ -139,6 +162,19 @@ export function KeepInStepCard({ userId }: { userId: string }) {
               <ModePicker mode={p.mode} onPick={(m) => setMode(p.side, m)} />
             </div>
           ))}
+          {hasServer && (
+            <div className="flex items-start justify-between gap-3 py-2.5 border-t border-default">
+              <div className="min-w-0">
+                <div className="text-sm text-default">Next episode in Continue Watching</div>
+                <div className="text-xs text-muted mt-0.5">On Jellyfin, AIOStreams and AIOMetadata, the episode after one they finished is put in Continue Watching, as just started. Off, it stays in Next Up.</div>
+              </div>
+              <div className="shrink-0 pt-0.5">
+                <Tv on={isTV} onEnter={flipNextUp}>
+                  <ToggleSwitch checked={data.nextUp} disabled={saving} onChange={flipNextUp} title={data.nextUp ? 'Turn Next episode in Continue Watching off' : 'Turn Next episode in Continue Watching on'} />
+                </Tv>
+              </div>
+            </div>
+          )}
         </div>
 
         {data.enabled && (

@@ -1759,6 +1759,8 @@ model WatchSyncSetting {
   lastError  String?
   // Sign-ins whose "bring their history over" offer was dismissed (JSON array of provider types).
   dismissedOffers String @default("[]")
+  // "Next episode in Continue Watching" on their Jellyfin-type sign-ins.
+  nextUp     Boolean   @default(false)
   updatedAt  DateTime  @updatedAt
 
   @@map("watch_sync_settings")

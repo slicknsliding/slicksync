@@ -17,6 +17,11 @@
 // A place can also be someone else's sign-in, "<their id>|<side>": that is how
 // the "Keep my apps in step" page (inStep.js) ties one person's Stremio, Nuvio
 // and Jellyfin together when each is its own person here.
+//
+// "Next episode in Continue Watching" (nextUp, off by default): on Jellyfin,
+// AIOStreams and AIOMetadata the episode after one moved there as finished is
+// started one second in, so the show stays in Continue Watching as it does on
+// Stremio (adapters.js startNext).
 
 const { plan, epKey } = require('./plan')
 const { ADAPTERS } = require('./adapters')
@@ -89,6 +94,7 @@ async function describe(prisma, deps, accountId, userId) {
   const moves = await prisma.watchSyncMove.findMany({ where: { userId }, orderBy: { at: 'desc' }, take: MOVES_KEPT }).catch(() => [])
   return {
     enabled: row?.enabled === true,
+    nextUp: row?.nextUp === true,
     since: row?.enabledAt || null,
     lastPass: row?.lastPassAt || null,
     lastError: row?.lastError || null,
@@ -115,6 +121,7 @@ async function save(prisma, deps, accountId, userId, body = {}) {
   const data = {
     accountId,
     enabled,
+    nextUp: typeof body.nextUp === 'boolean' ? body.nextUp : current?.nextUp === true,
     members: JSON.stringify(members),
     // "From now on": switching on (again) starts the clock.
     ...(turningOn ? { enabledAt: now, lastPassAt: null, lastError: null } : {}),
@@ -198,6 +205,10 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
     }
   }
   const since = Math.max(new Date(setting.enabledAt || now).getTime(), setting.lastPassAt ? new Date(setting.lastPassAt).getTime() - MARGIN_MS : 0)
+  // "Next episode in Continue Watching", for the Jellyfin-type places.
+  const upNext = setting.nextUp === true && active.some((p) => p.provider === 'jellyfin')
+    ? { upNext: true, timeZone: await require('../dateUtils').resolveAccountTimezone(prisma, accountId).catch(() => undefined) }
+    : null
   const moved = new Map() // title key -> { title, what, from, to: Set }
   for (const p of active) {
     const target = reads.get(p.side)
@@ -214,7 +225,7 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
     const lockKey = locks.keyOf(accountId, watchCopy.parseSide(p.side, userId).personId, target.kind)
     if (!locks.take(lockKey, 'keepInStep')) { problems.push(`${placeLabel(p)} is busy with a copy - trying again shortly`); continue }
     try {
-      const w = await ADAPTERS[target.kind].write(target.provider, target.read, items, { ...deps, now })
+      const w = await ADAPTERS[target.kind].write(target.provider, target.read, items, { ...deps, now, ...upNext })
       require('../ownWrites').note(target.signInId, w.own)
       const failed = new Set((w.failed || []).map((f) => f.key))
       for (const i of items) {
@@ -276,7 +287,7 @@ async function rehome(tx, accountId, fromId, toId, mapSide = (s) => s) {
       const there = after.find((o) => o.side === m.side)
       if (!there) after.push(m); else if (there.mode === 'off') there.mode = m.mode
     }
-    const on = s === staying && !s.enabled && leaving?.enabled ? { enabled: true, enabledAt: leaving.enabledAt, lastPassAt: leaving.lastPassAt } : {}
+    const on = s === staying && !s.enabled && leaving?.enabled ? { enabled: true, enabledAt: leaving.enabledAt, lastPassAt: leaving.lastPassAt, nextUp: leaving.nextUp === true } : {}
     const members = JSON.stringify(after)
     if (members !== s.members || on.enabled) await tx.watchSyncSetting.update({ where: { userId: s.userId }, data: { members, ...on } })
   }

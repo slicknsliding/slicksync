@@ -20,6 +20,13 @@ const TICKS_PER_MS = 10000
 const PLAYED_LIMIT = 1000
 const FAVORITES_LIMIT = 500
 
+// These servers list a show in Continue Watching only while one of its
+// episodes is started. Keep in step's "Next episode in Continue Watching"
+// starts the next episode this far in (watchCopy/adapters.js startNext). An
+// unplayed item no further in than this is that mark: nobody played it, so it
+// is never read as a place they stopped or as something they watched.
+const UP_NEXT_MS = 1000
+
 function ticksToMs(ticks) {
   const n = Number(ticks)
   return Number.isFinite(n) && n > 0 ? Math.round(n / TICKS_PER_MS) : 0
@@ -383,6 +390,8 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
       if (!id) return
 
       let positionMs = livePos != null ? livePos : ticksToMs(ud.PlaybackPositionTicks)
+      // Only put in Continue Watching as the next episode (UP_NEXT_MS).
+      if (livePos == null && ud.Played !== true && positionMs > 0 && positionMs <= UP_NEXT_MS) return
       // Played with no position left is how a server records "finished":
       // it clears the resume point. Reported as at the end, the way the
       // other providers report a finished title.
@@ -789,12 +798,22 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
       return true
     },
 
-    /** A show's episodes by the show's item id: [{ itemId, season, episode }]. */
+    /**
+     * A show's episodes by the show's item id: [{ itemId, season, episode, aired, missing }].
+     * `aired`: when it came out as the server has it (ms), or null. `missing`:
+     * a real Jellyfin lists it but has no file for it.
+     */
     async episodesOf(seriesItemId) {
       const data = await call(`/Shows/${seriesItemId}/Episodes?${new URLSearchParams({ userId })}`)
       return (Array.isArray(data?.Items) ? data.Items : [])
         .filter((it) => Number.isInteger(it.ParentIndexNumber) && Number.isInteger(it.IndexNumber))
-        .map((it) => ({ itemId: normId(it.Id), season: it.ParentIndexNumber, episode: it.IndexNumber }))
+        .map((it) => ({
+          itemId: normId(it.Id),
+          season: it.ParentIndexNumber,
+          episode: it.IndexNumber,
+          aired: dateMs(it.PremiereDate) || null,
+          missing: serverKind === 'jellyfin' && it.LocationType === 'Virtual',
+        }))
     },
 
     /** Mark played on the date it was really watched (Jellyfin keeps it as the last-played date). */
@@ -895,4 +914,4 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
   }
 }
 
-module.exports = { createJellyfinProvider, stremioIdFromProviderIds, decodePackedId, encodePackedId, ticksToMs, splitStremioId, takesRemoteControl, aiomAtLeast }
+module.exports = { createJellyfinProvider, stremioIdFromProviderIds, decodePackedId, encodePackedId, ticksToMs, splitStremioId, takesRemoteControl, aiomAtLeast, UP_NEXT_MS }
