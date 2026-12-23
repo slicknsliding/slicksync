@@ -19,6 +19,7 @@ import { toast } from '@/components/ui/Toast';
 import { api, type CatchUpEpisodes, type CatchUpJob, type CatchUpShow } from '@/lib/api';
 import { placePopup, popupStyle, useFitPopup, useFollowAnchor, type PopupPlacement } from '@/lib/anchoredPopup';
 import { posterUrl } from '@/lib/posterUrl';
+import { airMoment } from '@/lib/airDate';
 import { usePersonalFeatures } from '@/lib/hooks/usePersonalFeatures';
 import { ActionPill } from '@/components/user/ActionPill';
 
@@ -32,7 +33,11 @@ const CLEAR_AFTER_SECONDS = 5;
 
 const upTo = (season: number, episode: number) => (e: { season: number; episode: number }) =>
   e.season < season || (e.season === season && e.episode <= episode);
-const isAired = (e: Episode, now: number) => !e.released || Number.isNaN(Date.parse(e.released)) || Date.parse(e.released) <= now;
+// A date with no time is out when that day starts, not the evening before.
+const isAired = (e: Episode, now: number) => {
+  const at = e.released ? airMoment(e.released).getTime() : NaN;
+  return Number.isNaN(at) || at <= now;
+};
 
 function Poster({ item, className }: { item: { id: string; poster: string | null }; className: string }) {
   const { rpdbEnabled } = usePersonalFeatures();
