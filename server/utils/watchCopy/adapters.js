@@ -289,7 +289,7 @@ const stremio = {
   // kitsu:9:4) was read as an episode of season 9 and written to the other
   // places as that: an episode no show has, further along than any real one,
   // so nothing of the show moved there again. What this place holds of that
-  // reading for `shows` ([{ id, season, as }], keepInStep.js misreadBy): the
+  // reading for `shows` ([{ id, season, as }], misreadBy below): the
   // item exactly as write() made it, <id>:<season>:<episode>, with the
   // episode id it should have had.
   misread(read, shows) {
@@ -998,4 +998,45 @@ const jellyfin = {
 
 const ADAPTERS = { stremio, nuvio, jellyfin }
 
-module.exports = { ADAPTERS, showVideos, nuvioId, markPlayedOn, OUTAGE, specialStops, specialDoneAt, forgetForTests: () => videoCache.clear() }
+// Up to 1.117.0 an episode Stremio names without a season (kitsu:456:7, or
+// mal:123 at kitsu:456:7) was read as an episode of season 456 and passed on
+// as that (misread above). The anime the places in `reads` name that way,
+// each with the season that reading gave it and the titles a row about it
+// went by: [{ id, season, as, names }], `as` being the id its episodes go by.
+// Such a show is one season of its own, so nothing real is in that one.
+function misreadBy(reads) {
+  const out = []
+  for (const r of reads) {
+    for (const [id, as] of r.read.seasonless || []) {
+      const season = Number(as.slice(as.lastIndexOf(':') + 1))
+      if (!Number.isInteger(season) || season < 2) continue
+      let show = out.find((x) => x.id === id && x.season === season)
+      if (!show) out.push(show = { id, season, as, names: [id] })
+      const name = r.read.raw?.get(id)?.name
+      if (name && !show.names.includes(name)) show.names.push(name)
+    }
+  }
+  return out
+}
+
+// A place that is only read can't be put right (reseason): its state is given
+// as it would read once it was. Each stopping point misread() finds is that
+// episode of season 1, unless the episode has one of its own or is finished
+// there. `place` is { kind, read }.
+function asPutRight(place, shows) {
+  const { state } = place.read
+  for (const s of shows) {
+    const t = state.get(s.id)
+    if (!t || !ADAPTERS[place.kind].misread?.(place.read, [s]).length) continue
+    const stops = t.stops || (t.resume ? [t.resume] : [])
+    const real = stops.filter((r) => r.season !== s.season)
+    const moved = stops
+      .filter((r) => r.season === s.season && !t.episodes.has(epKey(1, r.episode)) && !real.some((x) => x.season === 1 && x.episode === r.episode))
+      .map((r) => ({ ...r, season: 1 }))
+    const all = [...real, ...moved]
+    const resume = all.reduce((a, b) => (!a || (b.at || 0) > (a.at || 0) ? b : a), null)
+    state.set(s.id, { ...t, resume, ...(t.stops ? { stops: all } : {}) })
+  }
+}
+
+module.exports = { ADAPTERS, showVideos, nuvioId, markPlayedOn, OUTAGE, specialStops, specialDoneAt, misreadBy, asPutRight, forgetForTests: () => videoCache.clear() }

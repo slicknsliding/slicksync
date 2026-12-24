@@ -17,7 +17,7 @@
 // server's favourites are not a watchlist.
 
 const { plan, planTitle, totalsOf, describe } = require('./plan')
-const { ADAPTERS } = require('./adapters')
+const { ADAPTERS, misreadBy, asPutRight } = require('./adapters')
 const { mapLimit } = require('../mapLimit')
 const locks = require('./locks')
 
@@ -208,13 +208,35 @@ function options(body = {}, fromKind, toKind) {
   }
 }
 
-/** Read both sides and say what a copy would do, title by title. */
-async function preview(prisma, deps, accountId, userId, body = {}) {
+// A copy on 1.117.0 or older left an anime's stopping point at a season the
+// show does not have (adapters.js misread): further along than any real
+// episode where it went, so that show never copied there again, and copied
+// back it went into Stremio as that season. `place` with that put right,
+// going by what the other place of the copy says of the show. The destination
+// of a running copy (`held`: run() has its lock) is written to and read
+// again. Anything else is only read, and given as it would read then.
+async function putRight(prisma, deps, accountId, userId, side, place, other, held) {
+  const shows = misreadBy([other])
+  const found = shows.length ? ADAPTERS[place.kind].misread?.(place.read, shows) || [] : []
+  if (!found.length) return place
+  if (!held) { asPutRight(place, shows); return place }
+  const w = await ADAPTERS[place.kind].reseason(place.provider, place.read, found, deps)
+  require('../ownWrites').note(place.signInId, w.own)
+  return readSide(prisma, deps, accountId, userId, side)
+}
+
+/**
+ * Read both sides and say what a copy would do, title by title. `held`: the
+ * copy is running, so the destination can be written to (putRight).
+ */
+async function preview(prisma, deps, accountId, userId, body = {}, { held = false } = {}) {
   if (!body.from || !body.to || body.from === body.to) throw fail('Pick two different sign-ins')
-  const [from, to] = await Promise.all([
+  const [source, dest] = await Promise.all([
     readSide(prisma, deps, accountId, userId, body.from),
     readSide(prisma, deps, accountId, userId, body.to),
   ])
+  const to = await putRight(prisma, deps, accountId, userId, body.to, dest, source, held)
+  const from = await putRight(prisma, deps, accountId, userId, body.from, source, to, false)
   const presence = to.kind === 'jellyfin' ? await ADAPTERS.jellyfin.presence(to.provider).catch(() => null) : null
   const toServerKind = to.kind === 'jellyfin' ? (to.provider.serverKind || 'jellyfin') : to.kind
   const keepsDates = to.kind === 'jellyfin' && typeof to.provider.keepsPlayedDates === 'function' ? await to.provider.keepsPlayedDates().catch(() => false) : true
@@ -313,7 +335,7 @@ async function run(prisma, deps, accountId, userId, body = {}) {
     if (!locks.take(key, 'copy')) throw fail('Keep in step is updating that sign-in right now - try again in a minute', 429)
     lockKey = key
   } catch (e) { giveUp(e) }
-  const pv = await preview(prisma, deps, accountId, userId, body).catch(giveUp)
+  const pv = await preview(prisma, deps, accountId, userId, body, { held: true }).catch(giveUp)
   const { from, to, presence } = pv._ctx
   const wanted = Array.isArray(body.keys) ? new Set(body.keys.map(String)) : null
   const items = pv.items.filter((i) => i.outcome === 'copy' && (!wanted || wanted.has(i.key)))

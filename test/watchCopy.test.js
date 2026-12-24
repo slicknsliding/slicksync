@@ -819,3 +819,177 @@ test('Copy into Stremio or Nuvio: the card names a stopping point only when it g
   await n.run({ library: true })
   assert.deepEqual([n.nuvioData.library.map((l) => l.content_id), n.nuvioData.progress], [['tt5'], []])
 })
+
+// ------------------------------- what an older version's reading of anime left
+
+// Up to 1.117.0 a copy read kitsu:456:7 in Stremio as season 456 and wrote
+// that where it went. Chris has a Stremio (where such a copy came from) and a
+// Nuvio; Bea's Stremio is another place it went ("u2|stremio").
+function animeWorld({ mine, other = [], rows = [], watched = [] }) {
+  watchCopy.forgetForTests()
+  forgetForTests()
+  const nuvioData = { watched: [...watched], progress: [...rows], library: [] }
+  const libraries = { u1: mine, u2: other }
+  const log = []
+  const runs = []
+  const refuse = {}
+  const nuvioProvider = {
+    getProfiles: async () => [{ profile_index: 1, name: 'Chris' }],
+    getWatchState: async () => JSON.parse(JSON.stringify(nuvioData)),
+    pushWatchedItems: async () => {}, pushLibraryItems: async () => {},
+    pushWatchProgress: async (_p, items) => {
+      if (refuse.nuvio) throw new Error('Nuvio is down')
+      log.push(`put ${items.map((i) => i.progress_key).join(' ')}`)
+      for (const i of items) { const k = nuvioData.progress.findIndex((p) => p.progress_key === i.progress_key); if (k >= 0) nuvioData.progress[k] = i; else nuvioData.progress.push(i) }
+    },
+    deleteWatchProgress: async (_p, keys) => { log.push(`out ${keys.join(' ')}`); nuvioData.progress = nuvioData.progress.filter((p) => !keys.includes(p.progress_key)) },
+  }
+  const stremioProvider = (who) => ({
+    getLibrary: async () => JSON.parse(JSON.stringify(libraries[who])),
+    addLibraryItem: async (items) => {
+      log.push(`${who} ${items.map((i) => i.state.video_id).join(' ')}`)
+      for (const i of items) { const k = libraries[who].findIndex((x) => x._id === i._id); if (k >= 0) libraries[who][k] = i; else libraries[who].push(i) }
+    },
+  })
+  const prisma = {
+    user: { findFirst: async ({ where }) => ({ id: where.id, accountId: 'acc', username: where.id === 'u1' ? 'Chris' : 'Bea', providerType: 'stremio', stremioAuthKey: 'k' }) },
+    userProviderCredential: { findMany: async ({ where }) => (where.userId === 'u1' ? [{ id: 'c1', providerType: 'nuvio', nuvioRefreshToken: 'r', nuvioUserId: 'n' }] : []) },
+    watchCopyRun: { create: async ({ data }) => { const row = { id: `run${runs.length + 1}`, state: 'done', createdAt: new Date(), ...data }; runs.push(row); return row } },
+  }
+  const deps = {
+    createProvider: (row) => (row.providerType === 'nuvio' ? nuvioProvider : stremioProvider(row.id)),
+    decrypt: (t) => t, wait: true, now: Date.parse('2026-06-10T12:00:00Z'),
+    fetch: async () => { throw new Error('nothing here asks the network') },
+  }
+  return {
+    nuvioData, libraries, log, runs, refuse,
+    preview: (from, to, body = {}) => watchCopy.preview(prisma, deps, 'acc', 'u1', { from, to, ...body }),
+    run: (from, to, body = {}) => watchCopy.run(prisma, deps, 'acc', 'u1', { from, to, ...body }),
+    rows: () => nuvioData.progress.map((p) => `${p.progress_key} ${p.video_id} ${p.position / 60000}`).sort(),
+    items: (who) => libraries[who].map((i) => `${i._id} ${i.state.video_id} ${i.state.timeOffset / 60000}`).sort(),
+  }
+}
+const WHEN = Date.parse('2026-06-01T10:00:00Z')
+const DAY_MS = 86400000
+// A show in Stremio, stopped `min` minutes into a 24 minute episode.
+const animeAt = (id, vid, { min = 10, at = WHEN, ...extra } = {}) => ({
+  _id: id, type: 'series', name: id, poster: 'p.png', removed: false, temp: false, _ctime: '2026-01-01T00:00:00.000Z', _mtime: new Date(at).toISOString(),
+  state: { lastWatched: new Date(at).toISOString(), timeWatched: 0, timeOffset: min * 60000, overallTimeWatched: 0, timesWatched: 0, flaggedWatched: 0, duration: 1440000, video_id: vid, watched: null, noNotif: false }, ...extra,
+})
+// A stopping point as a copy wrote it: <id>_s<season>e<episode> in Nuvio, <id>:<season>:<episode> in Stremio.
+const rowAt = (id, season, episode, { min = 10, at = WHEN } = {}) => ({ content_id: id, content_type: 'series', video_id: `${id}:${season}:${episode}`, season, episode, position: min * 60000, duration: 1440000, last_watched: at, progress_key: `${id}_s${season}e${episode}` })
+const itemAt = (id, season, episode) => { const it = animeAt(id, `${id}:${season}:${episode}`, { removed: true, temp: true }); Object.assign(it.state, { season, episode }); return it }
+const said = (pv, key) => { const i = pv.items.find((x) => x.key === key); return i ? [i.outcome, i.from.text, i.to.text, i.detail ?? null] : null }
+// Stremio now: kitsu:456 gone on to episode 9, mal:123 (its episodes go by kitsu:789) where it was.
+const goneOn = () => [animeAt('kitsu:456', 'kitsu:456:9', { min: 5, at: WHEN + DAY_MS }), animeAt('mal:123', 'kitsu:789:3')]
+
+test('Copy into Nuvio: an anime stopping point an older version left at a season the show does not have is read as that episode, and the copy puts it right', async () => {
+  const w = animeWorld({ mine: goneOn(), rows: [rowAt('kitsu:456', 456, 7), rowAt('mal:123', 789, 3)] })
+  const before = JSON.stringify(w.nuvioData)
+  const pv = await w.preview('stremio', 'nuvio:1')
+  // Until now both were "further along" in Nuvio (S456 E7, S789 E3), so neither ever copied there again.
+  assert.deepEqual(said(pv, 'kitsu:456'), ['copy', 'S1 E9 · 19 min left', 'S1 E7 · 14 min left', 'S1 E9 from 5 m'])
+  assert.deepEqual(said(pv, 'mal:123'), ['there', 'S1 E3 · 14 min left', 'S1 E3 · 14 min left', null])
+  assert.deepEqual(pv.totals, { found: 2, copy: 1, there: 1, further: 0, match: 0, missing: 0 })
+  assert.equal(JSON.stringify(w.nuvioData), before, 'a preview writes nothing')
+  assert.deepEqual(w.log, [])
+
+  const job = await w.run('stremio', 'nuvio:1')
+  assert.deepEqual([job.state, job.total, job.done, job.failed], ['done', 1, 1, 0])
+  assert.deepEqual(w.rows(), ['kitsu:456_s1e7 kitsu:456:1:7 10', 'kitsu:456_s1e9 kitsu:456:1:9 5', 'mal:123_s1e3 mal:123:1:3 10'])
+  // In before the wrong ones go out: Nuvio refuses a stopping point older than a removal.
+  assert.deepEqual(w.log, ['put kitsu:456_s1e7 mal:123_s1e3', 'out kitsu:456_s456e7 mal:123_s789e3', 'put kitsu:456_s1e9'])
+  assert.deepEqual(w.nuvioData.progress.filter((p) => p.episode !== 9).map((p) => p.last_watched), [WHEN, WHEN], 'dated as they were')
+  // Undo takes back what the copy brought, not what it put right.
+  assert.deepEqual(JSON.parse(w.runs[0].undo).progress, [{ key: 'kitsu:456_s1e9', before: null }])
+  await assert.rejects(w.run('stremio', 'nuvio:1'), /Nothing to copy/)
+  assert.equal(w.log.length, 3)
+})
+
+test('Copy into another Stremio: such a stopping point goes to the episode id the show goes by', async () => {
+  const w = animeWorld({ mine: goneOn(), other: [itemAt('kitsu:456', 456, 7), itemAt('mal:123', 789, 3)] })
+  const before = JSON.stringify(w.libraries.u2)
+  const pv = await w.preview('stremio', 'u2|stremio')
+  assert.deepEqual(said(pv, 'kitsu:456'), ['copy', 'S1 E9 · 19 min left', 'S1 E7 · 14 min left', 'S1 E9 from 5 m'])
+  assert.deepEqual(said(pv, 'mal:123'), ['there', 'S1 E3 · 14 min left', 'S1 E3 · 14 min left', null])
+  assert.equal(JSON.stringify(w.libraries.u2), before, 'a preview writes nothing')
+
+  const job = await w.run('stremio', 'u2|stremio')
+  assert.deepEqual([job.state, job.total], ['done', 1])
+  assert.deepEqual(w.items('u2'), ['kitsu:456 kitsu:456:9 5', 'mal:123 kitsu:789:3 10'])
+  assert.deepEqual(w.log, ['u2 kitsu:456:7 kitsu:789:3', 'u2 kitsu:456:9'])
+  // The one only put right: as far in, dated as it was, a second on its stamp so every device takes it.
+  const mal = w.libraries.u2.find((i) => i._id === 'mal:123')
+  assert.deepEqual([mal.state.season, mal.state.lastWatched, mal._mtime], [1, new Date(WHEN).toISOString(), new Date(WHEN + 1000).toISOString()])
+})
+
+test('Copy from where an older version left such a stopping point: it is never copied on as that season', async () => {
+  // Back into the Stremio it came from, which has gone on: until now this wrote kitsu:456:456:7 over episode 9.
+  const w = animeWorld({ mine: goneOn(), rows: [rowAt('kitsu:456', 456, 7), rowAt('mal:123', 789, 3)] })
+  const held = [JSON.stringify(w.libraries.u1), JSON.stringify(w.nuvioData)]
+  const pv = await w.preview('nuvio:1', 'stremio')
+  assert.deepEqual(said(pv, 'kitsu:456'), ['further', 'S1 E7 · 14 min left', 'S1 E9 · 19 min left', null])
+  assert.deepEqual(said(pv, 'mal:123'), ['there', 'S1 E3 · 14 min left', 'S1 E3 · 14 min left', null])
+  await assert.rejects(w.run('nuvio:1', 'stremio'), /Nothing to copy/)
+  assert.deepEqual([JSON.stringify(w.libraries.u1), JSON.stringify(w.nuvioData), w.log], [...held, []])
+
+  // The same from another Stremio.
+  const s = animeWorld({ mine: goneOn(), other: [itemAt('kitsu:456', 456, 7)] })
+  assert.deepEqual(said(await s.preview('u2|stremio', 'stremio'), 'kitsu:456'), ['further', 'S1 E7 · 14 min left', 'S1 E9 · 19 min left', null])
+  await assert.rejects(s.run('u2|stremio', 'stremio'), /Nothing to copy/)
+  assert.deepEqual(s.log, [])
+
+  // Stremio went back to episode 5: episode 7 really is further along, and copies as episode 7.
+  // The place a copy comes from is only read, so the row there stays for a copy into it.
+  const b = animeWorld({ mine: [animeAt('kitsu:456', 'kitsu:456:5', { min: 8 })], rows: [rowAt('kitsu:456', 456, 7, { at: WHEN + 3600000 })] })
+  assert.deepEqual(said(await b.preview('nuvio:1', 'stremio'), 'kitsu:456'), ['copy', 'S1 E7 · 14 min left', 'S1 E5 · 16 min left', 'S1 E7 from 10 m'])
+  await b.run('nuvio:1', 'stremio')
+  assert.deepEqual([b.items('u1'), b.rows(), b.log], [['kitsu:456 kitsu:456:7 10'], ['kitsu:456_s456e7 kitsu:456:456:7 10'], ['u1 kitsu:456:7']])
+})
+
+test('Copy: only what that reading wrote is put right', async () => {
+  // Not one season an entry (tmdb:55), not as a copy wrote it (its episode id), not named
+  // without a season in Stremio (kitsu:900), and a season the show does have (kitsu:1).
+  const odd = { ...rowAt('kitsu:456', 456, 7), video_id: 'kitsu:456:7' }
+  const w = animeWorld({
+    mine: [animeAt('tmdb:55', 'tmdb:55:4'), animeAt('kitsu:456', 'kitsu:456:9'), animeAt('kitsu:900', 'kitsu:900:1:6'), animeAt('kitsu:1', 'kitsu:1:4')],
+    rows: [rowAt('tmdb:55', 55, 2), odd, rowAt('kitsu:900', 900, 3), rowAt('kitsu:1', 1, 2)],
+  })
+  const pv = await w.preview('stremio', 'nuvio:1')
+  assert.deepEqual(['tmdb:55', 'kitsu:456', 'kitsu:900', 'kitsu:1'].map((k) => said(pv, k).slice(0, 3).join(' | ')), [
+    'further | S1 E4 · 14 min left | S55 E2 · 14 min left',
+    'further | S1 E9 · 14 min left | S456 E7 · 14 min left',
+    'further | S1 E6 · 14 min left | S900 E3 · 14 min left',
+    'copy | S1 E4 · 14 min left | S1 E2 · 14 min left',
+  ])
+  await w.run('stremio', 'nuvio:1')
+  assert.deepEqual(w.log, ['put kitsu:1_s1e4'])
+
+  // The episode has a stopping point of its own in Nuvio, or is finished there: that is what Nuvio has of it.
+  const o = animeWorld({
+    mine: [animeAt('kitsu:456', 'kitsu:456:7'), animeAt('mal:123', 'kitsu:789:3')],
+    rows: [rowAt('kitsu:456', 456, 7), rowAt('kitsu:456', 1, 7, { min: 3, at: WHEN - DAY_MS }), rowAt('mal:123', 789, 3)],
+    watched: [{ content_id: 'mal:123', content_type: 'series', title: 'mal:123', season: 1, episode: 3, watched_at: WHEN + 60000 }],
+  })
+  const po = await o.preview('stremio', 'nuvio:1')
+  assert.deepEqual(said(po, 'kitsu:456'), ['copy', 'S1 E7 · 14 min left', 'S1 E7 · 21 min left', 'S1 E7 from 10 m'])
+  assert.deepEqual(said(po, 'mal:123'), ['further', 'S1 E3 · 14 min left', 'S1 E3 finished', null])
+  await o.run('stremio', 'nuvio:1')
+  assert.deepEqual([o.log, o.rows()], [['out kitsu:456_s456e7 mal:123_s789e3', 'put kitsu:456_s1e7'], ['kitsu:456_s1e7 kitsu:456:1:7 10']])
+})
+
+test('Copy: a place that cannot be put right stops the copy, and the next one does both', async () => {
+  const w = animeWorld({ mine: goneOn().slice(0, 1), rows: [rowAt('kitsu:456', 456, 7)] })
+  w.refuse.nuvio = true
+  await assert.rejects(w.run('stremio', 'nuvio:1'), /Nuvio is down/)
+  assert.deepEqual([w.rows(), w.log, watchCopy.status('u1')], [['kitsu:456_s456e7 kitsu:456:456:7 10'], [], null])
+  w.refuse.nuvio = false
+  const job = await w.run('stremio', 'nuvio:1')
+  assert.deepEqual([job.state, w.rows()], ['done', ['kitsu:456_s1e7 kitsu:456:1:7 10', 'kitsu:456_s1e9 kitsu:456:1:9 5']])
+})
+
+test('Copy of other titles only: what is wrong in the destination is put right all the same', async () => {
+  const w = animeWorld({ mine: [...goneOn().slice(0, 1), animeAt('kitsu:77', 'kitsu:77:2')], rows: [rowAt('kitsu:456', 456, 7)] })
+  const job = await w.run('stremio', 'nuvio:1', { keys: ['kitsu:77'] })
+  assert.deepEqual([job.total, w.rows()], [1, ['kitsu:456_s1e7 kitsu:456:1:7 10', 'kitsu:77_s1e2 kitsu:77:1:2 10']])
+})

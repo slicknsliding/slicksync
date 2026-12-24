@@ -36,7 +36,7 @@
 // hold. A failing title never holds the clock.
 
 const { plan, epKey, furthest, describe: textOf } = require('./plan')
-const { ADAPTERS, OUTAGE, specialStops, specialDoneAt } = require('./adapters')
+const { ADAPTERS, OUTAGE, specialStops, specialDoneAt, misreadBy } = require('./adapters')
 const locks = require('./locks')
 
 const PASS_MS = 4 * 60 * 1000
@@ -295,27 +295,6 @@ function leftBehind(target, label, merged, moves) {
 }
 
 const placeLabel = (p) => `${p.name}${p.profile && p.profile !== p.name ? ` · ${p.profile}` : ''}`
-
-// Up to 1.117.0 an episode Stremio names without a season (kitsu:456:7, or
-// mal:123 at kitsu:456:7) was read as an episode of season 456 and passed on
-// as that (adapters.js misread). The anime the places in `reads` name that
-// way, each with the season that reading gave it and the titles a row about
-// it went by: [{ id, season, as, names }], `as` being the id its episodes go
-// by. Such a show is one season of its own, so nothing real is in that one.
-function misreadBy(reads) {
-  const out = []
-  for (const r of reads) {
-    for (const [id, as] of r.read.seasonless || []) {
-      const season = Number(as.slice(as.lastIndexOf(':') + 1))
-      if (!Number.isInteger(season) || season < 2) continue
-      let show = out.find((x) => x.id === id && x.season === season)
-      if (!show) out.push(show = { id, season, as, names: [id] })
-      const name = r.read.raw?.get(id)?.name
-      if (name && !show.names.includes(name)) show.names.push(name)
-    }
-  }
-  return out
-}
 
 // A special is not among the episodes a place sends (adapters.js), so one
 // started here and finished on another place would stay partway here, and in
