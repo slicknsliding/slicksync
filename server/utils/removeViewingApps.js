@@ -90,7 +90,7 @@ async function pagesOn(base) {
   return on
 }
 
-const sessions = new Map() // `${base}|${uuid}` -> { at, token, profiles, relisted } or { at, refused }
+const sessions = new Map() // `${base}|${uuid}` -> { at, token, profiles, relistedAt, relistRefused, retry } or { at, refused }
 async function sessionFor(where, { fresh = false, relisted = false } = {}) {
   const key = `${where.base}|${where.uuid}`
   const hit = sessions.get(key)
@@ -101,7 +101,7 @@ async function sessionFor(where, { fresh = false, relisted = false } = {}) {
   try {
     const data = await request(`${where.base}/api/own-page/${encodeURIComponent(where.uuid)}/session`, { method: 'POST', body: { password: where.password } })
     if (!data?.token) throw Object.assign(new Error('AIOMetadata opened no session'), { status: 502 })
-    const held = { at: Date.now(), token: data.token, profiles: Array.isArray(data.profiles) ? data.profiles : [], relisted }
+    const held = { at: Date.now(), token: data.token, profiles: Array.isArray(data.profiles) ? data.profiles : [], relistedAt: relisted ? Date.now() : 0 }
     sessions.set(key, held)
     return held
   } catch (e) {
@@ -114,6 +114,30 @@ async function sessionFor(where, { fresh = false, relisted = false } = {}) {
     throw e
   } finally {
     if (sessions.size > 200) sessions.delete(sessions.keys().next().value)
+  }
+}
+
+/**
+ * A new session, to look for a profile the one in hand doesn't list. When it is
+ * refused, the one in hand still works for the profiles it does list: it is
+ * kept, with why and when, so neither the switch nor the removal goes with it
+ * and it isn't asked for again on every removal. When it lists none of the
+ * profiles asked for (`listed` false), only a refused password has to wait like
+ * that; anything else is thrown and tried again next time (`retry`).
+ */
+async function relist(where, session, listed) {
+  try {
+    return await sessionFor(where, { fresh: true, relisted: true })
+  } catch (e) {
+    const key = `${where.base}|${where.uuid}`
+    // Another removal got a new one meanwhile: that one, not the older one in hand.
+    const newer = sessions.get(key)
+    if (newer !== session && newer?.token) return newer
+    const password = e?.upstream === 401 || e?.upstream === 404
+    if (!listed && !password) throw e
+    const held = { ...session, relistedAt: Date.now(), relistRefused: e?.message || 'AIOMetadata did not answer', retry: !password }
+    sessions.set(key, held)
+    return held
   }
 }
 
@@ -212,11 +236,14 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
     if (!theirs.length) return out('failed', { message: 'that sign-in needs reconnecting' })
     // A profile added on AIOMetadata since the session was opened is in a new
     // one. A row no session lists (signed in, from a configuration they had
-    // before) asks for one again only after a while, not on every removal.
+    // before) asks for one again only after a while, not on every removal -
+    // unless the last one was refused and none of these is in the one in hand.
     const keyIn = (row) => keyOf(access.where.uuid, row.jellyfinUserId, session.profiles)
     const isListed = (row) => keyIn(row) != null
-    const relisted = () => session.relisted && Date.now() - session.at < RELIST_MS
-    if (named.length && !theirs.every(isListed) && !relisted()) session = await sessionFor(access.where, { fresh: true, relisted: true })
+    const relisted = () => Date.now() - (session.relistedAt || 0) < RELIST_MS && (!session.retry || theirs.some(isListed))
+    if (named.length && !theirs.every(isListed) && !relisted()) session = await relist(access.where, session, theirs.some(isListed))
+    // Refused, so one of them may be there and wasn't looked in.
+    const refusal = named.length && !theirs.every(isListed) ? session.relistRefused : null
     // Their own profile's viewing, and AIOMetadata keeps that profile behind a
     // PIN: it can't be looked in, and no other profile stands in for it. A
     // household profile is asked only when that day's rows name it as well.
@@ -227,7 +254,8 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
       .filter((o) => !ownPinned || (o.profile && beside.has(userIdOf(o.profile))))
       .sort((a, b) => (b.profile && first.has(userIdOf(b.profile)) ? 1 : 0) - (a.profile && first.has(userIdOf(a.profile)) ? 1 : 0))
     if (!targets.length && !named.length) return out('locked')
-    // What is said when nothing is taken out: a profile it was recorded under
+    // What is said when nothing is taken out: why a new session was refused,
+    // when one was needed. Else a profile it was recorded under
     // that couldn't be looked in may still have it. One behind a PIN first,
     // then one AIOMetadata lists that SlickSync isn't signed in to - told by
     // the key it is listed under, so a row from a configuration they had
@@ -236,7 +264,7 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
     const keys = new Set(theirs.map(keyIn).filter((k) => k != null))
     const pinned = named.length > 0 && [...keys].some((k) => !targets.some((o) => o.key === k))
     const signedOut = named.some((n) => { const k = keyIn(n); return k != null && !keys.has(k) })
-    const nothing = () => (pinned || ownPinned ? out('locked') : signedOut ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none'))
+    const nothing = () => (refusal ? out('failed', { message: refusal }) : pinned || ownPinned ? out('locked') : signedOut ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none'))
     if (!targets.length) return nothing()
     const send = async (body) => {
       const url = `${access.where.base}/api/dashboard/jellyfin/${encodeURIComponent(access.where.uuid)}/history/remove`

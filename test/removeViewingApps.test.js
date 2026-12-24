@@ -532,6 +532,187 @@ test('a profile added on AIOMetadata since the session was opened is looked in, 
   assert.deepEqual(old.history[''], [AT], 'and the main profile’s is never touched')
 })
 
+// AIOMetadata opens the first session and refuses every one after it.
+function refusedSince(status) {
+  const real = global.fetch
+  const w = { opened: 0, refusing: true }
+  global.fetch = async (url, init) => {
+    if (!String(url).endsWith('/session') || ++w.opened === 1 || !w.refusing) return real(url, init)
+    return { ok: false, status, json: async () => ({ error: `refused ${status}` }), text: async () => JSON.stringify({ error: `refused ${status}` }) }
+  }
+  return w
+}
+
+test('a new session AIOMetadata refuses does not stop a removal the one in hand can do', async (t) => {
+  const clock = Date.now
+  let later = 0
+  Date.now = () => clock() + later
+  t.after(() => { Date.now = clock })
+  const HOUR = 60 * 60 * 1000
+  for (const status of [401, 429, 503]) {
+    // Kid is listed and has the viewing. Baby, or a second row called Kid, is from a configuration they had before.
+    for (const [who, add] of [['Baby', 'push'], ['Baby', 'unshift'], ['Kid', 'push'], ['Kid', 'unshift']]) {
+      later = 0
+      const why = `${status} ${who} ${add}`
+      const w = kidAndBaby({ viewings: { '': [AT], kid: [AT], gran: [AT] } })
+      const [kid] = w.t.jellyfinProfile
+      w.t.jellyfinProfile = [kid]
+      w.t.jellyfinProfile[add]({ ...kid, id: 'old', name: who, jellyfinUserId: userIdFor(EARLIER, who) })
+      if (who === 'Kid') w.t.watchActivity.pop()
+      const session = refusedSince(status)
+      // The session in hand has been open for an hour.
+      await apps.appsFor(w.prisma, 'a', 'u1', w.deps)
+      later = HOUR
+      assert.equal(await w.remove(), 'unwatched', why)
+      assert.deepEqual([w.asked(), session.opened, w.history[''], w.history.kid, w.history.gran], [['kid'], 2, [AT], [], [AT]], why)
+      assert.equal(JSON.parse(w.t.trash[0].payload).apps[0].done[0].profile, refOf(KID), 'the Trash can put it back')
+      // The switch is still offered, and no session is asked for again for a few minutes.
+      assert.equal((await apps.appsFor(w.prisma, 'a', 'u1', w.deps)).length, 1, why)
+      const again = () => apps.takeBack(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT], profileLabels: ['Kid', who] }, w.deps)
+      w.history.kid.push(AT)
+      later = HOUR + 4 * 60 * 1000
+      assert.deepEqual([(await again()).outcome, session.opened], ['unwatched', 2], why)
+      // Nothing taken out: the other one couldn't be looked for, and that is what is said.
+      const none = await again()
+      assert.deepEqual([none.outcome, none.message, session.opened], ['failed', `refused ${status}`, 2], why)
+      later = HOUR + 6 * 60 * 1000
+      w.history.kid.push(AT)
+      assert.deepEqual([(await again()).outcome, session.opened], ['unwatched', 3], `${why}: asked for again once those minutes are over`)
+      session.refusing = false
+      later = HOUR + 12 * 60 * 1000
+      assert.deepEqual([(await again()).outcome, session.opened], ['none', 4], `${why}: accepted again, and nothing is left of the refusal`)
+      assert.deepEqual(w.history[''], [AT], why)
+    }
+  }
+})
+
+test('a refused new session is what is said when the one in hand lists no profile the viewing was recorded under', async () => {
+  for (const status of [401, 404, 429, 503]) {
+    const w = kidAndBaby({ viewings: { '': [AT], kid: [AT], gran: [AT] } })
+    w.t.watchActivity.shift() // only Baby's is left
+    addedSince('gran')
+    const session = refusedSince(status)
+    assert.equal(await w.remove(), `failed: refused ${status}`)
+    assert.deepEqual([w.asked(), session.opened, w.history[''], w.history.kid, w.history.gran], [[], 2, [AT], [AT], [AT]], String(status))
+    // The session in hand still works for the others: the switch stays, and Kid's viewing can be taken out.
+    assert.equal((await apps.appsFor(w.prisma, 'a', 'u1', w.deps)).length, 1, String(status))
+    const kid = await apps.takeBack(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT], profileLabels: ['Kid'] }, w.deps)
+    assert.deepEqual([kid.outcome, session.opened], ['unwatched', 2], String(status))
+    // A refused password waits. Anything else is tried again next time, and then finds it.
+    session.refusing = false
+    const baby = await apps.takeBack(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT], profileLabels: ['Baby'] }, w.deps)
+    assert.deepEqual([baby.outcome, session.opened], status < 429 ? ['failed', 2] : ['unwatched', 3], String(status))
+  }
+})
+
+test('a refused new session does not stop a later removal that needs one', async () => {
+  // Kid is listed, Baby was added on AIOMetadata since, and a third row is from a configuration they had before.
+  const start = () => {
+    const w = kidAndBaby({ viewings: { '': [AT], kid: [AT, AT], gran: [AT] } })
+    w.t.jellyfinProfile.push({ ...w.t.jellyfinProfile[0], id: 'old', name: 'Old', jellyfinUserId: userIdFor(EARLIER, 'old') })
+    addedSince('gran')
+    w.take = async (...profileLabels) => (await apps.takeBack(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT], profileLabels }, w.deps)).outcome
+    return w
+  }
+  for (const status of [429, 503]) {
+    const w = start()
+    const session = refusedSince(status)
+    assert.deepEqual([await w.take('Kid', 'Old'), session.opened], ['removed', 2], String(status))
+    // Still refused: nothing of Baby's could be looked in. Accepted again: it is found right away.
+    assert.deepEqual([await w.take('Baby'), session.opened], ['failed', 3], String(status))
+    session.refusing = false
+    assert.deepEqual([await w.take('Baby'), session.opened], ['unwatched', 4], String(status))
+    assert.deepEqual([w.history[''], w.history.kid, w.history.gran], [[AT], [AT], []], String(status))
+
+    // Refused while Baby was the only one asked for: the next one asks again, Kid beside Baby or not.
+    const both = start()
+    const next = refusedSince(status)
+    both.history.kid.length = 0
+    assert.deepEqual([await both.take('Baby'), next.opened], ['failed', 2], String(status))
+    next.refusing = false
+    assert.deepEqual([await both.take('Kid', 'Baby'), next.opened, both.history.gran], ['unwatched', 3, []], String(status))
+  }
+
+  // Two removals at once, and the slower one is refused after the other got a new session: that one is kept.
+  const w = start()
+  await apps.appsFor(w.prisma, 'a', 'u1', w.deps)
+  const real = global.fetch
+  let asked = 0
+  let accepted
+  const first = new Promise((resolve) => { accepted = resolve })
+  global.fetch = async (url, init) => {
+    if (!String(url).endsWith('/session')) return real(url, init)
+    if (++asked === 1) return real(url, init)
+    await first
+    return { ok: false, status: 429, json: async () => ({ error: 'refused' }), text: async () => '{"error":"refused"}' }
+  }
+  const quick = w.take('Kid', 'Baby').then((outcome) => { accepted(); return outcome })
+  const slow = w.take('Kid', 'Baby')
+  assert.deepEqual([await quick, await slow, asked], ['removed', 'unwatched', 2])
+  assert.deepEqual([await w.take('Kid', 'Baby'), asked, w.history.gran], ['unwatched', 2, []], 'Baby is in the new session')
+})
+
+test('three removals at once: a new session that works is kept, also when another was refused beside it', async () => {
+  const w = kidAndBaby({ viewings: { '': [AT], kid: [AT, AT, AT] }, baby: { jellyfinUserId: userIdFor(EARLIER, 'baby') } })
+  const take = async (...profileLabels) => (await apps.takeBack(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT], profileLabels }, w.deps)).outcome
+  await apps.appsFor(w.prisma, 'a', 'u1', w.deps)
+  w.expire()
+  const real = global.fetch
+  let asked = 0
+  let slowAsked
+  let answerSlow
+  const waiting = new Promise((resolve) => { slowAsked = resolve })
+  const answer = new Promise((resolve) => { answerSlow = resolve })
+  global.fetch = async (url, init) => {
+    if (!String(url).endsWith('/session')) return real(url, init)
+    // The first is the slow one, the second is accepted, every other one is refused.
+    const n = ++asked
+    if (n === 1) { slowAsked(); await answer }
+    if (n === 2) return real(url, init)
+    return { ok: false, status: 429, json: async () => ({ error: 'refused' }), text: async () => '{"error":"refused"}' }
+  }
+  const slow = take('Kid', 'Baby')
+  await waiting
+  assert.deepEqual([await take(), asked], ['unwatched', 2], 'the one in hand ran out, and a new one is opened')
+  assert.deepEqual([await take('Kid', 'Baby'), asked], ['removed', 3])
+  answerSlow()
+  assert.deepEqual([await slow, await take('Kid'), asked, w.history.kid], ['removed', 'unwatched', 3, []])
+})
+
+test('after a refused new session: what is said for the others, and the one in hand still ends when it would have', async (t) => {
+  const clock = Date.now
+  let later = 0
+  Date.now = () => clock() + later
+  t.after(() => { Date.now = clock })
+  const old = { jellyfinUserId: userIdFor(EARLIER, 'baby') }
+  const w = kidAndBaby({ viewings: { '': [AT], kid: [AT] }, baby: old })
+  const session = refusedSince(429)
+  assert.equal(await w.remove(), 'unwatched')
+  // Kid alone needs no new session, so the refusal is not what is said.
+  const kid = await apps.takeBack(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT], profileLabels: ['Kid'] }, w.deps)
+  assert.deepEqual([kid.outcome, session.opened], ['none', 2])
+  // Nor for a viewing of the main profile that isn't there.
+  w.history[''].length = 0
+  assert.equal((await apps.takeBack(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT] }, w.deps)).outcome, 'none')
+
+  // Kid is behind a PIN and the other one couldn't be looked for: the refusal is what is said.
+  const pin = kidAndBaby({ viewings: { '': [AT], kid: [AT] }, locked: ['kid'], baby: old })
+  refusedSince(429)
+  assert.equal(await pin.remove(), 'failed: refused 429')
+  assert.deepEqual([pin.asked(), pin.history.kid], [[], [AT]])
+
+  // Refused eleven hours in: it is still done with after twelve.
+  const long = kidAndBaby({ viewings: { '': [AT], kid: [AT] }, baby: old })
+  const held = refusedSince(429)
+  await apps.appsFor(long.prisma, 'a', 'u1', long.deps)
+  later = 11 * 60 * 60 * 1000
+  assert.deepEqual([await long.remove(), held.opened], ['unwatched', 2])
+  held.refusing = false
+  later = 13 * 60 * 60 * 1000
+  assert.equal((await apps.appsFor(long.prisma, 'a', 'u1', long.deps)).length, 1)
+  assert.equal(held.opened, 3)
+})
+
 test('nothing found on the profile it could look in, and another the viewing was recorded under isn’t signed in: that is what is said', async () => {
   // Baby is still listed on the person but not signed in here, set to skip, or a person of its own. Only Kid's
   // history is asked, and Baby's viewing is still there.
