@@ -798,6 +798,11 @@ async function bootstrap() {
     // Sign-ins an older merge left on a person that no longer exists go back
     // on the person they were merged into (utils/userMerge.js).
     require('./utils/userMerge').rehomeLeftSignIns(prisma).catch((err) => console.warn('[merge] Could not check for left-behind sign-ins:', err?.message))
+    // Viewings recorded on a household profile before profiles had a key of
+    // their own are given it (utils/profileKeys.js).
+    require('./utils/profileKeys').keyHistory(prisma)
+      .then((r) => { if (r.keyed || r.unsure) console.log(`[profiles] Keyed ${r.keyed} older viewing rows to their household profile; ${r.unsure} profile names fit more than one profile and were left`) })
+      .catch((err) => console.warn('[profiles] Could not key older viewings:', err?.message))
     try {
       scheduleActivityMonitor(prisma, decrypt, getAccountId, INSTANCE_TYPE)
     } catch (err) {

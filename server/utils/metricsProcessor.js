@@ -246,6 +246,8 @@ async function recordEpisodeWatch(prisma, accountId, userId, item, users = []) {
     const showName = item.name
     const poster = await resolveSinglePoster(showId, 'series', item.poster || null)
     const profileLabel = item.state?.profileLabel || item.state?.nuvioProfile || null
+    // A household profile's id, kept beside its name (utils/profileKeys.js).
+    const profileKey = (item.state?.profileLabel && item.state?.profileKey) || null
     const { season, episode } = extractSeasonEpisode(videoId)
 
     // Get watch date from item
@@ -369,6 +371,7 @@ async function recordEpisodeWatch(prisma, accountId, userId, item, users = []) {
         episodeName,
         poster,
         profileLabel,
+        profileKey,
         watchedAt,
         durationSeconds,
         debridService,
@@ -379,6 +382,7 @@ async function recordEpisodeWatch(prisma, accountId, userId, item, users = []) {
         showName, // Update in case show name changed
         poster, // Update in case poster changed
         profileLabel,
+        profileKey,
         durationSeconds,
         // Only overwrite if we found something this time - never blank out
         // an already-confirmed label just because a later poll's window no
@@ -448,6 +452,8 @@ async function recordMovieWatch(prisma, accountId, userId, item, users = []) {
     const itemName = item.name
     const poster = await resolveSinglePoster(itemId, 'movie', item.poster || null)
     const profileLabel = item.state?.profileLabel || item.state?.nuvioProfile || null
+    // A household profile's id, kept beside its name (utils/profileKeys.js).
+    const profileKey = (item.state?.profileLabel && item.state?.profileKey) || null
 
     // Get watch date from item
     // IMPORTANT: Only use state.lastWatched - this is the actual watch timestamp
@@ -531,6 +537,7 @@ async function recordMovieWatch(prisma, accountId, userId, item, users = []) {
         itemName,
         poster,
         profileLabel,
+        profileKey,
         watchedAt,
         durationSeconds,
         debridService,
@@ -541,6 +548,7 @@ async function recordMovieWatch(prisma, accountId, userId, item, users = []) {
         itemName, // Update in case name changed
         poster, // Update in case poster changed
         profileLabel,
+        profileKey,
         durationSeconds,
         ...(debridService ? { debridService } : {}),
         // Only write when we have a verdict, and never downgrade a prior true.
@@ -1229,7 +1237,8 @@ async function processLibraryItem(prisma, accountId, userId, item, today, users 
             videoId: current.videoId || null,
             // The Nuvio profile it was watched under, so the time can follow
             // the profile if it is ever given to someone else.
-            profileLabel: item.state?.profileLabel || item.state?.nuvioProfile || null
+            profileLabel: item.state?.profileLabel || item.state?.nuvioProfile || null,
+            profileKey: (item.state?.profileLabel && item.state?.profileKey) || null
           }
         }))
       }

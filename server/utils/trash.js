@@ -25,6 +25,8 @@
 // That makes a faithful user restore cheap, provided the id is preserved
 // (a restore that can't reuse the id refuses instead of half-restoring).
 
+const { forRecord, fromRecord, keyHistory } = require('./profileKeys')
+
 const RETENTION_DAYS = 30
 
 /** Everything needed to rebuild an addon, including its group assignments. */
@@ -391,12 +393,17 @@ async function archiveGraveyardWipe(prisma, accountId, userId, showId) {
     prisma.user.findFirst({ where: { id: userId }, select: { username: true } }).catch(() => null),
   ])
   const showName = episodes[0]?.showName || movies[0]?.itemName || showId
+  // The record keeps rows without their profile key, and the keys beside
+  // them (utils/profileKeys.js).
+  const keys = {}
+  const kept = { userId, showId, episodes: forRecord(episodes, keys), movies: forRecord(movies, keys), dismissals }
+  if (Object.keys(keys).length) kept.profileKeys = keys
   return prisma.trashItem.create({
     data: {
       accountId: accountIdValue,
       kind: 'wipe',
       label: `${showName} wiped for ${user?.username || userId}`,
-      payload: JSON.stringify({ userId, showId, episodes, movies, dismissals }),
+      payload: JSON.stringify(kept),
     },
   })
 }
@@ -627,11 +634,13 @@ async function restoreExtendedKind(prisma, accountIdValue, item, payload, option
     const { episodes, movies, dismissals } = payload
     let restored = 0
     for (const ep of (episodes || [])) {
-      try { await prisma.episodeWatchHistory.create({ data: ep }); restored++ } catch { /* re-watched since - keep the newer row */ }
+      try { await prisma.episodeWatchHistory.create({ data: fromRecord(ep, payload.profileKeys) }); restored++ } catch { /* re-watched since - keep the newer row */ }
     }
     for (const m of (movies || [])) {
-      try { await prisma.movieWatchHistory.create({ data: m }); restored++ } catch { /* re-watched since */ }
+      try { await prisma.movieWatchHistory.create({ data: fromRecord(m, payload.profileKeys) }); restored++ } catch { /* re-watched since */ }
     }
+    // Rows from a record older than profile keys get theirs now.
+    if (payload.userId) await keyHistory(prisma, { userIds: [payload.userId] }).catch(() => {})
     // The wipe left a tombstone dismissal behind (see wipeBuriedShow) -
     // undoing turns it back into an ordinary burial: the title returns to
     // the graveyard, not to Continue Watching.

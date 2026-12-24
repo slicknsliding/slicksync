@@ -16,6 +16,7 @@
 const jfAuth = require('../providers/jellyfinAuth')
 const { migrateTable, runLongTransaction, runMembershipTransaction } = require('./userMerge')
 const { moveProfileHistory } = require('./nuvioProfiles')
+const profileKeys = require('./profileKeys')
 
 const HOUSEHOLD_KINDS = new Set(['aiostreams', 'aiometadata'])
 
@@ -473,7 +474,7 @@ async function separateProfile(prisma, { profile, owner }) {
         colorIndex: ((owner.colorIndex || 0) + 1) % 10,
       },
     })
-    moved = await moveProfileHistory(tx, { accountId, fromUserId: owner.id, toUserId: created.id, profileLabel: profile.name })
+    moved = await moveProfileHistory(tx, { accountId, fromUserId: owner.id, toUserId: created.id, profileLabel: profile.name, profileKey: profileKeys.sideOf(profile.jellyfinUserId) })
     // The new person joins the owner's group.
     const ownerGroup = await tx.group.findFirst({ where: { accountId, userIds: { contains: owner.id } }, select: { id: true } })
     if (ownerGroup) await require('./helpers/database').moveIntoGroup(tx, accountId, created.id, ownerGroup.id)
@@ -495,10 +496,12 @@ async function mergeProfileBack(prisma, { profile, owner }) {
   const person = profile.ownUserId ? await prisma.user.findFirst({ where: { id: profile.ownUserId, accountId } }) : null
   if (!person) throw Object.assign(new Error('That profile has no person of its own'), { status: 400 })
   await runMembershipTransaction(prisma, accountId, async (tx) => {
-    // Label first, so the profile can take its viewing with it again later.
-    await tx.watchActivity.updateMany({ where: { userId: person.id, profileLabel: null }, data: { profileLabel: profile.name } })
-    await tx.movieWatchHistory.updateMany({ where: { userId: person.id, profileLabel: null }, data: { profileLabel: profile.name } })
-    await tx.episodeWatchHistory.updateMany({ where: { userId: person.id, profileLabel: null }, data: { profileLabel: profile.name } })
+    // Label first, so the profile can take its viewing with it again later:
+    // its name, and its id on the server beside it (utils/profileKeys.js).
+    const label = { profileLabel: profile.name, profileKey: profileKeys.sideOf(profile.jellyfinUserId) }
+    await tx.watchActivity.updateMany({ where: { userId: person.id, profileLabel: null }, data: label })
+    await tx.movieWatchHistory.updateMany({ where: { userId: person.id, profileLabel: null }, data: label })
+    await tx.episodeWatchHistory.updateMany({ where: { userId: person.id, profileLabel: null }, data: label })
     await tx.watchActivity.updateMany({ where: { userId: person.id }, data: { userId: owner.id } })
     // migrateTable records what it moved for an undo; a merge back is undone by separating again.
     const archive = { donorRows: {}, overwrittenSurvivorRows: {} }

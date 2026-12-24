@@ -10,6 +10,8 @@
 //   "nuvio:2"            Nuvio profile 2
 //   "jellyfin"           the Jellyfin / AIOStreams / AIOMetadata sign-in
 //   "jellyfin:Sam"       Sam, a household profile on that AIOStreams/AIOMetadata
+//   "jellyfin:id:<id>"   the same profile by its user id there, which a
+//                        rename doesn't change (utils/profileKeys.js)
 //
 // Library (watchlist) copies only between Stremio and Nuvio: a Jellyfin
 // server's favourites are not a watchlist.
@@ -175,7 +177,7 @@ async function readSide(prisma, deps, accountId, userId, side) {
     // that is no longer signed in: it is never read as the main one.
     const gone = e?.code === 'PROFILE_NOT_SIGNED_IN'
     if (gone || e?.code === 'PROVIDER_AUTH_EXPIRED' || e?.status === 401 || /authenticat|unauthori[sz]ed|invalid auth|session does not exist/i.test(e?.message || '')) {
-      const who = (kind === 'jellyfin' && profile) || rows[kind].username || 'Their'
+      const who = (kind === 'jellyfin' && profile && (await require('../profileKeys').nameOf(prisma, personId, profile) || 'That profile')) || rows[kind].username || 'Their'
       const label = kind === 'jellyfin' ? (KIND_LABEL[rows[kind].jellyfinServerKind || 'jellyfin'] || 'Jellyfin') : kind === 'nuvio' ? 'Nuvio' : 'Stremio'
       throw fail(`${who}’s ${label} sign-in needs reconnecting - reconnect it from their page, then try again`, 409)
     }

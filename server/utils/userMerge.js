@@ -16,6 +16,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const { forRecord, fromRecord, keyHistory } = require('./profileKeys')
 
 // Merging moves a person's whole history row by row, and Prisma closes an
 // interactive transaction after five seconds by default - a person with a
@@ -246,7 +247,10 @@ function pickSurvivorRow(existing, incoming, recencyField, { preferActive = fals
 const bigintAsText = (key, value) => (typeof value === 'bigint' ? value.toString() : value)
 async function migrateTable(tx, modelName, survivorId, donorId, recencyField, findUniqueKey, { preferActive = false, archive }) {
   const donorRows = await tx[modelName].findMany({ where: { userId: donorId } })
-  archive.donorRows[modelName] = donorRows
+  // The record keeps rows without their profile key, and the keys beside
+  // them (utils/profileKeys.js).
+  const keys = (archive.profileKeys = archive.profileKeys || {})
+  archive.donorRows[modelName] = forRecord(donorRows, keys)
   for (const row of donorRows) {
     const existing = await tx[modelName].findFirst({ where: findUniqueKey(row) })
     if (!existing) {
@@ -257,7 +261,7 @@ async function migrateTable(tx, modelName, survivorId, donorId, recencyField, fi
     if (winner.id === row.id) {
       // The donor's row wins - archive + delete the survivor's existing one, then move the donor's row over.
       archive.overwrittenSurvivorRows[modelName] = archive.overwrittenSurvivorRows[modelName] || []
-      archive.overwrittenSurvivorRows[modelName].push(existing)
+      archive.overwrittenSurvivorRows[modelName].push(...forRecord([existing], keys))
       await tx[modelName].delete({ where: { id: existing.id } })
       await tx[modelName].update({ where: { id: row.id }, data: { userId: survivorId } })
     } else {
@@ -524,7 +528,7 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
           else await tx[modelName].update({ where: { id: row.id }, data: { userId: donorId } })
         } else if (!clash) {
           const { id: rowId, ...rowFields } = row
-          await tx[modelName].create({ data: { id: rowId, ...rowFields, userId: donorId } })
+          await tx[modelName].create({ data: fromRecord({ id: rowId, ...rowFields, userId: donorId }, archive.profileKeys) })
         }
       }
     }
@@ -538,7 +542,7 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
         const stillLive = await tx[modelName].findUnique({ where: { id: row.id } })
         if (stillLive) continue
         if (NATURAL_KEY[modelName] && await tx[modelName].findFirst({ where: NATURAL_KEY[modelName](row) })) continue
-        await tx[modelName].create({ data: row })
+        await tx[modelName].create({ data: fromRecord(row, archive.profileKeys) })
       }
     }
 
@@ -556,6 +560,9 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
     // 6. The survivor no longer has this provider absorbed.
     await tx.userProviderCredential.delete({ where: { id: credential.id } })
   })
+
+  // Rows put back from a record older than profile keys get theirs now.
+  await keyHistory(prisma, { userIds: [survivorId, donorId] }).catch(() => {})
 
   // Mark the archive consumed so it can't accidentally be replayed against
   // a second, unrelated merge that happens to reuse this same file later.

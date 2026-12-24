@@ -17,6 +17,8 @@
 // mark the title or episode unwatched there (removeViewingMarks.js). What each
 // did is kept with the Trash entry so a restore can undo it there too.
 
+const { forRecord, fromRecord, keyHistory } = require('./profileKeys')
+
 function fail(message, status = 400) {
   return Object.assign(new Error(message), { status })
 }
@@ -55,12 +57,17 @@ async function removeViewing(prisma, accountId, userId, { itemId, videoId = null
   const name = movies[0]?.itemName || episodes[0]?.showName || sessions[0]?.itemName || itemId
   const ep = episodes[0] || sessions.find((s) => s.season != null)
   const what = ep?.season != null ? `${name} S${ep.season} E${ep.episode}` : name
+  // The record keeps rows without their profile key, and the keys beside
+  // them (utils/profileKeys.js).
+  const keys = {}
+  const kept = { userId, movies: forRecord(movies, keys), episodes: forRecord(episodes, keys), activity: forRecord(activity, keys), sessions }
+  if (Object.keys(keys).length) kept.profileKeys = keys
   const trash = await prisma.trashItem.create({
     data: {
       accountId,
       kind: 'viewing',
       label: `${what} - ${person.username}, ${day}`,
-      payload: JSON.stringify({ userId, movies, episodes, activity, sessions }),
+      payload: JSON.stringify(kept),
     },
   })
   await prisma.$transaction([
@@ -104,7 +111,7 @@ async function removeViewing(prisma, accountId, userId, { itemId, videoId = null
   if (records.length) {
     await prisma.trashItem.update({
       where: { id: trash.id },
-      data: { payload: JSON.stringify({ userId, movies, episodes, activity, sessions, apps: records }) },
+      data: { payload: JSON.stringify({ ...kept, apps: records }) },
     }).catch(() => {})
   }
   return {
@@ -123,13 +130,15 @@ async function restoreViewing(prisma, payload, accountId = 'default', deps) {
   let restored = 0
   const put = async (model, rows) => {
     for (const row of rows || []) {
-      try { await prisma[model].create({ data: row }); restored++ } catch { /* recorded again since - keep the newer row */ }
+      try { await prisma[model].create({ data: fromRecord(row, payload.profileKeys) }); restored++ } catch { /* recorded again since - keep the newer row */ }
     }
   }
   await put('movieWatchHistory', payload.movies)
   await put('episodeWatchHistory', payload.episodes)
   await put('watchActivity', payload.activity)
   await put('watchSession', payload.sessions)
+  // Rows from a record older than profile keys get theirs now.
+  if (payload.userId) await keyHistory(prisma, { userIds: [payload.userId] }).catch(() => {})
   let inApps = 0
   for (const record of payload.apps || []) {
     const mod = record?.key === require('./removeViewingApps').KEY ? require('./removeViewingApps') : require('./removeViewingMarks')

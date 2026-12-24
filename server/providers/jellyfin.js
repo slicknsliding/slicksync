@@ -15,6 +15,7 @@
  */
 
 const { jfRequest, deviceIdFor } = require('./jellyfinAuth')
+const profileKeys = require('../utils/profileKeys')
 
 const TICKS_PER_MS = 10000
 const PLAYED_LIMIT = 1000
@@ -287,8 +288,9 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
     return out
   }
 
+  // The one way a server user id is written (utils/profileKeys.js).
   function normId(id) {
-    return String(id || '').replace(/-/g, '').toLowerCase()
+    return profileKeys.plainId(id)
   }
 
   /**
@@ -328,12 +330,18 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
   }
   // A named profile is that profile or nobody: one that is no longer signed
   // in (or tracked) is never read or written as the main sign-in instead.
+  // It is named by its name, or by its user id here ("id:<user id>",
+  // utils/profileKeys.js), which a rename doesn't change. The sign-in's own
+  // user id is the sign-in itself.
   async function viewerFor(label) {
     if (!label) return self
-    const viewer = (await profileViewers()).find((v) => v.label === label)
+    const id = profileKeys.userIdOf(label)
+    if (id && id === normId(self.userId)) return self
+    const viewers = await profileViewers()
+    const viewer = (id && viewers.find((v) => v.userId === id)) || viewers.find((v) => v.label === label)
     if (viewer) return viewer
     if (profilesFailed) throw new Error('Could not load the household profiles')
-    throw Object.assign(new Error(`${label} is not signed in on this server`), { code: 'PROFILE_NOT_SIGNED_IN', status: 409 })
+    throw Object.assign(new Error(`${id ? 'That profile' : label} is not signed in on this server`), { code: 'PROFILE_NOT_SIGNED_IN', status: 409 })
   }
 
   /**
@@ -443,7 +451,9 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
           flaggedWatched: ud.Played === true ? 1 : 0,
           // Which household profile it was watched on, if not the person's
           // own sign-in - history and watch time carry it, like a Nuvio profile.
-          ...(viewer.label ? { profileLabel: viewer.label } : {}),
+          // The key beside the name is the profile's id here, which a rename
+          // doesn't change (utils/profileKeys.js).
+          ...(viewer.label ? { profileLabel: viewer.label, profileKey: profileKeys.sideOf(viewer.userId) } : {}),
           // Positions here are where playback is, not time spent: a seek
           // jumps them. Metrics caps what such a jump can add by the real
           // time that passed (see metricsProcessor's wall-clock cap).
@@ -472,7 +482,7 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
         name: it.Name || '',
         type: it.Type === 'Series' ? 'series' : 'movie',
         poster: posterFor(id, serverPoster(it)),
-        state: viewer.label ? { profileLabel: viewer.label } : {},
+        state: viewer.label ? { profileLabel: viewer.label, profileKey: profileKeys.sideOf(viewer.userId) } : {},
         _mtime: now,
         _ctime: now,
         removed: false,

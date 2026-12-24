@@ -699,6 +699,8 @@ model WatchActivity {
   // Which Nuvio profile (or AIOStreams profile) the time was watched under,
   // so moving a profile between people can take its watch time with it.
   profileLabel     String?
+  // A household profile's id on the server, as on the history rows.
+  profileKey       String?
   createdAt        DateTime @default(now())
 
   @@index([accountId, userId, date, itemType])
@@ -723,6 +725,10 @@ model EpisodeWatchHistory {
   completed   Boolean?
   poster      String? // Show poster URL
   profileLabel String?
+  // The household profile it was watched on, by its id on the server
+  // ("jellyfin:id:<user id>", utils/profileKeys.js). The name above is what
+  // is shown; this stays the same when the profile is renamed.
+  profileKey String?
   durationSeconds Int?     // Real duration, backfilled from a matching AIOStreams-proxy WatchSession entry when the two are merged as the same viewing event // Which provider profile this was watched under (e.g. Nuvio profile name), if known
   debridService String? // e.g. "torbox" - only set when this watch was confidently correlated to a ProxyStreamSession AND a known debrid pattern was found in its resolved URL (server/utils/debridDetection.js). Null means either not proxied, or proxied but not confidently identified - never a guess either way.
   watchedAt   DateTime // When this episode was watched
@@ -749,6 +755,10 @@ model MovieWatchHistory {
   itemName  String // Movie name for display
   poster    String? // Movie poster URL
   profileLabel String?
+  // The household profile it was watched on, by its id on the server
+  // ("jellyfin:id:<user id>", utils/profileKeys.js). The name above is what
+  // is shown; this stays the same when the profile is renamed.
+  profileKey String?
   durationSeconds Int?     // Real duration, backfilled from a matching AIOStreams-proxy WatchSession entry when the two are merged as the same viewing event // Which provider profile this was watched under (e.g. Nuvio profile name), if known
   debridService String? // See EpisodeWatchHistory.debridService's comment - same field, same rules.
   // Real completion, from actual playback position vs runtime (state.timeOffset

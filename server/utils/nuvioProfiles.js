@@ -17,6 +17,7 @@
 const fs = require('fs')
 const path = require('path')
 const { migrateTable, runLongTransaction, runMembershipTransaction, NATURAL_KEY } = require('./userMerge')
+const { fromRecord } = require('./profileKeys')
 
 const PERSON_SELECT = {
   id: true, username: true, email: true, nuvioProfileId: true, isActive: true,
@@ -117,7 +118,7 @@ function combineHistory(kept, incoming, isMovie) {
  * for left the person entirely with this move, which means it can only have
  * come from that profile.
  */
-async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profileLabel, since = null, moveActivity = true }) {
+async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profileLabel, profileKey = null, since = null, moveActivity = true }) {
   const counts = { movies: 0, episodes: 0, activity: 0 }
   if (!profileLabel || !fromUserId || !toUserId || fromUserId === toUserId) return counts
   const watchedSince = since ? { watchedAt: { gte: since } } : {}
@@ -166,7 +167,7 @@ async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profile
     if (unlabelled.length) {
       const old = await tx.watchActivity.updateMany({
         where: { accountId, userId: fromUserId, profileLabel: null, OR: unlabelled },
-        data: { userId: toUserId, profileLabel },
+        data: { userId: toUserId, profileLabel, ...(profileKey ? { profileKey } : {}) },
       })
       counts.activity += old.count
     }
@@ -308,7 +309,7 @@ async function unmergeProfilePerson(prisma, { accountId, mergeId, dataDir = path
         }
         const restored = { ...row, userId: donorId }
         if (await tx[modelName].findFirst({ where: NATURAL_KEY[modelName](restored) })) continue
-        await tx[modelName].create({ data: restored })
+        await tx[modelName].create({ data: fromRecord(restored, archive.profileKeys) })
       }
     }
     for (const modelName of Object.keys(overwrittenSurvivorRows)) {
@@ -317,7 +318,7 @@ async function unmergeProfilePerson(prisma, { accountId, mergeId, dataDir = path
         if (await tx[modelName].findUnique({ where: { id: row.id } })) continue
         // The survivor may have watched the same title since; theirs stays.
         if (await tx[modelName].findFirst({ where: NATURAL_KEY[modelName](row) })) continue
-        await tx[modelName].create({ data: row })
+        await tx[modelName].create({ data: fromRecord(row, archive.profileKeys) })
       }
     }
     for (const row of donorRows.watchActivity || []) {
