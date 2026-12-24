@@ -166,3 +166,21 @@ test('a Nuvio profile’s person merged into the main profile’s person: the ma
   assert.deepEqual(saved(prisma, 'u-nuvio'), ['nuvio:2 both', 'u-aiom|jellyfin:Test both', 'nuvio:1 off'])
   assert.deepEqual(await shown(prisma, 'u-nuvio'), ['Nuvio · M7s: off', 'Nuvio · Kids: both', 'AIOMetadata · Test: both'])
 })
+
+test('a Stremio profile’s person merged into the main profile’s person: the profile stays on their row, by its name', async () => {
+  const { prisma, dataDir } = household()
+  for (const t of ['nuvioProfileRoute', 'profileMerge', 'watchStateCursor', 'watchStateEvent', 'stremioProfile']) prisma[t] = table()
+  Object.assign(prisma.user.rows.find((u) => u.id === 'u-stremio'), { stremioAccountId: 'sa' })
+  prisma.stremioProfile.rows.push({ id: 'sp2', accountId: 'default', stremioAccountId: 'sa', profileId: 'sb', slot: 2, name: 'Kids', authKey: 'enc:k' })
+  prisma.user.rows.push({ id: 'u-kids', username: 'Kids', accountId: 'default', createdAt: new Date(), providerType: 'stremio', stremioAuthKey: 'enc:k', stremioAccountId: 'sa', stremioProfileId: 'sb', nuvioProfileId: 2 })
+  prisma.watchSyncSetting.rows.push(keptOn('u-kids', [{ side: 'stremio', mode: 'both' }, { side: 'u-aiom|jellyfin:Test', mode: 'both', label: 'Test' }]))
+  // Someone else's row names the profile's person too.
+  prisma.watchSyncSetting.rows.push(keptOn('u-nuvio', [{ side: 'nuvio:1', mode: 'both' }, { side: 'u-kids|stremio', mode: 'receive', label: 'Kids' }]))
+  await require('../server/utils/nuvioProfiles').mergeProfilePerson(prisma, { accountId: 'default', survivorId: 'u-stremio', donorId: 'u-kids', profileName: 'Kids', dataDir })
+  assert.equal(prisma.user.rows.some((u) => u.id === 'u-kids'), false)
+  // Named in full: a second Stremio profile is listed no other way.
+  assert.deepEqual(saved(prisma, 'u-stremio'), ['u-stremio|stremio:2 both', 'u-aiom|jellyfin:Test both', 'stremio off'])
+  assert.deepEqual(await shown(prisma, 'u-stremio'), ['Stremio: off', 'Stremio · Kids: both', 'AIOMetadata · Test: both'])
+  assert.deepEqual(saved(prisma, 'u-nuvio'), ['nuvio:1 both', 'u-stremio|stremio:2 receive'])
+  assert.deepEqual(await shown(prisma, 'u-nuvio'), ['Nuvio · M7s: both', 'Nuvio · Kids: off', 'Stremio · Kids: receive'])
+})

@@ -610,7 +610,127 @@ test('a setting that moves to someone with nothing on leaves their own sign-ins 
   // And a Stremio profile's.
   const stremio = (id, more = {}) => ({ id, accountId: ACC, providerType: 'stremio', stremioAccountId: 'sa', ...more })
   assert.deepEqual(await run({ users: [stremio('S'), stremio('S2', { stremioProfileId: 'sb', nuvioProfileId: 2 })], settings: [set('S2', true, [{ side: 'stremio', mode: 'both' }, { side: 'N|nuvio:3', mode: 'both' }])], from: 'S2', to: 'S', mapSide: (side) => (side === 'stremio' ? 'stremio:2' : side) }),
-    { S: ['stremio:2 both', 'N|nuvio:3 both', 'stremio off'] })
+    { S: ['S|stremio:2 both', 'N|nuvio:3 both', 'stremio off'] })
+})
+
+test('another Stremio profile of someone’s own stays on their row, named in full, whoever is merged', async () => {
+  const set = (userId, enabled, members) => ({ userId, accountId: ACC, enabled, members: JSON.stringify(members), enabledAt: new Date(T), lastPassAt: null })
+  const stremio = (id, more = {}) => ({ id, accountId: ACC, providerType: 'stremio', stremioAccountId: 'sa', ...more })
+  const jf = (id) => ({ id, accountId: ACC, providerType: 'jellyfin', jellyfinServerKind: 'aiostreams' })
+  const asKids = (side) => (side === 'stremio' ? 'stremio:2' : side)
+  const run = async ({ users, settings, from, to, mapSide }) => {
+    const tx = { user: table(users), userProviderCredential: table(), watchSyncSetting: table(settings), watchSyncMove: table() }
+    await kis.rehome(tx, ACC, from, to, mapSide)
+    return Object.fromEntries(tx.watchSyncSetting.rows.map((s) => [s.userId, JSON.parse(s.members).map((m) => `${m.side} ${m.mode}${m.label ? ` (${m.label})` : ''}`)]))
+  }
+  // Alex's row: Alex's own profile, the Kids profile on the same Stremio account, and Kids on Nuvio.
+  const own = [{ side: 'stremio', mode: 'both' }, { side: 'S|stremio:2', mode: 'both', label: 'Kids' }, { side: 'N|nuvio:3', mode: 'both', label: 'Kids' }]
+  const same = ['stremio both', 'S|stremio:2 both (Kids)', 'N|nuvio:3 both (Kids)']
+  // Two other people are merged: the row is as it was.
+  assert.deepEqual(await run({ users: [stremio('S'), jf('J'), jf('M')], settings: [set('S', true, own)], from: 'M', to: 'J' }), { S: same })
+  // Somebody is merged into Alex: the same.
+  assert.deepEqual(await run({ users: [stremio('S'), jf('M')], settings: [set('S', true, own)], from: 'M', to: 'S' }), { S: same })
+  // Alex is merged into somebody: the profile is that person's now, still in full.
+  assert.deepEqual(await run({ users: [stremio('S'), jf('J')], settings: [set('S', true, own)], from: 'S', to: 'J' }),
+    { J: ['stremio both', 'J|stremio:2 both (Kids)', 'N|nuvio:3 both (Kids)', 'jellyfin off'] })
+
+  // The Kids profile had a person of its own and is merged back into Alex (nuvioProfiles.mergeProfilePerson).
+  const kids = stremio('S2', { stremioProfileId: 'sb', nuvioProfileId: 2 })
+  // Alex's own row named that person's sign-in: it names the profile now.
+  assert.deepEqual(await run({ users: [stremio('S'), kids], settings: [set('S', true, [{ side: 'stremio', mode: 'both' }, { side: 'S2|stremio', mode: 'both', label: 'Kids' }])], from: 'S2', to: 'S', mapSide: asKids }),
+    { S: ['stremio both', 'S|stremio:2 both (Kids)'] })
+  // And so does somebody else's row.
+  assert.deepEqual(await run({ users: [stremio('S'), kids, jf('K')], settings: [set('K', true, [{ side: 'jellyfin', mode: 'both' }, { side: 'S2|stremio', mode: 'both', label: 'Kids' }])], from: 'S2', to: 'S', mapSide: asKids }),
+    { K: ['jellyfin both', 'S|stremio:2 both (Kids)'] })
+})
+
+test('a Stremio profile’s person merged back: the profile is still kept in step, and the main one stays out', async () => {
+  fresh()
+  const w = house()
+  // Kids on Stremio is a person of their own (S2), kept in step with Kids on Nuvio.
+  w.prisma.user.rows.push({ ...w.prisma.user.rows[0], id: 'S2', username: 'Kids', nuvioProfileId: 2, stremioProfileId: 'sb', stremioAuthKey: 'k-kids' })
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S2|stremio', 'N|nuvio:3']], T)
+  assert.deepEqual(JSON.parse(settingOf(w, 'S2').members).map((m) => `${m.side} ${m.mode}`).slice(0, 2), ['stremio both', 'N|nuvio:3 both'])
+
+  // Merged back into Alex, as nuvioProfiles.mergeProfilePerson does it.
+  await kis.rehome(w.prisma, ACC, 'S2', 'S', (side) => (side === 'stremio' ? 'stremio:2' : side))
+  w.prisma.user.rows.splice(w.prisma.user.rows.findIndex((u) => u.id === 'S2'), 1)
+  assert.equal(settingOf(w, 'S2'), undefined)
+  assert.deepEqual(JSON.parse(settingOf(w, 'S').members).map((m) => `${m.side} ${m.mode}`).filter((m) => !m.endsWith(' off')), ['S|stremio:2 both', 'N|nuvio:3 both'])
+
+  // The card on Alex's page lists the profile by its name, and the page shows the same row.
+  fresh()
+  const card = await kis.describe(w.prisma, w.deps, ACC, 'S')
+  assert.deepEqual(card.places.map((p) => [p.side, p.mode, p.profile]), [['stremio', 'off', null], ['S|stremio:2', 'both', 'Kids'], ['N|nuvio:3', 'both', 'Kids']])
+  const page = await inStep.state(w.prisma, w.deps, ACC)
+  assert.deepEqual(page.rows.map((r) => [r.id, r.places]), [['S', ['S|stremio:2', 'N|nuvio:3']]])
+
+  // The next pass: a film finished on Nuvio's Kids profile lands on Stremio's, never on Alex's own.
+  w.nuvioData[3].watched.push({ content_id: 'tt5', content_type: 'movie', title: 'Cartoon', watched_at: T + 60000 })
+  await kis.runAll(w.prisma, () => w.deps, T + 120000)
+  assert.equal(settingOf(w, 'S').lastError, null)
+  assert.ok(w.libraries['stremio:Kids'].some((i) => i._id === 'tt5'), 'on the Kids profile')
+  assert.deepEqual(w.libraries.stremio, [], 'never on the main one')
+  assert.deepEqual(w.prisma.watchSyncMove.rows.map((m) => [m.userId, m.title, m.toLabels]), [['S', 'Cartoon', '["Stremio · Kids"]']])
+})
+
+test('a merge elsewhere in the household: a second Stremio profile is still kept in step', async () => {
+  const { w, db, mergeBack, modes } = await miaOnHerOwn()
+  // Alex's row holds Alex's own Stremio profile, the Kids profile beside it and Kids on Nuvio.
+  await inStep.saveRows(db, w.deps, ACC, [['S|stremio', 'S|stremio:2', 'N|nuvio:3']], T)
+  const stored = settingOf(w, 'S').members
+  assert.deepEqual(modes('S').slice(0, 3), ['stremio both', 'S|stremio:2 both', 'N|nuvio:3 both'])
+
+  // Mia, on another app altogether, is merged back into her household.
+  await mergeBack()
+  assert.equal(settingOf(w, 'S').members, stored, 'Alex’s row is stored as it was')
+  fresh()
+  const card = await kis.describe(db, w.deps, ACC, 'S')
+  assert.deepEqual(card.places.map((p) => `${p.side} ${p.mode}`), ['stremio both', 'S|stremio:2 both', 'N|nuvio:3 both'], 'the card still lists the Kids profile')
+  const page = await inStep.state(db, w.deps, ACC)
+  assert.deepEqual(page.rows.map((r) => [r.id, r.places]), [['S', ['S|stremio', 'S|stremio:2', 'N|nuvio:3']]], 'and so does the page')
+
+  // The next pass still reaches it: a film finished on Nuvio's Kids profile lands on Stremio's.
+  w.nuvioData[3].watched.push({ content_id: 'tt5', content_type: 'movie', title: 'Cartoon', watched_at: T + 60000 })
+  await kis.runPerson(db, w.deps, settingOf(w, 'S'), T + 120000)
+  assert.ok(w.libraries['stremio:Kids'].some((i) => i._id === 'tt5'), 'on the Kids profile')
+})
+
+test('a second Stremio profile an earlier merge dropped from a row is kept in step again', async () => {
+  fresh()
+  const w = house()
+  // As a merge used to leave it: the Kids profile named short, which nothing listed.
+  const short = [{ side: 'stremio:2', mode: 'both' }, { side: 'N|nuvio:3', mode: 'both', label: 'Kids' }, { side: 'stremio', mode: 'off' }]
+  w.prisma.watchSyncSetting.rows.push({ userId: 'S', accountId: ACC, enabled: true, members: JSON.stringify(short), enabledAt: new Date(T), lastPassAt: null, lastError: null, missed: null })
+  const card = await kis.describe(w.prisma, w.deps, ACC, 'S')
+  assert.deepEqual(card.places.map((p) => [p.side, p.mode, p.profile]), [['stremio', 'off', null], ['S|stremio:2', 'both', 'Kids'], ['N|nuvio:3', 'both', 'Kids']])
+
+  // A pass reaches it again. An episode Stremio's list does not have is said for that profile, and kept.
+  w.deps.fetch = async () => ({ ok: true, json: async () => ({ meta: { videos: [{ id: 'tt7:1:1', season: 1, episode: 1 }] } }) })
+  w.nuvioData[3].watched.push({ content_id: 'tt5', content_type: 'movie', title: 'Cartoon', watched_at: T + 60000 })
+  w.nuvioData[3].watched.push({ content_id: 'tt7', content_type: 'series', title: 'T-Rex', season: 1, episode: 2, watched_at: T + 60000 })
+  await kis.runAll(w.prisma, () => w.deps, T + 120000)
+  assert.equal(settingOf(w, 'S').lastError, null)
+  assert.ok(w.libraries['stremio:Kids'].some((i) => i._id === 'tt5'), 'on the Kids profile')
+  assert.deepEqual(w.libraries.stremio, [], 'never on the main one')
+  assert.deepEqual(kis.readMissed(settingOf(w, 'S').missed).map((e) => [e.title, e.to.map((t) => t.label)]), [['T-Rex', ['Stremio · Kids']]])
+
+  // Saved from their card: the profile stays, stored in full.
+  await kis.save(w.prisma, w.deps, ACC, 'S', { members: card.places.map((p) => ({ side: p.side, mode: p.mode })) })
+  assert.deepEqual(JSON.parse(settingOf(w, 'S').members).map((m) => `${m.side} ${m.mode}`), ['stremio off', 'S|stremio:2 both', 'N|nuvio:3 both'])
+  // And the page shows that one row, as it did all along.
+  fresh()
+  assert.deepEqual((await inStep.state(w.prisma, w.deps, ACC)).rows.map((r) => [r.id, r.places]), [['S', ['S|stremio:2', 'N|nuvio:3']]])
+
+  // One that was left out on the page, and named short since: saving the card keeps it left out.
+  settingOf(w, 'S').members = JSON.stringify([{ side: 'stremio', mode: 'both' }, { side: 'stremio:2', mode: 'off', label: 'Kids' }, { side: 'N|nuvio:1', mode: 'both', label: 'Alex' }])
+  await kis.save(w.prisma, w.deps, ACC, 'S', { members: [{ side: 'stremio', mode: 'both' }, { side: 'N|nuvio:1', mode: 'receive' }] })
+  assert.deepEqual(JSON.parse(settingOf(w, 'S').members).map((m) => `${m.side} ${m.mode}`), ['stremio both', 'N|nuvio:1 receive', 'S|stremio:2 off'])
+
+  // A profile that has no name goes by its number, as on the page.
+  settingOf(w, 'S').members = JSON.stringify(short)
+  w.prisma.stremioProfile.rows[1].name = null
+  assert.equal((await kis.describe(w.prisma, w.deps, ACC, 'S')).places.find((p) => p.side === 'S|stremio:2').profile, 'Profile 2')
 })
 
 test('a new name that has to wait makes the one behind it wait too', async () => {

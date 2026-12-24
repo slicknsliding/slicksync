@@ -63,6 +63,15 @@ const defaultMode = (place) => (place.first ? 'both' : 'off')
 
 const APP_NAME = { stremio: 'Stremio', nuvio: 'Nuvio', jellyfin: 'Jellyfin', aiostreams: 'AIOStreams', aiometadata: 'AIOMetadata' }
 
+// A place as `holder`'s setting names it: their own without a prefix. Another
+// Stremio profile of theirs is no place of their own (placesOf): it is named
+// in full, the only way it is listed (linkedPlaces).
+const sideFor = (holder, person, side) => (person === holder && !String(side).startsWith('stremio:') ? side : `${person}|${side}`)
+
+// A setting's places as stored. A merge used to shorten the holder's other
+// Stremio profile to "stremio:2", which nothing listed: read as theirs again.
+const membersOf = (row) => parse(row?.members, []).map((m) => (String(m?.side).startsWith('stremio:') ? { ...m, side: sideFor(row.userId, row.userId, m.side) } : m))
+
 // The places that are someone else's sign-in, from SlickSync alone (no
 // network). One whose person or sign-in is gone is left out.
 async function linkedPlaces(prisma, accountId, members) {
@@ -75,6 +84,14 @@ async function linkedPlaces(prisma, accountId, members) {
     prisma.user.findMany({ where: { accountId, id: { in: ids } } }),
     prisma.userProviderCredential.findMany({ where: { userId: { in: ids } } }).catch(() => []),
   ])
+  // A Stremio profile saved without its name (its person was merged back)
+  // goes by the name it has here.
+  const unnamed = parsed.some((m) => m.provider === 'stremio' && m.profile && !m.label)
+  const profiles = (unnamed && await prisma.stremioProfile?.findMany({ where: { accountId } }).catch(() => [])) || []
+  const profileName = (person, slot) => {
+    const row = profiles.find((r) => r.stremioAccountId === person.stremioAccountId && r.slot === Number(slot))
+    return row ? row.name || `Profile ${row.slot}` : null
+  }
   const out = []
   for (const m of parsed) {
     const person = people.find((u) => u.id === m.personId)
@@ -85,7 +102,7 @@ async function linkedPlaces(prisma, accountId, members) {
     const kind = m.provider === 'jellyfin' ? (signIn.jellyfinServerKind || 'jellyfin') : m.provider
     // Their own place goes by their name here, a profile of theirs by its own.
     const isThem = !m.profile || (m.provider === 'nuvio' && Number(m.profile) === (own ? Number(person.nuvioProfileId) || 1 : 1))
-    out.push({ side: m.side, provider: m.provider, kind, name: APP_NAME[kind], profile: (isThem && person.username) || m.label || m.profile, first: false, linked: true, mode: m.mode })
+    out.push({ side: m.side, provider: m.provider, kind, name: APP_NAME[kind], profile: (isThem && person.username) || m.label || (m.provider === 'stremio' && profileName(person, m.profile)) || m.profile, first: false, linked: true, mode: m.mode })
   }
   return out
 }
@@ -150,7 +167,7 @@ async function describe(prisma, deps, accountId, userId) {
   const watchCopy = require('./index')
   const sides = await watchCopy.sides(prisma, deps, accountId, userId)
   const row = await prisma.watchSyncSetting.findUnique({ where: { userId } }).catch(() => null)
-  const members = parse(row?.members, [])
+  const members = membersOf(row)
   const saved = new Map(members.map((m) => [m.side, m.mode]))
   const places = [
     ...placesOf(sides).map((p) => ({ ...p, mode: saved.get(p.side) || defaultMode(p) })),
@@ -175,7 +192,7 @@ async function describe(prisma, deps, accountId, userId) {
 async function save(prisma, deps, accountId, userId, body = {}) {
   const now = new Date(body.now || Date.now())
   const current = await prisma.watchSyncSetting.findUnique({ where: { userId } }).catch(() => null)
-  const before = parse(current?.members, [])
+  const before = membersOf(current)
   const labels = new Map(before.filter((m) => m.label).map((m) => [m.side, m.label]))
   const members = Array.isArray(body.members)
     ? body.members.filter((m) => m && typeof m.side === 'string' && MODES.has(m.mode)).map((m) => {
@@ -449,7 +466,7 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
       // nothing of this pass is kept.
       const cur = await prisma.watchSyncSetting.findUnique({ where: { userId } })
       if (cur?.enabled === true && ms(cur.enabledAt) === ms(setting.enabledAt)) {
-        const mode = new Map(parse(cur.members, []).map((m) => [m.side, m.mode]))
+        const mode = new Map(membersOf(cur).map((m) => [m.side, m.mode]))
         for (const pl of active) if ((mode.get(pl.side) || (pl.linked ? 'off' : defaultMode(pl))) === 'off') labels.delete(placeLabel(pl))
         const stored = readMissed(cur.missed)
         const list = nextMissed(stored, { labels, reached, noted: noted.filter((n) => labels.has(n.label)) })
@@ -482,7 +499,7 @@ async function ownSides(tx, userId) {
 async function rehome(tx, accountId, fromId, toId, mapSide = (s) => s) {
   if (!tx.watchSyncSetting) return
   const settings = await tx.watchSyncSetting.findMany({ where: { accountId } })
-  // A place as `holder` writes it: their own without a prefix.
+  // Each place as `holder` writes it (sideFor).
   const moved = (members, owner, holder) => {
     const out = []
     for (const m of members) {
@@ -490,7 +507,7 @@ async function rehome(tx, accountId, fromId, toId, mapSide = (s) => s) {
       let person = bar < 0 ? owner : m.side.slice(0, bar)
       let side = m.side.slice(bar + 1)
       if (person === fromId) { person = toId; side = mapSide(side) }
-      const key = person === holder ? side : `${person}|${side}`
+      const key = sideFor(holder, person, side)
       const there = out.find((o) => o.side === key)
       if (!there) out.push({ ...m, side: key })
       else if (there.mode === 'off') there.mode = m.mode
@@ -542,7 +559,7 @@ async function movePlaces(db, accountId, to) {
     const next = members.map((m) => {
       const bar = String(m.side).indexOf('|')
       const r = to(bar < 0 ? s.userId : m.side.slice(0, bar), String(m.side).slice(bar + 1), m)
-      return r ? { ...m, ...(r.label ? { label: r.label } : {}), side: r.person === s.userId ? r.side : `${r.person}|${r.side}` } : null
+      return r ? { ...m, ...(r.label ? { label: r.label } : {}), side: sideFor(s.userId, r.person, r.side) } : null
     })
     if (!next.some(Boolean)) continue
     // One side, one place. One that already sat under a new name, and isn't
