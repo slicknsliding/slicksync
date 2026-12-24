@@ -489,13 +489,27 @@ async function separateProfile(prisma, { profile, owner }) {
  * Merge a separated profile's person back into the person whose household it
  * is: everything they recorded moves across, labelled with the profile so a
  * later Separate takes it with them again, and the person leaves the Users
- * list. Their sign-in goes back to the profile.
+ * list. Their sign-in goes back to the profile. Refused while a merge of two
+ * people is part of that person: that merge is undone first.
  */
 async function mergeProfileBack(prisma, { profile, owner }) {
   const accountId = owner.accountId || 'default'
-  const person = profile.ownUserId ? await prisma.user.findFirst({ where: { id: profile.ownUserId, accountId } }) : null
-  if (!person) throw Object.assign(new Error('That profile has no person of its own'), { status: 400 })
+  let person = null
   await runMembershipTransaction(prisma, accountId, async (tx) => {
+    // Whose the profile is, read in here: a merge of two people, or its undo,
+    // changes that, and neither can run while this does.
+    const linked = await tx.jellyfinProfile.findFirst({ where: { id: profile.id }, select: { ownUserId: true } })
+    person = linked?.ownUserId ? await tx.user.findFirst({ where: { id: linked.ownUserId, accountId } }) : null
+    if (!person) throw Object.assign(new Error('That profile has no person of its own'), { status: 400 })
+    // Someone who holds a merged-in sign-in is more than this profile:
+    // deleting them would take the other person's sign-in and viewing too.
+    if (await tx.userProviderCredential.findFirst({ where: { userId: person.id, origin: null }, select: { id: true } })) {
+      const itsOwnSignIn = person.providerType === 'jellyfin' && profileKeys.sideOf(person.jellyfinUserId) === profileKeys.sideOf(profile.jellyfinUserId)
+      const sameName = profile.name.toLowerCase() === person.username.toLowerCase()
+      throw Object.assign(new Error(itsOwnSignIn || sameName
+        ? `${person.username} has another sign-in merged in. Undo that merge first.`
+        : `${profile.name} is merged with ${person.username}. Undo that merge first.`), { status: 400 })
+    }
     // Label first, so the profile can take its viewing with it again later:
     // its name, and its id on the server beside it (utils/profileKeys.js).
     const label = { profileLabel: profile.name, profileKey: profileKeys.sideOf(profile.jellyfinUserId) }

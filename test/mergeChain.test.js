@@ -184,3 +184,158 @@ test('a Stremio profile’s person merged into the main profile’s person: the 
   assert.deepEqual(saved(prisma, 'u-nuvio'), ['nuvio:1 both', 'u-stremio|stremio:2 receive'])
   assert.deepEqual(await shown(prisma, 'u-nuvio'), ['Nuvio · M7s: both', 'Nuvio · Kids: off', 'Stremio · Kids: receive'])
 })
+
+// A household profile that was separated, and whose person then became part of
+// a merge of two people: Merge back would delete that whole person, so it is
+// refused until the merge is undone.
+const jellyfinProfiles = require('../server/utils/jellyfinProfiles')
+
+function separatedKid({ personName = 'Kid', links = false } = {}) {
+  const { prisma, dataDir } = household()
+  prisma.user.rows.push({ id: 'u-kid', username: personName, accountId: 'default', createdAt: new Date(1e12), providerType: 'jellyfin', jellyfinServerKind: 'aiometadata', jellyfinUserId: 'jf-kid', jellyfinUserName: 'Kid', jellyfinToken: 'enc:kid' })
+  prisma.jellyfinProfile.rows.push({ id: 'p-kid', accountId: 'default', ownerUserId: 'u-aiom', jellyfinUserId: 'jf-kid', name: 'Kid', token: 'enc:kid', needsPin: false, skip: false, ownUserId: 'u-kid' })
+  prisma.movieWatchHistory.rows.length = 0
+  const at = (day) => new Date(Date.UTC(2026, 11, day))
+  for (const [userId, day] of [['u-kid', 5], ['u-aiom', 3], ['u-stremio', 7]]) {
+    // One title they all watched, and one only this person did.
+    for (const title of ['shared', userId]) {
+      const row = { accountId: 'default', userId, profileLabel: null, profileKey: null }
+      prisma.movieWatchHistory.rows.push({ id: `mv-${title}-${userId}`, ...row, itemId: `tt-${title}`, watchedAt: at(day) })
+      prisma.episodeWatchHistory.rows.push({ id: `ep-${title}-${userId}`, ...row, videoId: `tt-${title}:1:1`, watchedAt: at(day) })
+      prisma.watchActivity.rows.push({ id: `wa-${title}-${userId}`, ...row, itemId: `tt-${title}` })
+      prisma.watchedMark.rows.push({ id: `wm-${title}-${userId}`, accountId: 'default', userId, videoId: `tt-${title}:1:1`, at: at(day) })
+    }
+    prisma.watchSnapshot.rows.push({ id: `ws-${userId}`, accountId: 'default', userId, itemId: 'tt-shared', date: at(day) })
+  }
+  const family = prisma.group.rows[0]
+  family.userIds = JSON.stringify([...JSON.parse(family.userIds), 'u-kid'])
+  if (links) prisma.watchSyncSetting.rows.push(keptOn('u-kid', [{ side: 'jellyfin', mode: 'both' }, { side: 'u-nuvio|nuvio:1', mode: 'both', label: 'u-nuvio' }]))
+  const mergeBack = () => jellyfinProfiles.mergeProfileBack(prisma, {
+    profile: { ...prisma.jellyfinProfile.rows.find((p) => p.id === 'p-kid') },
+    owner: { ...prisma.user.rows.find((u) => u.id === 'u-aiom') },
+  })
+  return { prisma, dataDir, mergeBack }
+}
+// Every table, whatever order its rows are in.
+const everything = (prisma) => Object.fromEntries(Object.entries(prisma).filter(([, t]) => t.rows)
+  .map(([name, t]) => [name, structuredClone(t.rows).sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))]))
+// The same without when each row was made, which differs from one household to the next.
+const comparable = (prisma) => JSON.parse(JSON.stringify(everything(prisma), (k, v) => (k === 'createdAt' ? undefined : v)))
+async function refuses(prisma, mergeBack, message) {
+  const before = everything(prisma)
+  await assert.rejects(mergeBack(), (e) => { assert.equal(e.message, message); assert.equal(e.status, 400); return true })
+  assert.deepEqual(everything(prisma), before)
+}
+
+test('a profile whose person was merged into someone else is not merged back, and nothing changes', async () => {
+  const { prisma, dataDir, mergeBack } = separatedKid({ links: true })
+  await userMerge.mergeUsers(prisma, 'u-stremio', 'u-kid', 'default', { dataDir })
+  assert.equal(prisma.jellyfinProfile.rows.find((p) => p.id === 'p-kid').ownUserId, 'u-stremio')
+  await refuses(prisma, mergeBack, 'Kid is merged with u-stremio. Undo that merge first.')
+})
+
+test('a profile whose person has another sign-in merged in is not merged back, and nothing changes', async () => {
+  const { prisma, dataDir, mergeBack } = separatedKid({ personName: 'Kiddo', links: true })
+  await userMerge.mergeUsers(prisma, 'u-kid', 'u-stremio', 'default', { dataDir })
+  await refuses(prisma, mergeBack, 'Kiddo has another sign-in merged in. Undo that merge first.')
+})
+
+test('a profile merged into someone of the same name is not said to be merged with itself', async () => {
+  const { prisma, dataDir, mergeBack } = separatedKid({ personName: 'Kid1' })
+  prisma.user.rows.find((u) => u.id === 'u-stremio').username = 'KID'
+  await userMerge.mergeUsers(prisma, 'u-stremio', 'u-kid', 'default', { dataDir })
+  await refuses(prisma, mergeBack, 'KID has another sign-in merged in. Undo that merge first.')
+})
+
+test('a sign-in made for a server on the Addons page does not stop a merge back', async () => {
+  const { prisma, mergeBack } = separatedKid()
+  prisma.userProviderCredential.rows.push({ id: 'c-made', userId: 'u-kid', providerType: 'stremio', origin: 'jellyfin-server:1', createdAt: new Date() })
+  assert.deepEqual(await mergeBack(), { mergedInto: 'u-aiom', removed: { id: 'u-kid', username: 'Kid' } })
+  assert.equal(prisma.user.rows.some((u) => u.id === 'u-kid'), false)
+})
+
+test('a person of just the profile merges back: history labeled and moved, sign-in back on the profile', async () => {
+  const { prisma, mergeBack } = separatedKid({ links: true })
+  assert.deepEqual(await mergeBack(), { mergedInto: 'u-aiom', removed: { id: 'u-kid', username: 'Kid' } })
+  assert.deepEqual(prisma.user.rows.map((u) => u.id), ['u-stremio', 'u-nuvio', 'u-aiom'])
+  const profile = prisma.jellyfinProfile.rows.find((p) => p.id === 'p-kid')
+  assert.deepEqual([profile.ownUserId, profile.token, profile.skip], [null, 'enc:kid', false])
+  // The title both watched is the profile's now: it watched it last.
+  const moved = prisma.movieWatchHistory.rows.filter((r) => r.userId === 'u-aiom' && r.profileLabel)
+  assert.deepEqual(moved.map((r) => [r.itemId, r.profileLabel, r.profileKey]), [['tt-shared', 'Kid', 'jellyfin:id:jfkid'], ['tt-u-kid', 'Kid', 'jellyfin:id:jfkid']])
+  assert.equal(prisma.movieWatchHistory.rows.filter((r) => r.userId === 'u-aiom' && r.itemId === 'tt-shared').length, 1)
+  assert.deepEqual(JSON.parse(prisma.group.rows[0].userIds), ['u-stremio', 'u-nuvio', 'u-aiom'])
+  assert.deepEqual(saved(prisma, 'u-aiom'), ['jellyfin:Kid both', 'u-nuvio|nuvio:1 both', 'jellyfin off'])
+})
+
+for (const [how, survivor, donor] of [['into someone else', 'u-stremio', 'u-kid'], ['with someone merged into them', 'u-kid', 'u-stremio']]) {
+  test(`after Undo merge (${how}), the profile merges back as if there had been no merge`, async () => {
+    const never = separatedKid()
+    const undone = separatedKid()
+    await userMerge.mergeUsers(undone.prisma, survivor, donor, 'default', { dataDir: undone.dataDir })
+    await assert.rejects(undone.mergeBack(), /Undo that merge first\.$/)
+    await userMerge.undoMerge(undone.prisma, survivor, 'default', { dataDir: undone.dataDir })
+    assert.deepEqual(await undone.mergeBack(), await never.mergeBack())
+    const sorted = (prisma) => { const all = comparable(prisma); for (const g of all.group) g.userIds = JSON.stringify(JSON.parse(g.userIds).sort()); return all }
+    assert.deepEqual(sorted(undone.prisma), sorted(never.prisma))
+  })
+}
+
+test('someone else in the household being merged does not stop a merge back', async () => {
+  const { prisma, dataDir, mergeBack } = separatedKid()
+  await userMerge.mergeUsers(prisma, 'u-stremio', 'u-nuvio', 'default', { dataDir })
+  assert.equal((await mergeBack()).removed.id, 'u-kid')
+})
+
+// Which of the two sentences: whether the person is still the profile's own
+// sign-in, by the app they use and their id on the server, however it is written.
+for (const [who, now, message] of [
+  ['the same id written another way', { jellyfinUserId: 'JFKID' }, 'Kiddo has another sign-in merged in. Undo that merge first.'],
+  ['another user of the server', { jellyfinUserId: 'jf-other' }, 'Kid is merged with Kiddo. Undo that merge first.'],
+  // Connecting Nuvio leaves the old server id on the person.
+  ['reconnected to Nuvio', { providerType: 'nuvio' }, 'Kid is merged with Kiddo. Undo that merge first.'],
+]) {
+  test(`a refused merge back names the merge the right way: ${who}`, async () => {
+    const { prisma, dataDir, mergeBack } = separatedKid({ personName: 'Kiddo' })
+    await userMerge.mergeUsers(prisma, 'u-kid', 'u-stremio', 'default', { dataDir })
+    Object.assign(prisma.user.rows.find((u) => u.id === 'u-kid'), now)
+    await refuses(prisma, mergeBack, message)
+  })
+}
+
+test('a profile with no person of its own is still refused with its own sentence', async () => {
+  const { prisma, mergeBack } = separatedKid()
+  prisma.jellyfinProfile.rows.find((p) => p.id === 'p-kid').ownUserId = null
+  await refuses(prisma, mergeBack, 'That profile has no person of its own')
+})
+
+// Merge back asked for while another change holds the household's turn: it
+// has to go by what that change left, not by what it saw when asked.
+async function askedDuring(prisma, mergeBack, change) {
+  const real = prisma.$transaction
+  let back
+  prisma.$transaction = async (fn) => {
+    prisma.$transaction = real
+    back = mergeBack().catch((e) => e)
+    // Let it get as far as it can before the change goes on.
+    await new Promise((resolve) => setImmediate(resolve))
+    return real(fn)
+  }
+  await change()
+  return back
+}
+
+test('Merge back asked for while the two people are being merged is refused', async () => {
+  const { prisma, dataDir, mergeBack } = separatedKid()
+  const back = await askedDuring(prisma, mergeBack, () => userMerge.mergeUsers(prisma, 'u-stremio', 'u-kid', 'default', { dataDir }))
+  assert.equal(back.message, 'Kid is merged with u-stremio. Undo that merge first.')
+  assert.ok(prisma.user.rows.some((u) => u.id === 'u-stremio'))
+})
+
+test('Merge back asked for while Undo merge is running takes only the profile’s own person', async () => {
+  const { prisma, dataDir, mergeBack } = separatedKid()
+  await userMerge.mergeUsers(prisma, 'u-stremio', 'u-kid', 'default', { dataDir })
+  const back = await askedDuring(prisma, mergeBack, () => userMerge.undoMerge(prisma, 'u-stremio', 'default', { dataDir }))
+  assert.ok(prisma.user.rows.some((u) => u.id === 'u-stremio'), 'the other person was deleted')
+  assert.equal(back.removed?.id, 'u-kid', String(back))
+})
