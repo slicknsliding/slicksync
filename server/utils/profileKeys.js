@@ -115,15 +115,42 @@ function keysByName(rows) {
 }
 
 /**
+ * Where a name alone doesn't say a row is a household profile's, because a
+ * profile in another app can have that name too:
+ *   - someone with a Nuvio sign-in, their own or one a merge gave them. Nuvio
+ *     names every viewing after the Nuvio profile it was watched on
+ *     (providers/nuvio.js), and those names aren't kept here to compare with.
+ *   - a name a Stremio profile of the account has: a profile read beside its
+ *     person names its viewing after itself (utils/stremioProfiles.js).
+ * Returns { onNuvio: Set of person ids, stremioNames: Set of "<account>\n<name>" }.
+ */
+async function namedElsewhere(prisma, userIds, accountIds) {
+  const [own, merged, stremio] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: userIds }, providerType: 'nuvio' }, select: { id: true } }),
+    prisma.userProviderCredential.findMany({ where: { userId: { in: userIds }, providerType: 'nuvio' }, select: { userId: true } }),
+    prisma.stremioProfile.findMany({ where: { accountId: { in: accountIds } }, select: { accountId: true, name: true, slot: true } }),
+  ])
+  return {
+    onNuvio: new Set([...own.map((u) => u.id), ...merged.map((c) => c.userId)]),
+    stremioNames: new Set(stremio.map((p) => `${p.accountId}\n${p.name || `Profile ${p.slot}`}`)),
+  }
+}
+
+/**
  * Gives every viewing that carries a household profile's name that profile's
  * key, where it has none yet. Viewings recorded from now on get theirs as
  * they are written (providers/jellyfin.js); this is for the ones from before,
  * and for rows put back from a record older than the key. A name no profile
  * has any more is left as it is, and so is handled the way it always was.
  *
+ * So is a row whose name could be a Nuvio or Stremio profile's
+ * (namedElsewhere): a key on one of those would have it looked up, counted
+ * and moved as the household profile's.
+ *
  * Safe to run at every start, and again at any time: a row that has a key is
  * never touched. `userIds` limits it to those people. Returns { keyed,
- * unsure }: rows given a key, and names that fit more than one profile.
+ * unsure }: rows given a key, and names left because they could be more than
+ * one profile's.
  */
 async function keyHistory(prisma, { userIds = null } = {}) {
   if (!prisma.jellyfinProfile) return { keyed: 0, unsure: 0 }
@@ -131,11 +158,16 @@ async function keyHistory(prisma, { userIds = null } = {}) {
     where: userIds ? { OR: [{ ownerUserId: { in: userIds } }, { ownUserId: { in: userIds } }] } : {},
     select: { accountId: true, ownerUserId: true, ownUserId: true, jellyfinUserId: true, name: true, token: true, skip: true },
   })
-  const { people, unsure } = keysByName(rows)
+  const found = keysByName(rows)
+  const ids = [...found.people.keys()].filter((id) => !userIds || userIds.includes(id))
+  if (!ids.length) return { keyed: 0, unsure: found.unsure }
+  const { onNuvio, stremioNames } = await namedElsewhere(prisma, ids, [...new Set(ids.map((id) => found.people.get(id).accountId))])
   let keyed = 0
-  for (const [userId, { accountId, names }] of people) {
-    if (userIds && !userIds.includes(userId)) continue
+  let unsure = found.unsure
+  for (const userId of ids) {
+    const { accountId, names } = found.people.get(userId)
     for (const [name, key] of names) {
+      if (onNuvio.has(userId) || stremioNames.has(`${accountId}\n${name}`)) { unsure++; continue }
       for (const model of HISTORY) {
         const { count } = await prisma[model].updateMany({ where: { accountId, userId, profileLabel: name, profileKey: null }, data: { profileKey: key } })
         keyed += count

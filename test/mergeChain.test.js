@@ -20,6 +20,7 @@ const matches = (row, where = {}) => Object.entries(where).every(([k, v]) => {
   if (v && typeof v === 'object' && !(v instanceof Date)) {
     if ('in' in v) return v.in.includes(row[k])
     if ('not' in v) return (row[k] ?? null) !== v.not
+    if ('gte' in v) return new Date(row[k]) >= new Date(v.gte)
     if ('contains' in v) return String(row[k] || '').includes(v.contains)
   }
   return (row[k] ?? null) === (v ?? null)
@@ -338,4 +339,88 @@ test('Merge back asked for while Undo merge is running takes only the profile’
   const back = await askedDuring(prisma, mergeBack, () => userMerge.undoMerge(prisma, 'u-stremio', 'default', { dataDir }))
   assert.ok(prisma.user.rows.some((u) => u.id === 'u-stremio'), 'the other person was deleted')
   assert.equal(back.removed?.id, 'u-kid', String(back))
+})
+
+// A household profile's key on a viewing (utils/profileKeys.js) goes wherever
+// the row goes. These keys are ones no listed profile has, so nothing can
+// give one back by name after it was dropped.
+const viewed = (id, userId, data) => ({ id, accountId: 'default', userId, profileLabel: 'Sam', ...data })
+const onDay = (day) => new Date(`2026-01-0${day}T12:00:00Z`)
+
+// Both people hold the same two titles: the newer row wins each time, so one
+// row of each person is deleted by the merge and made again by the undo.
+function clash(prisma, survivor, donor) {
+  const rows = [
+    viewed('s-a', survivor, { itemId: 'tt-a', watchedAt: onDay(1), profileKey: 'jellyfin:id:a1' }),
+    viewed('d-a', donor, { itemId: 'tt-a', watchedAt: onDay(2), profileKey: 'jellyfin:id:a2' }),
+    viewed('s-b', survivor, { itemId: 'tt-b', watchedAt: onDay(2), profileKey: 'jellyfin:id:b1' }),
+    viewed('d-b', donor, { itemId: 'tt-b', watchedAt: onDay(1), profileKey: 'jellyfin:id:b2' }),
+  ]
+  prisma.movieWatchHistory.rows.push(...rows.map((r) => ({ ...r })))
+  return rows.map((r) => [r.id, r.userId, r.profileKey]).sort()
+}
+const keyed = (prisma) => prisma.movieWatchHistory.rows.filter((r) => /^[sd]-/.test(r.id)).map((r) => [r.id, r.userId, r.profileKey]).sort()
+
+test('a merge of two people and its undo leave every viewing with its profile key', async () => {
+  const { prisma, dataDir } = household()
+  const before = clash(prisma, 'u-aiom', 'u-nuvio')
+  await userMerge.mergeUsers(prisma, 'u-aiom', 'u-nuvio', 'default', { dataDir })
+  assert.deepEqual(keyed(prisma).map(([id, , key]) => [id, key]), [['d-a', 'jellyfin:id:a2'], ['s-b', 'jellyfin:id:b1']])
+  await userMerge.undoMerge(prisma, 'u-aiom', 'default', { dataDir })
+  assert.deepEqual(keyed(prisma), before)
+})
+
+test('undoing a merge keys a viewing from before keys to the profile with its name', async () => {
+  const { prisma, dataDir } = household()
+  prisma.stremioProfile = table()
+  prisma.movieWatchHistory.rows.push(viewed('old', 'u-aiom', { itemId: 'tt-old', watchedAt: onDay(1), profileLabel: 'Test' }))
+  await userMerge.mergeUsers(prisma, 'u-aiom', 'u-nuvio', 'default', { dataDir })
+  await userMerge.undoMerge(prisma, 'u-aiom', 'default', { dataDir })
+  assert.equal(prisma.movieWatchHistory.rows.find((r) => r.id === 'old').profileKey, 'jellyfin:id:jftest')
+})
+
+test('a Nuvio profile’s person merged and separated again leaves every viewing with its profile key', async () => {
+  const { prisma, dataDir } = household()
+  for (const t of ['nuvioProfileRoute', 'profileMerge', 'watchStateCursor', 'watchStateEvent']) prisma[t] = table()
+  prisma.user.rows.push({ id: 'u-kids', username: 'Kids', accountId: 'default', createdAt: new Date(), providerType: 'nuvio', nuvioRefreshToken: 'enc:n', nuvioUserId: 'nuv-1', nuvioProfileId: 2 })
+  const before = clash(prisma, 'u-nuvio', 'u-kids')
+  const nuvio = require('../server/utils/nuvioProfiles')
+  await nuvio.mergeProfilePerson(prisma, { accountId: 'default', survivorId: 'u-nuvio', donorId: 'u-kids', profileName: 'Kids', dataDir })
+  await nuvio.unmergeProfilePerson(prisma, { accountId: 'default', mergeId: prisma.profileMerge.rows[0].id, dataDir })
+  assert.deepEqual(keyed(prisma), before)
+})
+
+test('a household profile made its own person and merged back keeps its key on every viewing', async () => {
+  const { prisma } = household()
+  const profiles = require('../server/utils/jellyfinProfiles')
+  const owner = prisma.user.rows.find((u) => u.id === 'u-aiom')
+  owner.jellyfinServerUrl = 'http://server.test'
+  const profile = prisma.jellyfinProfile.rows[0]
+  const key = 'jellyfin:id:jftest'
+  // Recorded under the name the profile had before, and another profile's
+  // viewing under the name it has now.
+  prisma.movieWatchHistory.rows.push(
+    viewed('renamed', 'u-aiom', { itemId: 'tt-1', watchedAt: onDay(1), profileLabel: 'Kim', profileKey: key }),
+    viewed('other', 'u-aiom', { itemId: 'tt-2', watchedAt: onDay(1), profileLabel: 'Test', profileKey: 'jellyfin:id:cc' }),
+    viewed('named', 'u-aiom', { itemId: 'tt-3', watchedAt: onDay(1), profileLabel: 'Test' }),
+  )
+  // Watch time from before it carried a name: it moves with its title.
+  prisma.watchActivity.rows.push({ id: 'w-old', accountId: 'default', userId: 'u-aiom', itemType: 'movie', itemId: 'tt-3', profileLabel: null })
+
+  const { person } = await profiles.separateProfile(prisma, { profile, owner })
+  const movie = (id) => prisma.movieWatchHistory.rows.find((r) => r.id === id)
+  assert.equal(movie('renamed').userId, person.id)
+  assert.equal(movie('other').userId, 'u-aiom')
+  const old = prisma.watchActivity.rows.find((r) => r.id === 'w-old')
+  assert.deepEqual([old.userId, old.profileLabel, old.profileKey], [person.id, 'Test', key])
+
+  // What the person watches on their own carries no profile until merged back.
+  prisma.movieWatchHistory.rows.push({ id: 'own-m', accountId: 'default', userId: person.id, itemId: 'tt-4', watchedAt: onDay(2), profileLabel: null })
+  prisma.episodeWatchHistory.rows.push({ id: 'own-e', accountId: 'default', userId: person.id, videoId: 'tt-5:1:1', watchedAt: onDay(2), profileLabel: null })
+  prisma.watchActivity.rows.push({ id: 'own-w', accountId: 'default', userId: person.id, itemId: 'tt-4', profileLabel: null })
+  await profiles.mergeProfileBack(prisma, { profile, owner })
+  for (const [name, id] of [['movieWatchHistory', 'own-m'], ['episodeWatchHistory', 'own-e'], ['watchActivity', 'own-w']]) {
+    const r = prisma[name].rows.find((x) => x.id === id)
+    assert.deepEqual([r.userId, r.profileLabel, r.profileKey], ['u-aiom', 'Test', key], name)
+  }
 })

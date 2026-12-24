@@ -90,8 +90,12 @@ async function removeViewing(prisma, accountId, userId, { itemId, videoId = null
   // whatever it is called now; a row without one names it as it was then.
   // Where those rows name more than one, the main profile only if a row is
   // its own, else the first row's profile.
-  const labels = new Set((history.length ? history : activity).map((r) => profileOf(r)))
+  const named = history.length ? history : activity
+  const labels = new Set(named.map((r) => profileOf(r)))
   const profileLabel = labels.has(null) || !labels.size ? null : [...labels][0]
+  // The name those rows carry. Nuvio knows its profiles by name alone, so it
+  // goes by this also when the rows name a household profile by its id.
+  const profileName = (profileLabel && named.find((r) => profileOf(r) === profileLabel)?.profileLabel) || null
   const jobs = []
   if (wanted.has(viewingApps.KEY)) {
     const msOf = (d) => (d ? new Date(d).getTime() : NaN)
@@ -104,7 +108,7 @@ async function removeViewing(prisma, accountId, userId, { itemId, videoId = null
     jobs.push(viewingApps.takeBack(prisma, accountId, userId, { itemId, videoId, ats, profileLabel, profileLabels, besideMain }, deps))
   }
   for (const key of marks.KEYS) {
-    if (wanted.has(key)) jobs.push(marks.takeBack(prisma, accountId, userId, key, { itemId, videoId, profileLabel }, deps))
+    if (wanted.has(key)) jobs.push(marks.takeBack(prisma, accountId, userId, key, { itemId, videoId, profileLabel, profileName }, deps))
   }
   const records = []
   for (const r of await Promise.all(jobs)) {

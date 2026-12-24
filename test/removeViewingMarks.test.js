@@ -269,6 +269,30 @@ test('Nuvio: the watched entry on the profile it was watched on goes, and comes 
   }
 })
 
+test('Nuvio: a viewing on a household profile still finds the Nuvio profile of that name', async () => {
+  // Jo has a Nuvio sign-in too, with a profile called Kid like the household
+  // profile. The viewing names the household profile by its id on the server;
+  // Nuvio knows its profiles by name only.
+  const w = world()
+  w.t.userProviderCredential.push({ id: 'c2', userId: 'jo', providerType: 'nuvio', nuvioRefreshToken: 'r-jo', nuvioUserId: 'n-jo' })
+  w.deps.createProvider({ providerType: 'nuvio' }).getProfiles = async () => [{ profile_index: 1, name: 'Dad' }, { profile_index: 2, name: 'Kid' }]
+  w.t.movieWatchHistory.find((m) => m.id === 'm3').profileKey = 'jellyfin:id:kid1'
+  w.played.set('jf:tt0133093|id:kid1', { played: true, playedAt: Date.parse('2026-12-13T21:30:00Z'), playCount: 1 })
+  const r = await removeViewing(w.prisma, 'a', 'jo', viewing({ apps: ['nuvio', 'aiostreams'] }), w.deps)
+  assert.deepEqual(r.apps.map((a) => [a.key, a.outcome]), [['nuvio', 'unwatched'], ['aiostreams', 'unwatched']])
+  assert.deepEqual(w.nuvioCalls, [{ delete: 2, keys: [{ content_id: 'tt0133093' }] }], 'the profile called Kid, not the main one')
+  assert.equal(w.nuvioWatched[1].length, 1, 'the main profile’s entry stays')
+  assert.deepEqual(w.jfCalls, [{ setPlayed: false, itemId: 'jf:tt0133093', profile: 'id:kid1' }], 'the household profile is still found by its id')
+  await restoreViewing(w.prisma, JSON.parse(w.t.trash[0].payload), 'a', w.deps)
+  assert.equal(w.nuvioWatched[2][0].watched_at, '2026-12-13T21:30:00.000Z')
+  // No Nuvio profile of that name: their own, as for any name Nuvio doesn't have.
+  const none = world()
+  none.t.userProviderCredential.push({ id: 'c2', userId: 'jo', providerType: 'nuvio', nuvioRefreshToken: 'r-jo', nuvioUserId: 'n-jo' })
+  none.t.movieWatchHistory.find((m) => m.id === 'm3').profileKey = 'jellyfin:id:kid1'
+  await removeViewing(none.prisma, 'a', 'jo', viewing({ apps: ['nuvio'] }), none.deps)
+  assert.deepEqual(none.nuvioCalls.map((c) => c.delete), [1])
+})
+
 test('Nuvio: a restore it refuses is sent again, dated now; an entry under a bare tmdb id is left', async () => {
   const w = world()
   await removeViewing(w.prisma, 'a', 'ana', viewing({ apps: ['nuvio'] }), w.deps)

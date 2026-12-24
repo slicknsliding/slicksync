@@ -201,7 +201,9 @@ test('records: rows are kept without their key, and get it back', () => {
   assert.deepEqual(keys.forRecord(null, kept), [])
 })
 
-function store(tables, profiles = null) {
+// `others`: sign-ins and Stremio profiles beside the household -
+// { users, credentials, stremioProfiles }, each a list of rows.
+function store(tables, profiles = null, others = {}) {
   const t = { movieWatchHistory: [], episodeWatchHistory: [], watchActivity: [], watchSession: [], trash: [], ...tables }
   const match = (row, where) => Object.entries(where).every(([k, v]) => {
     if (v && typeof v === 'object' && !(v instanceof Date)) {
@@ -218,7 +220,12 @@ function store(tables, profiles = null) {
     updateMany: async ({ where, data }) => { const rows = t[name].filter((r) => match(r, where)); for (const r of rows) Object.assign(r, data); return { count: rows.length } },
   })
   const prisma = {
-    user: { findFirst: async ({ where }) => (where.accountId === 'a' ? { id: where.id, username: 'Gary' } : null) },
+    user: {
+      findFirst: async ({ where }) => (where.accountId === 'a' ? { id: where.id, username: 'Gary' } : null),
+      findMany: async ({ where }) => (others.users || []).filter((r) => match(r, where)),
+    },
+    userProviderCredential: { findMany: async ({ where }) => (others.credentials || []).filter((r) => match(r, where)) },
+    stremioProfile: { findMany: async ({ where }) => (others.stremioProfiles || []).filter((r) => match(r, where)) },
     movieWatchHistory: model('movieWatchHistory'), episodeWatchHistory: model('episodeWatchHistory'),
     watchActivity: model('watchActivity'), watchSession: model('watchSession'),
     trashItem: { create: async ({ data }) => { const r = { id: 'tr1', ...data }; t.trash.push(r); return r } },
@@ -334,6 +341,35 @@ test('older viewings: a source, a Nuvio profile and a name no profile has are le
   }, [profile({ jellyfinUserId: 'aa' }), profile({ jellyfinUserId: 'ii', name: 'Imported' })])
   assert.deepEqual(await keys.keyHistory(prisma), { keyed: 1, unsure: 0 })
   assert.deepEqual(t.movieWatchHistory.map((r) => r.profileKey), [null, null, null, null, 'jellyfin:id:aa'], 'not even for a profile called Imported')
+})
+
+test('older viewings: a name alone is not enough for someone on Nuvio as well, or for a name a Stremio profile has', async () => {
+  // Nuvio names every viewing after the Nuvio profile it was watched on, and
+  // a Stremio profile read beside its person names its own: a row called Kids
+  // can be theirs, and SlickSync doesn't keep Nuvio's names to check.
+  const rows = () => ({ movieWatchHistory: [seen('m1', 'owner', 'Kids'), seen('m2', 'owner', 'Sam'), seen('m3', 'owner2', 'Kids')], watchActivity: [seen('w1', 'owner', 'Kids')] })
+  const household = [profile({ jellyfinUserId: 'kk', name: 'Kids' }), profile({ jellyfinUserId: 'aa' }), profile({ ownerUserId: 'owner2', jellyfinUserId: 'k2', name: 'Kids' })]
+  const keyOf = (t) => Object.fromEntries([...t.movieWatchHistory, ...t.watchActivity].map((r) => [r.id, r.profileKey]))
+
+  // Their own sign-in is Nuvio, or a merge gave them one: none of theirs is keyed by name.
+  for (const others of [{ users: [{ id: 'owner', providerType: 'nuvio' }, { id: 'owner2', providerType: 'jellyfin' }] }, { credentials: [{ userId: 'owner', providerType: 'nuvio' }, { userId: 'owner2', providerType: 'stremio' }] }]) {
+    const { t, prisma } = store(rows(), household, others)
+    assert.deepEqual(await keys.keyHistory(prisma), { keyed: 1, unsure: 2 })
+    assert.deepEqual(keyOf(t), { m1: null, m2: null, m3: 'jellyfin:id:k2', w1: null }, 'someone else in the household is keyed as before')
+    // After a Trash restore or an undone merge, the same.
+    assert.deepEqual(await keys.keyHistory(prisma, { userIds: ['owner'] }), { keyed: 0, unsure: 2 })
+    assert.equal(t.movieWatchHistory[0].profileKey, null)
+  }
+
+  // A Stremio profile of the account is called Kids: that name is left, the rest are keyed.
+  const stremio = store(rows(), household, { stremioProfiles: [{ accountId: 'a', name: 'Kids', slot: 2 }, { accountId: 'elsewhere', name: 'Sam', slot: 2 }] })
+  assert.deepEqual(await keys.keyHistory(stremio.prisma), { keyed: 1, unsure: 2 })
+  assert.deepEqual(keyOf(stremio.t), { m1: null, m2: 'jellyfin:id:aa', m3: null, w1: null })
+
+  // A Stremio profile without a name is labelled by its number.
+  const numbered = store({ movieWatchHistory: [seen('m1', 'owner', 'Profile 3')] }, [profile({ jellyfinUserId: 'p3', name: 'Profile 3' })], { stremioProfiles: [{ accountId: 'a', name: null, slot: 3 }] })
+  assert.deepEqual(await keys.keyHistory(numbered.prisma), { keyed: 0, unsure: 1 })
+  assert.equal(numbered.t.movieWatchHistory[0].profileKey, null)
 })
 
 test('older viewings: asked for some people, only theirs are touched; with no household table, nothing is', async () => {
