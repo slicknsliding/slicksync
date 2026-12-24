@@ -23,6 +23,10 @@
 // started one second in, so the show stays in Continue Watching as it does on
 // Stremio (adapters.js startNext).
 //
+// Specials (season 0) are not among the episodes a place sends. One that was
+// started on a place and finished on another since is finished there as well
+// (finishedElsewhere), so it doesn't stay partway where it was started.
+//
 // A title a place doesn't have is listed with what moved ("Couldn’t find it
 // on ..."), except on a real Jellyfin, which only ever holds its own library.
 // One a place fails to take is tried again by the next passes for as long as
@@ -31,8 +35,8 @@
 // up, with an answer that wasn't an outage, for a title the place doesn't
 // hold. A failing title never holds the clock.
 
-const { plan, epKey, furthest } = require('./plan')
-const { ADAPTERS, OUTAGE } = require('./adapters')
+const { plan, epKey, furthest, describe: textOf } = require('./plan')
+const { ADAPTERS, OUTAGE, specialStops, specialDoneAt } = require('./adapters')
 const locks = require('./locks')
 
 const PASS_MS = 4 * 60 * 1000
@@ -234,18 +238,28 @@ const epCount = (t) => t?.episodes?.size || 0
 /** Senders merged: every title at its furthest, remembering who had it. */
 function merge(reads) {
   const out = new Map()
+  // A stopping point for a special that another sender has finished since is
+  // behind, as one for a finished episode of a season is: not one to send on.
+  // (`read`: the sender's whole read, where its finished specials are.)
+  const resumeOf = (t, state) => {
+    const r = t.resume
+    const special = r && t.type === 'series' && r.season != null && r.season <= 0
+    const behind = special && reads.some((o) => o.state !== state && (specialDoneAt(o.read || {}, t.id, r.season, r.episode) ?? -1) >= (r.at || 0))
+    return r && !behind ? { ...r } : null
+  }
   for (const { label, state } of reads) {
     for (const [key, t] of state) {
       if (!t.id) continue
       let m = out.get(key)
+      const resume = resumeOf(t, state)
       if (!m) {
-        m = { ...t, episodes: new Map(t.episodes), resume: t.resume ? { ...t.resume } : null, from: label }
+        m = { ...t, episodes: new Map(t.episodes), resume, from: label }
         out.set(key, m)
         continue
       }
       if (t.watchedAt != null && (m.watchedAt == null || (t.watchedAt || 0) > (m.watchedAt || 0))) m.watchedAt = t.watchedAt
       for (const [k, at] of t.episodes) if (!m.episodes.has(k) || (at || 0) > (m.episodes.get(k) || 0)) m.episodes.set(k, at)
-      if (t.resume && (!m.resume || (t.resume.at || 0) > (m.resume.at || 0))) m.resume = { ...t.resume }
+      if (resume && (!m.resume || (resume.at || 0) > (m.resume.at || 0))) m.resume = resume
       if ((t.lastActivity || 0) > (m.lastActivity || 0)) { m.lastActivity = t.lastActivity; m.from = label }
       m.name = m.name || t.name
       m.poster = m.poster || t.poster
@@ -281,6 +295,40 @@ function leftBehind(target, label, merged, moves) {
 }
 
 const placeLabel = (p) => `${p.name}${p.profile && p.profile !== p.name ? ` · ${p.profile}` : ''}`
+
+// A special is not among the episodes a place sends (adapters.js), so one
+// started here and finished on another place would stay partway here, and in
+// Continue Watching. It is finished here too, as an episode of a season is,
+// which takes its stopping point off: only where they are partway into it,
+// only one finished elsewhere since they stopped and since this pass looks
+// back, and never one this place had finished before (they went back to it).
+// One item a title, with `special`: the episodes ('s:e') and who had them.
+function finishedElsewhere(target, from, since) {
+  const out = new Map()
+  for (const stop of specialStops(target.read)) {
+    if (specialDoneAt(target.read, stop.id, stop.season, stop.episode) != null) continue
+    let done = null
+    for (const r of from) {
+      const at = specialDoneAt(r.read, stop.id, stop.season, stop.episode)
+      if (at != null && at >= since && at >= stop.at && (!done || at > done.at)) done = { at, from: placeLabel(r.place) }
+    }
+    if (!done) continue
+    // Named by whoever has a name for it: Stremio's own item has one even
+    // when nothing else of the show is read from it.
+    const name = stop.name || from.map((r) => r.read.state.get(stop.key)?.name || r.read.raw?.get(stop.id)?.name).find(Boolean) || null
+    const item = out.get(stop.key) || { key: stop.key, id: stop.id, type: 'series', name, changes: { addEpisodes: [] }, special: { eps: [], from: done.from } }
+    if (item.special.eps.includes(epKey(stop.season, stop.episode))) continue
+    item.special.eps.push(epKey(stop.season, stop.episode))
+    item.changes.addEpisodes.push({ season: stop.season, episode: stop.episode, at: done.at })
+    out.set(stop.key, item)
+  }
+  for (const item of out.values()) {
+    item.changes.addEpisodes.sort((a, b) => a.season - b.season || a.episode - b.episode)
+    // Worded as an episode of a season is: "S0 E1 finished".
+    item.from = textOf({ type: 'series', episodes: new Map(item.special.eps.map((k) => [k, 0])), resume: null })
+  }
+  return [...out.values()]
+}
 
 const isImdb = (id) => /^tt\d+$/.test(String(id))
 const idKind = (id) => (isImdb(id) ? 'tt' : String(id).split(':')[0])
@@ -343,7 +391,7 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
     if (!target) continue
     const from = [...reads.values()].filter((r) => r.place.mode === 'both' && r.place.side !== p.side)
     // Nobody sends to it: nothing to plan, but a line about it can still go (below).
-    const merged = merge(from.map((r) => ({ label: placeLabel(r.place), state: r.read.state })))
+    const merged = merge(from.map((r) => ({ label: placeLabel(r.place), state: r.read.state, read: r.read })))
     const result = plan(merged, target.read.state, { watched: true, resume: true, sinceMs: since })
     const items = result.items.filter((i) => i.outcome === 'copy')
     const copied = new Set(items.map((i) => i.key))
@@ -355,6 +403,13 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
       const there = target.read.state.get(e.key)
       const sure = e.ep ? !!there?.episodes?.has(e.ep) : there?.watchedAt != null
       if ((sure || !items.some((i) => i.key === e.key)) && arrived(target, e)) reached.push({ key: e.key, ep: e.ep, label: placeLabel(p) })
+    }
+    // With whatever else the title brings here in this pass, as one write.
+    for (const s of finishedElsewhere(target, from, since)) {
+      const at = items.findIndex((i) => i.key === s.key)
+      if (at < 0) items.push(s)
+      else if (items[at].quiet) items[at] = { ...s, changes: { ...items[at].changes, ...s.changes } }
+      else items[at].changes.addEpisodes = [...s.changes.addEpisodes, ...(items[at].changes.addEpisodes || [])]
     }
     if (!from.length || !items.length) continue
     // A copy into this sign-in is running: this place waits for the next pass.
@@ -370,6 +425,20 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
       const unlisted = new Set((w.unlisted || []).map((u) => `${u.key} ${u.ep}`))
       for (const i of items) {
         if (i.quiet) continue
+        if (i.special) {
+          // A special finished elsewhere (finishedElsewhere): listed once it
+          // is finished here. One that didn't arrive says nothing, like any
+          // special: it is tried again while a pass looks back to it.
+          const landed = !failed.has(i.key) && !missed.has(i.key) && !skipped.has(i.key) && i.special.eps.some((k) => !unlisted.has(`${i.key} ${k}`))
+          if (landed) {
+            // A row of its own, shared by the places that took the same ones.
+            const row = `${i.key} ${i.from.text}`
+            const m = moved.get(row) || { title: nameOf(i), what: i.from.text, from: i.special.from, to: new Set() }
+            m.to.add(label)
+            moved.set(row, m)
+          }
+          continue
+        }
         // The episode the item's own text names (from.text), so a miss finds its row.
         const ep = furthest(merged.get(i.key))?.key || ''
         // What the item itself brings can be an older episode, finished only now:

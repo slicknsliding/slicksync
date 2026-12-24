@@ -147,11 +147,33 @@ function touch(t, at) {
 // A special is not among what Stremio's and Nuvio's read() keep of a show,
 // so the plan can't tell that one is finished on the place it writes to.
 // Each of those readers notes the specials its place has finished
-// (`specials`: title id -> Set of 's:e'), and a stopping point from elsewhere
-// never goes onto one of those: started in one app and finished in another,
-// it would come back partway.
-const noteSpecial = (specials, id, s, e) => { if (!specials.has(id)) specials.set(id, new Set()); specials.get(id).add(epKey(s, e)) }
-const finishedSpecial = (read, item, r) => item.type === 'series' && r?.season != null && r.season <= 0 && !!read.specials?.get(item.id)?.has(epKey(r.season, r.episode))
+// (`specials`: title id -> Map of 's:e' -> when), and a stopping point from
+// elsewhere never goes onto one of those: started in one app and finished in
+// another, it would come back partway.
+const noteSpecial = (specials, id, s, e, at) => {
+  if (!specials.has(id)) specials.set(id, new Map())
+  const of = specials.get(id)
+  of.set(epKey(s, e), Math.max(of.get(epKey(s, e)) || 0, at || 0))
+}
+/** When this place had a special finished (0: no date), or null when it hasn't. */
+const specialDoneAt = (read, id, season, episode) => read.specials?.get(id)?.get(epKey(season, episode)) ?? null
+const finishedSpecial = (read, item, r) => item.type === 'series' && r?.season != null && r.season <= 0 && specialDoneAt(read, item.id, r.season, r.episode) != null
+/**
+ * The specials someone is partway into on a place, for Keep in step, which
+ * finishes one there once another place has it finished (keepInStep.js):
+ * [{ key, id, name, season, episode, at }]. Stremio and Nuvio hold them in
+ * `state`; a Jellyfin-type read, which keeps specials out of it, in `started`.
+ */
+function specialStops(read) {
+  const out = []
+  for (const [key, t] of read.state || []) {
+    if (!t.id || t.type !== 'series') continue
+    for (const r of [...(read.started?.get(key) || []), ...(t.stops || (t.resume ? [t.resume] : []))]) {
+      if (Number.isInteger(r.season) && Number.isInteger(r.episode) && r.season <= 0) out.push({ key, id: t.id, name: t.name || null, season: r.season, episode: r.episode, at: r.at || 0 })
+    }
+  }
+  return out
+}
 // What a writer goes by: the title's changes, without such a stopping point.
 const changesOf = (read, item) => (finishedSpecial(read, item, item.changes.resume) ? { ...item.changes, resume: null } : item.changes)
 // A stopping point and nothing else: left on a finished special, nothing is written.
@@ -223,7 +245,7 @@ const stremio = {
         const e = Number(parts[parts.length - 1])
         if (!Number.isInteger(s) || !Number.isInteger(e)) continue
         if (s > 0) t.episodes.set(epKey(s, e), at)
-        else noteSpecial(specials, t.id, s, e)
+        else noteSpecial(specials, t.id, s, e, at)
       }
     })
     for (const [id, t] of state) if (t.type === 'series' && !t.episodes.size && !t.resume && !t.inLibrary) state.delete(id)
@@ -442,7 +464,7 @@ const nuvio = {
       const t = get(id, isEp ? 'series' : nuvioType(w.content_type), w.title)
       if (!isEp) t.watchedAt = at
       else if (Number(w.season) > 0) t.episodes.set(epKey(Number(w.season), Number(w.episode)), at)
-      else if (Number.isInteger(Number(w.season)) && Number.isInteger(Number(w.episode))) noteSpecial(specials, id, Number(w.season), Number(w.episode))
+      else if (Number.isInteger(Number(w.season)) && Number.isInteger(Number(w.episode))) noteSpecial(specials, id, Number(w.season), Number(w.episode), at)
       touch(t, at)
     }
     for (const p of ws.progress) {
@@ -669,6 +691,11 @@ const jellyfin = {
     const state = new Map()
     // Each item's resume position before a copy, for its undo.
     const positions = new Map(rows.filter((r) => r.itemId).map((r) => [r.itemId, r.played ? 0 : (r.positionMs || 0)]))
+    // A special stays out of `state`. What the server has of one is noted
+    // beside it: finished (`specials`, as on Stremio and Nuvio) or partway
+    // (`started`: title key -> [{ season, episode, at }], see specialStops).
+    const specials = new Map()
+    const started = new Map()
     for (let r of rows) {
       const isEp = r.type === 'episode'
       const name = isEp ? r.seriesName : r.name
@@ -687,13 +714,18 @@ const jellyfin = {
       touch(t, r.playedAt || 0)
       const inProgress = !r.played && r.positionMs > 0
       if (isEp) {
-        if (r.season == null || r.episode == null || r.season <= 0) continue
+        if (r.season == null || r.episode == null) continue
+        if (r.season <= 0) {
+          if (r.id && r.played) noteSpecial(specials, r.id, r.season, r.episode, r.playedAt || 0)
+          else if (r.id && inProgress) started.set(key, [...(started.get(key) || []), { season: r.season, episode: r.episode, at: r.playedAt || 0 }])
+          continue
+        }
         if (r.played) t.episodes.set(epKey(r.season, r.episode), r.playedAt || 0)
         else if (inProgress && (!t.resume || (r.playedAt || 0) > (t.resume.at || 0))) t.resume = { season: r.season, episode: r.episode, position: r.positionMs, duration: r.durationMs, at: r.playedAt || 0 }
       } else if (r.played) t.watchedAt = r.playedAt || 0
       else if (inProgress) t.resume = { position: r.positionMs, duration: r.durationMs, at: r.playedAt || 0 }
     }
-    return { state, profile: profile || null, positions }
+    return { state, profile: profile || null, positions, specials, started }
   },
 
   /**
@@ -855,4 +887,4 @@ const jellyfin = {
 
 const ADAPTERS = { stremio, nuvio, jellyfin }
 
-module.exports = { ADAPTERS, showVideos, nuvioId, markPlayedOn, OUTAGE, forgetForTests: () => videoCache.clear() }
+module.exports = { ADAPTERS, showVideos, nuvioId, markPlayedOn, OUTAGE, specialStops, specialDoneAt, forgetForTests: () => videoCache.clear() }
