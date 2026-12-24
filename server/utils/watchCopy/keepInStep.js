@@ -422,6 +422,7 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
       const failed = new Map((w.failed || []).map((f) => [f.key, f]))
       const missed = new Map((w.missed || []).map((m) => [m.key, m]))
       const skipped = new Set(w.skipped)
+      const unstopped = new Set(w.unstopped)
       const unlisted = new Set((w.unlisted || []).map((u) => `${u.key} ${u.ep}`))
       for (const i of items) {
         if (i.quiet) continue
@@ -499,9 +500,15 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
           if (lastTry && !f.quiet && !behind()) note(f.stage === 'find' && !out && !holds ? 'missing' : 'refused')
           continue
         }
-        const m = moved.get(i.key) || { title: nameOf(i), what: i.from.text, from: merged.get(i.key)?.from || '', to: new Set() }
+        // Only the whole-show mark went there, without the stopping point the
+        // item's text names: said as that, on one row for all such places,
+        // apart from the row of those that took the stopping point.
+        const markOnly = i.type === 'series' && i.changes.markWatched && (!i.changes.resume || unstopped.has(i.key))
+        const what = markOnly ? textOf({ type: 'series', watchedAt: 0 }).text : i.from.text
+        const row = markOnly ? `${i.key} ${what}` : i.key
+        const m = moved.get(row) || { title: nameOf(i), what, from: merged.get(i.key)?.from || '', to: new Set() }
         m.to.add(label)
-        moved.set(i.key, m)
+        moved.set(row, m)
         // What the item brought: a line about a later episode stays.
         if (got(own)) reached.push({ key: i.key, ep: own, label })
         episodesReached()

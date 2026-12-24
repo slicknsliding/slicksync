@@ -1944,6 +1944,128 @@ test('Keep in step into Stremio: a whole-show mark does not keep taking away a r
   assert.equal(w.moves.length, 1)
 })
 
+// Stopped in S1 E2 in Nuvio (which keeps that beside the mark).
+const stoppedIn = (id, at) => ({ ...stopped(2, 10, at), content_id: id, progress_key: `${id}_s1e2` })
+
+test('Keep in step into Stremio: a stopping point from before the whole-show mark does not come back after it', async () => {
+  for (const id of ['tt5', 'kitsu:9']) {
+    // The stop in one pass, the mark in the next.
+    const tom = []
+    const w = world({ Tom: tom })
+    w.deps.fetch = noNetwork
+    w.nuvioData.progress.push(stoppedIn(id, AT))
+    await w.pass()
+    assert.equal(tom[0].state.timeOffset, 10 * MIN, id)
+    w.nuvioData.watched.push(wholeShow(id, 'Anime', NOW + 3 * MIN))
+    await w.pass()
+    const marked = JSON.stringify(tom)
+    for (let i = 0; i < 7; i++) {
+      assert.deepEqual([tom[0].state.timeOffset, tom[0].state.flaggedWatched], [0, 1], `${id}: pass ${i + 2}`)
+      await w.pass()
+    }
+    assert.equal(JSON.stringify(tom), marked, `${id}: written once`)
+    // Each row says what went there.
+    assert.deepEqual(rows(await w.list()), [['Marked watched', ['Stremio · Tom'], undefined], ['S1 E2 · 30 min left', ['Stremio · Tom'], undefined]], id)
+
+    // Both in one pass, on a show Stremio doesn't have and on one it holds partway.
+    for (const lib of [[], [held(id, { video_id: `${id}:1:1`, timeOffset: 4 * MIN, duration: 40 * MIN })]]) {
+      const o = world({ Tom: lib })
+      o.deps.fetch = noNetwork
+      o.nuvioData.progress.push(stoppedIn(id, AT - MIN))
+      o.nuvioData.watched.push(wholeShow(id, 'Anime'))
+      for (let i = 0; i < 6; i++) {
+        await o.pass()
+        assert.deepEqual([lib[0].state.timeOffset, lib[0].state.flaggedWatched], [0, 1], `${id}: pass ${i + 1}`)
+      }
+      assert.deepEqual(rows(await o.list()), [['Marked watched', ['Stremio · Tom'], undefined]], id)
+    }
+  }
+})
+
+test('Keep in step into Stremio: a stopping point from the same moment as the whole-show mark stays off, and a film is still listed as watched', async () => {
+  const tom = []
+  const w = world({ Tom: tom })
+  w.deps.fetch = noNetwork
+  w.nuvioData.watched.push(wholeShow('kitsu:9', 'Anime'), film('tt1', 'Film'))
+  w.nuvioData.progress.push(stoppedIn('kitsu:9', AT))
+  await w.pass()
+  assert.equal(tom.find((i) => i._id === 'kitsu:9').state.timeOffset, 0)
+  assert.deepEqual((await w.list()).map((m) => [m.title, m.what]).sort(), [['Anime', 'Marked watched'], ['Film', 'Watched']])
+})
+
+test('a stopping point from before a whole-show mark still goes to a place that keeps it, on a row of its own', async () => {
+  const tom = []
+  const sam = server('aiostreams', { tt5: [1, 2] })
+  const w = world({ Tom: tom, Sam: sam })
+  w.deps.fetch = noNetwork
+  w.nuvioData.progress.push(stoppedIn('tt5', AT - MIN))
+  w.nuvioData.watched.push(wholeShow('tt5', 'T-Rex'))
+  for (let i = 0; i < 4; i++) await w.pass()
+  assert.equal(tom[0].state.timeOffset, 0)
+  assert.deepEqual(sam.calls, ['tt5/2'])
+  assert.deepEqual(rows(await w.list()).sort(), [['Marked watched', ['Stremio · Tom'], undefined], ['S1 E2 · 30 min left', ['AIOStreams · Sam'], undefined]])
+  // Nuvio holds the two side by side: both go there at once, as they are.
+  const item = { key: 'tt5', id: 'tt5', type: 'series', name: 'T-Rex', changes: { markWatched: { at: AT }, resume: { season: 1, episode: 2, position: 10 * MIN, duration: 40 * MIN, at: AT - MIN } } }
+  const pushed = []
+  const nuvio = { pushWatchedItems: async (_p, l) => { pushed.push(...l) }, pushWatchProgress: async (_p, l) => { pushed.push(...l) }, getWatchState: async () => ({ progress: pushed }) }
+  await ADAPTERS.nuvio.write(nuvio, { profileId: 1, state: new Map() }, [item], { now: NOW })
+  assert.deepEqual(pushed.map((p) => p.progress_key || 'mark'), ['mark', 'tt5_s1e2'])
+})
+
+test('places that only got the whole-show mark share one row, the one holding the older stopping point too', async () => {
+  // Kim stopped before Ann marked the show, Tom doesn't have it. Chris's own Nuvio is left out.
+  for (const order of [['Kim', 'Tom'], ['Tom', 'Kim']]) {
+    const tom = []
+    const kim = [held('tt5', { video_id: 'tt5:1:2', timeOffset: 10 * MIN, duration: 40 * MIN, lastWatched: new Date(AT - MIN).toISOString() }, { name: 'T-Rex' })]
+    const w = world({ Tom: tom, Kim: kim, Ann: [] })
+    Object.assign(await w.prisma.user.findFirst({ where: { id: 'Ann' } }), { providerType: 'nuvio', nuvioRefreshToken: 'r', nuvioUserId: 'a', nuvioProfileId: 1 })
+    const ann = { watched: [wholeShow('tt5', 'T-Rex')], progress: [], library: [] }
+    const { createProvider } = w.deps
+    w.deps.createProvider = (row) => (row.id !== 'Ann' ? createProvider(row) : { ...createProvider(row), getWatchState: async () => ann, pushWatchProgress: async (_p, l) => { ann.progress.push(...l) } })
+    w.setting.members = JSON.stringify([{ side: 'nuvio:1', mode: 'off' }, ...order.map((n) => ({ side: `${n}|stremio`, mode: 'both' })), { side: 'Ann|nuvio:1', mode: 'both' }])
+    w.deps.fetch = noNetwork
+    for (let i = 0; i < 4; i++) await w.pass()
+    assert.deepEqual([tom[0].state.timeOffset, kim[0].state.timeOffset, ann.progress.length], [0, 0, 1])
+    // Ann's Nuvio took the stopping point: said on a row of its own.
+    assert.deepEqual(rows(await w.list()).sort(), [['Marked watched', order.map((n) => `Stremio · ${n}`), undefined], ['S1 E2 · 30 min left', ['Nuvio · Ann'], undefined]], order.join())
+  }
+})
+
+test('a place that takes a stopping point from before the whole-show mark is not listed with those that only got the mark', async () => {
+  const tom = [held('tt5', { video_id: 'tt5:1:2', timeOffset: 10 * MIN, duration: 40 * MIN, lastWatched: new Date(AT - MIN).toISOString() }, { name: 'T-Rex' })]
+  const kim = []
+  const w = world({ Tom: tom, Kim: kim })
+  w.deps.fetch = noNetwork
+  w.nuvioData.watched.push(wholeShow('tt5', 'T-Rex'))
+  for (let i = 0; i < 4; i++) await w.pass()
+  assert.deepEqual([tom[0].state.timeOffset, kim[0].state.timeOffset, w.nuvioData.progress.length], [0, 0, 1])
+  assert.deepEqual(rows(await w.list()).sort(), [['Marked watched', ['Stremio · Tom', 'Stremio · Kim'], undefined], ['S1 E2 · 30 min left', ['Nuvio · Chris'], undefined]])
+})
+
+test('Keep in step into Stremio: going back to a show after its whole-show mark keeps their place', async () => {
+  for (const mode of ['receive', 'both']) {
+    // Stopped in another episode, or finished one with the next one up. Stremio takes flaggedWatched off for either.
+    for (const [what, state] of [['stopped', { timeOffset: 8 * MIN, timesWatched: 1 }], ['next one up', { timeOffset: 1, timesWatched: 2 }]]) {
+      const tom = []
+      const w = world({ Tom: tom })
+      w.setting.members = JSON.stringify([{ side: 'Tom|stremio', mode }])
+      w.deps.fetch = noNetwork
+      w.nuvioData.watched.push(wholeShow('kitsu:9', 'Anime'))
+      await w.pass()
+      const at = new Date(NOW + 2 * MIN).toISOString()
+      tom[0] = { ...tom[0], _mtime: at, state: { ...tom[0].state, video_id: 'kitsu:9:2', duration: 24 * MIN, flaggedWatched: 0, lastWatched: at, ...state } }
+      const theirs = JSON.stringify(tom)
+      for (let i = 0; i < 6; i++) {
+        await w.pass()
+        assert.equal(JSON.stringify(tom), theirs, `${mode}, ${what}: pass ${i + 2}`)
+      }
+      // A stop in Stremio goes on to Nuvio when Stremio sends; the mark is not listed again.
+      const sent = mode === 'both' && what === 'stopped'
+      assert.deepEqual(rows(await w.list()), [...(sent ? [['S1 E2 · 16 min left', ['Nuvio · Chris'], undefined]] : []), ['Marked watched', ['Stremio · Tom'], undefined]], `${mode}, ${what}`)
+    }
+  }
+})
+
 test('Keep in step from Stremio: a show with an episode finished there is not sent on as a whole show marked watched', async () => {
   // Stremio counts a show as watched once any one episode of it is finished.
   const at = new Date(AT).toISOString()
@@ -2095,6 +2217,32 @@ test('Keep in step into Stremio: a special finished there is not put back to whe
   await w.pass()
   assert.deepEqual([tom[0].state.video_id, tom[0].state.timeOffset], ['tt5:0:2', 12 * MIN])
   assert.deepEqual(bits.readWatched(tom[0].state.watched, bits.orderVideos(SPECIAL_LIST)), new Set(['tt5:0:1']), 'what was finished there stays finished')
+})
+
+test('Keep in step into Stremio: with a special finished there, a whole-show mark is listed as the mark', async () => {
+  // Finished there, the next special up: the mark goes, the stopping point in the finished one does not.
+  const tom = [tomFinished('tt5:0:1')]
+  Object.assign(tom[0].state, { flaggedWatched: 0, video_id: 'tt5:0:2', timeOffset: 1, lastWatched: new Date(AT - 20 * MIN).toISOString() })
+  const w = world({ Tom: tom })
+  w.deps.fetch = specialList
+  w.nuvioData.watched.push(wholeShow('tt5', 'T-Rex'))
+  w.nuvioData.progress.push(special(10, AT + MIN))
+  await w.pass()
+  assert.equal(tom[0].state.timeOffset, 0)
+  assert.deepEqual(rows(await w.list()), [['Marked watched', ['Stremio · Tom'], undefined]])
+})
+
+test('Keep in step into Nuvio: with a special finished there, a whole-show mark goes and says its stopping point did not', async () => {
+  const pushed = []
+  const nuvio = { pushWatchedItems: async (_p, l) => { pushed.push(...l) }, pushWatchProgress: async (_p, l) => { pushed.push(...l) }, getWatchState: async () => ({ progress: pushed }) }
+  const read = { profileId: 1, state: new Map(), specials: new Map([['tt5', new Map([['0:1', AT]])]]) }
+  const item = (episode) => ({ key: 'tt5', id: 'tt5', type: 'series', name: 'T-Rex', changes: { markWatched: { at: AT }, resume: { season: 0, episode, position: 10 * MIN, duration: 40 * MIN, at: AT + MIN } } })
+  const w = await ADAPTERS.nuvio.write(nuvio, read, [item(1)], { now: NOW })
+  assert.deepEqual([pushed.map((p) => p.progress_key || 'mark'), w.unstopped, w.skipped], [['mark'], ['tt5'], []])
+  // Another special, not finished there: both go.
+  pushed.length = 0
+  const both = await ADAPTERS.nuvio.write(nuvio, read, [item(2)], { now: NOW })
+  assert.deepEqual([pushed.map((p) => p.progress_key || 'mark'), both.unstopped], [['mark', 'tt5_s0e2'], []])
 })
 
 test('Keep in step into Stremio: a special not finished there still follows, and so does a show with no episode list', async () => {
