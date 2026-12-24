@@ -837,6 +837,9 @@ async function toStremio(id, changes, fetch, raw = new Map()) {
   const r = await ADAPTERS.stremio.write({ addLibraryItem: async (c) => { puts.push(...c) } }, { raw }, [show(id, changes)], { fetch, now: NOW })
   return { ...r, puts }
 }
+const noNetwork = async () => { throw new Error('nothing here asks for an episode list') }
+/** A show Stremio holds, in their library and never started unless `state` or `extra` say otherwise. */
+const held = (id, state = {}, extra = {}) => ({ _id: id, type: 'series', name: 'News 24', removed: false, temp: false, _mtime: new Date(ON - 600 * MIN).toISOString(), state: { lastWatched: new Date(ON - 600 * MIN).toISOString(), timeWatched: 0, timeOffset: 0, overallTimeWatched: 0, timesWatched: 0, flaggedWatched: 0, duration: 0, video_id: null, watched: null, noNotif: false, ...state }, ...extra })
 
 test('Stremio has no episode list: a miss, unless a resume point reached it', async () => {
   const cases = [['kitsu:1', null], ['tt404', async () => ({ ok: false, status: 404 })], ['tt200', async () => ({ ok: true, json: async () => ({}) })]]
@@ -1792,4 +1795,79 @@ test('findItem: strict tells "not there" from "could not say"; without it both a
   await assert.rejects(ask([[503], [404]], strict), (e) => e.status === 503)
   await assert.rejects(ask([[404], [500]], strict), (e) => e.status === 500)
   assert.equal(await ask([[503], [200, { Id: 'AB-1' }]], strict), 'ab1', 'the other layout has it')
+})
+
+// ------------------------------------------ a whole show marked watched
+
+// Nuvio marks a show watched as a whole, with no episodes; for a live channel
+// that is all there is.
+const wholeShow = (id, title = 'News 24', at = AT) => ({ content_id: id, content_type: id.startsWith('tvchan:') ? 'tv' : 'series', title, season: null, episode: null, watched_at: at })
+
+test('Keep in step into Stremio: a show marked watched as a whole is written once and listed once', async () => {
+  const cases = [
+    ['a live channel, new to Stremio', 'tvchan:abc', []],
+    ['a show, new to Stremio', 'tt5', []],
+    ['in their library, never opened', 'tt5', [held('tt5')]],
+    ['opened there before, not in their library', 'kitsu:9', [held('kitsu:9', { video_id: 'kitsu:9:3', timeOffset: 5 * MIN, duration: 24 * MIN }, { removed: true, temp: true })]],
+    ['in their library, an episode finished there before', 'kitsu:9', [held('kitsu:9', { video_id: 'kitsu:9:4', timeOffset: 1, timesWatched: 1 })]],
+  ]
+  for (const [what, id, tom] of cases) {
+    const w = world({ Tom: tom })
+    w.deps.fetch = noNetwork
+    w.nuvioData.watched.push(wholeShow(id))
+    await w.pass()
+    assert.deepEqual(tom.map((i) => [i._id, i.state.timesWatched > 0, i.state.flaggedWatched, i.state.timeOffset]), [[id, true, 1, 0]], what)
+    const first = JSON.stringify(tom)
+    // For as long as a pass looks back to the mark.
+    for (let i = 0; i < 4; i++) await w.pass()
+    assert.equal(JSON.stringify(tom), first, `${what}: written once`)
+    assert.deepEqual(rows(await w.list()), [['Marked watched', ['Stremio · Tom'], undefined]], what)
+    assert.equal(w.nuvioData.watched.length, 1, `${what}: nothing comes back`)
+    assert.equal(w.setting.lastError, null)
+  }
+})
+
+test('Keep in step into Stremio: a whole-show mark does not keep taking away a resume point that came with it', async () => {
+  const tom = []
+  const w = world({ Tom: tom })
+  w.deps.fetch = noNetwork
+  // Marked watched as a whole, then started again from the first episode.
+  w.nuvioData.watched.push(wholeShow('kitsu:9', 'Anime'))
+  w.nuvioData.progress.push({ ...stopped(1, 10, AT + MIN), content_id: 'kitsu:9', progress_key: 'kitsu:9_s1e1' })
+  for (let i = 0; i < 4; i++) {
+    await w.pass()
+    assert.equal(tom[0].state.timeOffset, 10 * MIN, `pass ${i + 1}`)
+  }
+  assert.equal(w.moves.length, 1)
+})
+
+test('Keep in step from Stremio: a show with an episode finished there is not sent on as a whole show marked watched', async () => {
+  // Stremio counts a show as watched once any one episode of it is finished.
+  const at = new Date(AT).toISOString()
+  const anime = held('kitsu:9', { video_id: 'kitsu:9:5', timeOffset: 1, timesWatched: 4, lastWatched: at }, { _mtime: at })
+  const done = held('kitsu:8', { video_id: 'kitsu:8:12', timeOffset: 0, timesWatched: 12, flaggedWatched: 1, lastWatched: at }, { _mtime: at })
+  const w = world({ Tom: [anime, done] })
+  w.deps.fetch = noNetwork
+  for (let i = 0; i < 2; i++) await w.pass()
+  assert.deepEqual(w.nuvioData.watched, [])
+  assert.deepEqual(await w.list(), [])
+})
+
+test('Stremio: a whole-show mark that is already there is nothing to write, and one they played past keeps its place', async () => {
+  const mark = (state) => toStremio('kitsu:9', { markWatched: { at: AT } }, noNetwork, new Map([['kitsu:9', held('kitsu:9', state)]]))
+  const there = await mark({ timesWatched: 1, flaggedWatched: 1 })
+  assert.deepEqual([there.written, there.skipped, there.puts, there.failed, there.missed], [0, ['kitsu:9'], [], [], []])
+  // Stopped late in an episode in Stremio before the mark was made: out of Continue Watching, as ever.
+  const stoppedAt = { timesWatched: 2, flaggedWatched: 1, video_id: 'kitsu:9:3', timeOffset: 20 * MIN, duration: 24 * MIN }
+  const before = await mark(stoppedAt)
+  assert.deepEqual([before.written, before.puts[0].state.timeOffset, before.puts[0].state.timesWatched], [1, 0, 2])
+  // Played there after the mark was made.
+  const since = await mark({ ...stoppedAt, lastWatched: new Date(AT + MIN).toISOString() })
+  assert.deepEqual([since.written, since.skipped, since.puts], [0, ['kitsu:9'], []])
+  // An episode finished in Stremio, the next one up: marked, as ever.
+  const upNext = await mark({ timesWatched: 3, video_id: 'kitsu:9:4', timeOffset: 1 })
+  assert.deepEqual([upNext.written, upNext.puts[0].state.flaggedWatched, upNext.puts[0].state.timeOffset], [1, 1, 0])
+  // A film that was watched before is still marked: the plan never asks for one that is.
+  const film = await ADAPTERS.stremio.write({ addLibraryItem: async () => {} }, { raw: new Map([['tt1', { ...held('tt1', { timesWatched: 1, flaggedWatched: 1 }), type: 'movie' }]]) }, [{ key: 'tt1', id: 'tt1', type: 'movie', name: 'Film', changes: { markWatched: { at: AT } } }], { now: NOW })
+  assert.equal(film.written, 1)
 })

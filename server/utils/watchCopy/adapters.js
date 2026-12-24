@@ -217,12 +217,21 @@ const stremio = {
       let wrote = false
       let noList = null // why there is no episode list to go by: 'none' | 'down' | 'unread'
       let absent = false // the newest finished episode isn't in Stremio's list
-      if (c.markWatched) {
+      // A show marked watched as a whole has no form of its own in Stremio: it
+      // is counted as watched and leaves Continue Watching. Read back, that
+      // can't be told from an episode finished in Stremio, so the mark is
+      // planned again for as long as a pass looks back to it. A show that is
+      // as the mark leaves it is not written again, and one they went back to
+      // since keeps its place.
+      const markAt = c.markWatched ? c.markWatched.at || now : 0
+      const marked = !!c.markWatched && item.type === 'series' && (Number(st.timesWatched) || 0) > 0 && (Number(st.flaggedWatched) || 0) > 0 &&
+        (!(Number(st.timeOffset) > 0) || msOf(st.lastWatched) >= markAt)
+      if (c.markWatched && !marked) {
         st.timesWatched = Math.max(1, Number(st.timesWatched) || 0)
         st.flaggedWatched = 1
         st.timeOffset = 0
-        newest = Math.max(newest, c.markWatched.at || now)
-        watchedAt = Math.max(watchedAt, c.markWatched.at || now)
+        newest = Math.max(newest, markAt)
+        watchedAt = Math.max(watchedAt, markAt)
         wrote = true
       }
       if (c.addEpisodes?.length || (c.endResume && item.type === 'series')) {
