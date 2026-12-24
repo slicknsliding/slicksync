@@ -16,8 +16,9 @@
 // Library (watchlist) copies only between Stremio and Nuvio: a Jellyfin
 // server's favourites are not a watchlist.
 
-const { plan } = require('./plan')
+const { plan, planTitle, totalsOf, describe } = require('./plan')
 const { ADAPTERS } = require('./adapters')
+const { mapLimit } = require('../mapLimit')
 const locks = require('./locks')
 
 const UNDO_DAYS = 7
@@ -219,6 +220,7 @@ async function preview(prisma, deps, accountId, userId, body = {}) {
   const keepsDates = to.kind === 'jellyfin' && typeof to.provider.keepsPlayedDates === 'function' ? await to.provider.keepsPlayedDates().catch(() => false) : true
   const opts = options(body, from.kind, to.kind)
   const result = plan(from.read.state, to.read.state, opts, { isPresent: presence?.isPresent || null })
+  await settle(result, to, presence, deps)
   await fillNames(result.items, deps.fetch)
   return {
     ...result,
@@ -227,6 +229,32 @@ async function preview(prisma, deps, accountId, userId, body = {}) {
     limits: limitsOf(toServerKind, { keepsDates }),
     _ctx: { from, to, presence },
   }
+}
+
+// What the place's own writer would leave as it is (its kept()): asked before
+// a title is listed as one that will copy. When that can't be told, the copy
+// itself decides, as it always has.
+async function keptBy(to, presence, deps, item) {
+  try {
+    return (await ADAPTERS[to.kind].kept?.(to.provider, to.read, item, { ...deps, index: presence?.index || null })) || null
+  } catch { return null }
+}
+
+// The plan compares what was read of both sides, and a place's writer knows
+// more than its reader can say. A title the writer would leave as it is goes
+// with the ones already there or further along, said as what the place has
+// of it; one the place has no way to hold isn't listed.
+async function settle(result, to, presence, deps) {
+  if (!ADAPTERS[to.kind].kept) return
+  const out = new Set()
+  await mapLimit(result.items.filter((i) => i.outcome === 'copy'), 4, async (i) => {
+    const k = await keptBy(to, presence, deps, i)
+    if (!k) return
+    if (k.outcome === 'none') out.add(i)
+    else Object.assign(i, { outcome: k.outcome, to: describe(k.has), changes: null, detail: null })
+  })
+  result.items = result.items.filter((i) => !out.has(i))
+  result.totals = totalsOf(result.items)
 }
 
 // Resume points carry no title on some providers (Nuvio): Cinemeta names them.
@@ -294,9 +322,10 @@ async function run(prisma, deps, accountId, userId, body = {}) {
     const src = from.read.state.get(key)
     if (!src || src.id || !/^(tt\d+|tmdb:\d+|tvdb:\d+|kitsu:\d+)$/.test(String(id))) continue
     const fixed = { ...src, id: String(id) }
-    const { planTitle } = require('./plan')
     const p = planTitle(fixed, to.read.state.get(fixed.id) || null, pv.options)
-    if (p.outcome === 'copy') items.push({ key, id: fixed.id, type: fixed.type, name: fixed.name, poster: fixed.poster, changes: p.changes })
+    if (p.outcome !== 'copy') continue
+    const one = { key, id: fixed.id, type: fixed.type, name: fixed.name, poster: fixed.poster, changes: p.changes }
+    if (!(await keptBy(to, presence, deps, one))) items.push(one)
   }
   if (!items.length) giveUp(fail('Nothing to copy'))
 

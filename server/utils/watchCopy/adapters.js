@@ -144,6 +144,11 @@ function touch(t, at) {
 
 // ---------------------------------------------------------------- Stremio
 
+// A show Stremio counts as watched, with nothing to continue or carried on
+// with since `markAt`: just as a whole-show mark from then would leave it.
+const countedWatched = (st, markAt) => (Number(st?.timesWatched) || 0) > 0 && (Number(st?.flaggedWatched) || 0) > 0 &&
+  (!(Number(st?.timeOffset) > 0) || msOf(st?.lastWatched) >= markAt)
+
 const stremio = {
   async read(provider, _profile, deps = {}) {
     const items = await provider.getLibrary()
@@ -207,6 +212,19 @@ const stremio = {
     return { state, raw, other }
   },
 
+  // A title write() would leave exactly as it is, told from what was read:
+  // the Copy page lists one as "will copy" only when it will. Returns
+  // { outcome: 'there', has } with what Stremio has of it, { outcome: 'none' }
+  // for one Stremio has no way to take, or null when it copies.
+  kept(_provider, read, item, deps = {}) {
+    if (read.other?.has(item.id)) return { outcome: 'none' }
+    const c = item.changes
+    if (item.type !== 'series' || !c.markWatched || c.resume || c.addLibrary || c.addEpisodes?.length) return null
+    const st = read.raw.get(item.id)?.state
+    if (!countedWatched(st, c.markWatched.at || deps.now || Date.now())) return null
+    return { outcome: 'there', has: { type: 'series', watchedAt: msOf(st.lastWatched) || 0, episodes: new Map(), resume: read.state?.get(item.key)?.resume || null } }
+  },
+
   async write(provider, read, items, deps = {}) {
     const now = deps.now || Date.now()
     const undo = []
@@ -241,8 +259,7 @@ const stremio = {
       // as the mark leaves it is not written again, and one they went back to
       // since keeps its place.
       const markAt = c.markWatched ? c.markWatched.at || now : 0
-      const marked = !!c.markWatched && item.type === 'series' && (Number(st.timesWatched) || 0) > 0 && (Number(st.flaggedWatched) || 0) > 0 &&
-        (!(Number(st.timeOffset) > 0) || msOf(st.lastWatched) >= markAt)
+      const marked = !!c.markWatched && item.type === 'series' && countedWatched(st, markAt)
       if (c.markWatched && !marked) {
         st.timesWatched = Math.max(1, Number(st.timesWatched) || 0)
         st.flaggedWatched = 1
@@ -609,6 +626,11 @@ function newestMissed(changes, there) {
   return past ? { season: want.season, episode: want.episode } : null
 }
 
+// What the server held of a special before the copy: 0 is finished, above 0
+// how far in. Null for an episode of a season (the plan decides those) and
+// for a special it holds nothing of.
+const specialHeld = (read, id, r) => (id && r.season <= 0 ? read.positions?.get(id) ?? null : null)
+
 const jellyfin = {
   async read(provider, profile) {
     const rows = await provider.watchState(profile || null)
@@ -652,6 +674,27 @@ const jellyfin = {
     if (!index) return null
     const unseen = typeof provider.findsUnseenTitles === 'function' && (await provider.findsUnseenTitles().catch(() => false)) === true
     return { index, isPresent: (t) => index.has(t.id) || (unseen && /^tt\d+$/.test(t.id || '')) }
+  },
+
+  // A title write() would leave exactly as it is, for the Copy page (see
+  // stremio.kept): a whole show marked watched, which no such server can
+  // hold, and a special it has finished or is as far into. Only that special
+  // is looked up; when the server can't say, the copy itself decides.
+  async kept(provider, read, item, deps = {}) {
+    const c = item.changes
+    if (item.type !== 'series') return null
+    if (!c.addEpisodes?.length && !c.resume) return { outcome: 'none' }
+    const r = c.resume
+    if (!r || r.season > 0 || c.addEpisodes?.length) return null
+    try {
+      const showId = deps.index ? deps.index.get(item.id)?.itemId : await provider.findItem(item.id, item.type, { strict: true })
+      if (!showId) return null
+      const id = (await provider.episodesOf(showId)).find((e) => e.season === r.season && e.episode === r.episode)?.itemId
+      const was = specialHeld(read, id, r)
+      if (was == null || (was !== 0 && was < r.position)) return null
+      const has = { type: 'series', episodes: new Map(was === 0 ? [[epKey(r.season, r.episode), 0]] : []), resume: was === 0 ? null : { ...r, position: was } }
+      return { outcome: was === r.position ? 'there' : 'further', has }
+    } catch { return null }
   },
 
   async write(provider, read, items, deps = {}) {
@@ -718,7 +761,7 @@ const jellyfin = {
           // can't tell what this server has of it and asks for it on every
           // pass that looks back to it. Never backwards here either: one the
           // server held finished (0), or as far along, stays as it is.
-          const was = id && c.resume.season <= 0 ? read.positions?.get(id) : null
+          const was = specialHeld(read, id, c.resume)
           if (was != null && (was === 0 || was >= c.resume.position)) {
             if (!c.addEpisodes?.length) { skipped.push(item.key); return }
           } else if (id) { await provider.setPosition(id, c.resume.position, profile, c.resume.at); undo.positions.push({ itemId: id, before: before(id), set: c.resume.position }); wanted.set(id, c.resume.position) }
