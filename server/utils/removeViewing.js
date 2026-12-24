@@ -89,7 +89,9 @@ async function removeViewing(prisma, accountId, userId, { itemId, videoId = null
     const ats = history.length ? history.map((r) => msOf(r.watchedAt)) : sessions.map((s) => msOf(s.endTime || s.startTime))
     // AIOMetadata keeps a history per profile: each household profile those rows name is looked in.
     const profileLabels = labels.has(null) ? [] : [...labels]
-    jobs.push(viewingApps.takeBack(prisma, accountId, userId, { itemId, videoId, ats, profileLabel, profileLabels }, deps))
+    // With a row that is the main profile's own, the household profiles named beside it.
+    const besideMain = labels.has(null) ? [...labels].filter(Boolean) : []
+    jobs.push(viewingApps.takeBack(prisma, accountId, userId, { itemId, videoId, ats, profileLabel, profileLabels, besideMain }, deps))
   }
   for (const key of marks.KEYS) {
     if (wanted.has(key)) jobs.push(marks.takeBack(prisma, accountId, userId, key, { itemId, videoId, profileLabel }, deps))

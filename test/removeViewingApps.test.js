@@ -492,6 +492,49 @@ test('nothing found on the profile it could look in, and another the viewing was
   assert.deepEqual(main.history.kid, [AT])
 })
 
+test('the main profile’s own viewing, with the main profile behind a PIN: no other profile stands in for it', async () => {
+  const remove = async (w) => (await removeViewing(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ...DAY, apps: ['aiometadata'] }, w.deps)).apps[0].outcome
+  const asked = (w) => w.sent.filter((s) => s.remove).map((s) => s.remove.profile)
+  // Finished on the main profile. Kid, merged into them, is open, so the switch is still offered.
+  for (const kid of [[], [AT]]) {
+    apps.forgetForTests()
+    const w = world({ viewings: { '': [AT], kid: [...kid] }, locked: [''] })
+    assert.equal((await apps.appsFor(w.prisma, 'a', 'u1', w.deps)).length, 1)
+    assert.equal(await remove(w), 'locked', `Kid has ${kid.length}`)
+    // Kid's history is not asked, also when Kid watched it then too: that viewing is Kid's own.
+    assert.deepEqual([asked(w), w.history[''], w.history.kid], [[], [AT], kid], `Kid has ${kid.length}`)
+    assert.equal(JSON.parse(w.t.trash[0].payload).apps, undefined, 'nothing to put back')
+  }
+  // Finished on the main profile, and Kid only has watch time that day: Kid's row does not decide, so still nothing is asked.
+  apps.forgetForTests()
+  const time = world({ viewings: { '': [AT], kid: [AT] }, locked: [''] })
+  time.t.watchActivity.push({ ...time.t.watchActivity[0], id: 'w2', profileLabel: 'Kid' })
+  assert.equal(await remove(time), 'locked')
+  assert.deepEqual([asked(time), time.history.kid], [[], [AT]])
+  // Nothing finished, watch time on the main profile and on Kid: Kid's row names Kid, so Kid's history is asked.
+  // What is there goes; when it is not there, the PIN is what is said.
+  for (const [kid, outcome, left] of [[[AT], 'unwatched', []], [[AT - 10 * 3600000], 'locked', [AT - 10 * 3600000]]]) {
+    apps.forgetForTests()
+    const w = world({ viewings: { '': [AT], kid: [...kid] }, locked: [''] })
+    w.t.movieWatchHistory.length = 0
+    w.t.watchActivity.push({ ...w.t.watchActivity[0], id: 'w2', profileLabel: 'Kid' })
+    w.t.watchSession.push({ id: 's1', accountId: 'a', userId: 'u1', itemId: 'tt0133093', startTime: new Date(AT - 3600000), endTime: new Date(AT), isActive: false })
+    assert.equal(await remove(w), outcome)
+    assert.deepEqual([asked(w), w.history[''], w.history.kid], [['kid'], [AT], left], outcome)
+  }
+  // Recorded only under a name no profile of theirs has: looked for wherever it can be, as before.
+  apps.forgetForTests()
+  const other = world({ viewings: { '': [AT], kid: [AT] }, locked: [''] })
+  other.t.movieWatchHistory[0].profileLabel = 'Imported'
+  assert.equal(await remove(other), 'unwatched')
+  assert.deepEqual([asked(other), other.history[''], other.history.kid], [['kid'], [AT], []])
+  // Someone separated into a person of their own, behind a PIN: as it always was.
+  apps.forgetForTests()
+  const gran = world({ viewings: { '': [AT], gran: [AT] }, locked: ['gran'] })
+  assert.equal((await apps.takeBack(gran.prisma, 'a', 'u2', { itemId: 'tt0133093', ats: [AT] }, gran.deps)).outcome, 'locked')
+  assert.deepEqual([asked(gran), gran.history.gran], [[], [AT]])
+})
+
 test('with the switch off nothing is sent to AIOMetadata', async () => {
   apps.forgetForTests()
   const { prisma, deps, sent } = world()

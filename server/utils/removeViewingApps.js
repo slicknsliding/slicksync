@@ -165,12 +165,15 @@ async function appsFor(prisma, accountId, userId, deps = defaultDeps(accountId))
 /**
  * Takes the viewing out of their AIOMetadata. `ats` are SlickSync's times for
  * it (ms): the history entries of that day, else when its sessions ended.
+ * `profileLabels` are the household profiles those rows name - [] when one of
+ * the rows is the main profile's own, with the ones named beside it in
+ * `besideMain`.
  * Returns { key, name, outcome, record } - outcome 'removed' | 'unwatched'
  * (as AIOMetadata did), 'none' (no viewing there then), 'locked',
  * 'unavailable' or 'failed' (with `message`); `record` is what the Trash
  * needs to put it back.
  */
-async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats = [], profileLabel = null, profileLabels = profileLabel ? [profileLabel] : [] }, deps = defaultDeps(accountId)) {
+async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats = [], profileLabel = null, profileLabels = profileLabel ? [profileLabel] : [], besideMain = [] }, deps = defaultDeps(accountId)) {
   const out = (outcome, extra = {}) => ({ key: KEY, name: NAME, outcome, ...extra })
   try {
     const access = await usable(prisma, accountId, userId, deps)
@@ -197,8 +200,15 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
     const isListed = (row) => keyIn(row) != null
     const relisted = () => session.relisted && Date.now() - session.at < RELIST_MS
     if (named.length && !theirs.every(isListed) && !relisted()) session = await sessionFor(access.where, { fresh: true, relisted: true })
+    // Their own profile's viewing, and AIOMetadata keeps that profile behind a
+    // PIN: it can't be looked in, and no other profile stands in for it. A
+    // household profile is asked only when that day's rows name it as well.
+    const own = profileLabels.length ? null : theirs.find((t) => !t.profile)
+    const ownPinned = !!own && session.profiles.some((p) => p?.key === keyIn(own) && p.open === false)
     // The profile it was recorded under first, when SlickSync knows it.
-    const targets = openTargets({ ...access, targets: theirs }, session).sort((a, b) => (b.profile && b.profile === profileLabel ? 1 : 0) - (a.profile && a.profile === profileLabel ? 1 : 0))
+    const targets = openTargets({ ...access, targets: theirs }, session)
+      .filter((o) => !ownPinned || (o.profile && besideMain.includes(o.profile)))
+      .sort((a, b) => (b.profile && b.profile === profileLabel ? 1 : 0) - (a.profile && a.profile === profileLabel ? 1 : 0))
     if (!targets.length && !named.length) return out('locked')
     // What is said when nothing is taken out: a profile it was recorded under
     // that couldn't be looked in may still have it. One behind a PIN first,
@@ -209,7 +219,7 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
     const keys = new Set(theirs.map(keyIn).filter((k) => k != null))
     const pinned = named.length > 0 && [...keys].some((k) => !targets.some((o) => o.key === k))
     const signedOut = named.some((n) => { const k = keyIn(n); return k != null && !keys.has(k) })
-    const nothing = () => (pinned ? out('locked') : signedOut ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none'))
+    const nothing = () => (pinned || ownPinned ? out('locked') : signedOut ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none'))
     if (!targets.length) return nothing()
     const send = async (body) => {
       const url = `${access.where.base}/api/dashboard/jellyfin/${encodeURIComponent(access.where.uuid)}/history/remove`
