@@ -31,6 +31,7 @@ const NAME = 'AIOMetadata'
 const MIN_VERSION = [4, 3, 0]
 const SESSION_MS = 12 * 60 * 60 * 1000 // AIOMetadata's own sessions last 24h
 const REFUSED_MS = 10 * 60 * 1000 // a refused password is not tried again for this long
+const RELIST_MS = 5 * 60 * 1000 // a session opened to look for an unlisted profile is not opened again for this long
 const STATUS_MS = 10 * 60 * 1000
 // Two of SlickSync's times this close are the same viewing there.
 const SAME_VIEWING_MS = 30 * 60 * 1000
@@ -89,8 +90,8 @@ async function pagesOn(base) {
   return on
 }
 
-const sessions = new Map() // `${base}|${uuid}` -> { at, token, profiles } or { at, refused }
-async function sessionFor(where, { fresh = false } = {}) {
+const sessions = new Map() // `${base}|${uuid}` -> { at, token, profiles, relisted } or { at, refused }
+async function sessionFor(where, { fresh = false, relisted = false } = {}) {
   const key = `${where.base}|${where.uuid}`
   const hit = sessions.get(key)
   if (!fresh && hit && Date.now() - hit.at < (hit.refused ? REFUSED_MS : SESSION_MS)) {
@@ -100,7 +101,7 @@ async function sessionFor(where, { fresh = false } = {}) {
   try {
     const data = await request(`${where.base}/api/own-page/${encodeURIComponent(where.uuid)}/session`, { method: 'POST', body: { password: where.password } })
     if (!data?.token) throw Object.assign(new Error('AIOMetadata opened no session'), { status: 502 })
-    const held = { at: Date.now(), token: data.token, profiles: Array.isArray(data.profiles) ? data.profiles : [] }
+    const held = { at: Date.now(), token: data.token, profiles: Array.isArray(data.profiles) ? data.profiles : [], relisted }
     sessions.set(key, held)
     return held
   } catch (e) {
@@ -189,17 +190,21 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
     const named = profileLabels.length ? await prisma.jellyfinProfile.findMany({ where: { ownerUserId: access.me.id, name: { in: profileLabels } }, select: { jellyfinUserId: true } }) : []
     const theirs = named.length ? access.targets.filter((t) => t.profile && named.some((n) => n.jellyfinUserId === t.jellyfinUserId)) : access.targets
     if (!theirs.length) return out('failed', { message: 'that sign-in needs reconnecting' })
-    // A profile added on AIOMetadata since the session was opened is in a new one.
-    const listed = () => theirs.some((t) => keyOf(access.where.uuid, t.jellyfinUserId, session.profiles) != null)
-    if (named.length && !listed()) session = await sessionFor(access.where, { fresh: true })
+    // A profile added on AIOMetadata since the session was opened is in a new
+    // one. A row no session lists (signed in, from a configuration they had
+    // before) asks for one again only after a while, not on every removal.
+    const keyIn = (row) => keyOf(access.where.uuid, row.jellyfinUserId, session.profiles)
+    const isListed = (row) => keyIn(row) != null
+    const listed = () => theirs.some(isListed)
+    const relisted = () => session.relisted && Date.now() - session.at < RELIST_MS
+    if (named.length && !theirs.every(isListed) && !relisted()) session = await sessionFor(access.where, { fresh: true, relisted: true })
     // The profile it was recorded under first, when SlickSync knows it.
     const targets = openTargets({ ...access, targets: theirs }, session).sort((a, b) => (b.profile && b.profile === profileLabel ? 1 : 0) - (a.profile && a.profile === profileLabel ? 1 : 0))
     if (!targets.length) {
       if (!named.length || listed()) return out('locked')
       // Not there under any row SlickSync is signed in to: gone from AIOMetadata,
       // or there as a row of theirs that isn't signed in.
-      const there = named.some((n) => keyOf(access.where.uuid, n.jellyfinUserId, session.profiles) != null)
-      return there ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none')
+      return named.some(isListed) ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none')
     }
     const send = async (body) => {
       const url = `${access.where.base}/api/dashboard/jellyfin/${encodeURIComponent(access.where.uuid)}/history/remove`

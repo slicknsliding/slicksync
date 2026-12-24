@@ -377,6 +377,65 @@ test('the main profile’s own viewing goes when a household profile only has wa
   assert.deepEqual([ep.history[''], ep.history.kid], [[], [at]])
 })
 
+// Kid and Baby are both household profiles of Alex, signed in here, and that
+// day's rows (watch time, nothing finished) name the two of them.
+function kidAndBaby({ viewings, locked, baby = {} } = {}) {
+  apps.forgetForTests()
+  const w = world({ viewings, locked })
+  Object.assign(w.t.jellyfinProfile[1], { name: 'Baby', token: 'tok-baby', ownUserId: null }, baby)
+  w.t.movieWatchHistory.length = 0
+  w.t.watchActivity[0].profileLabel = 'Kid'
+  w.t.watchActivity.push({ ...w.t.watchActivity[0], id: 'w2', profileLabel: 'Baby' })
+  w.t.watchSession.push({ id: 's1', accountId: 'a', userId: 'u1', itemId: 'tt0133093', startTime: new Date(AT - 3600000), endTime: new Date(AT), isActive: false })
+  w.remove = async () => {
+    const app = (await removeViewing(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ...DAY, apps: ['aiometadata'] }, w.deps)).apps[0]
+    return app.message ? `${app.outcome}: ${app.message}` : app.outcome
+  }
+  w.asked = () => w.sent.filter((s) => s.remove).map((s) => s.remove.profile)
+  w.opened = () => w.sent.filter((s) => s.session).length
+  return w
+}
+const AT = Date.parse('2026-12-13T21:35:00Z')
+const EARLIER = '11111111-2222-3333-4444-555555555555' // a configuration they had before
+
+// AIOMetadata's first answers leave a profile off its list, as a session opened before the profile was added does.
+function addedSince(key, sessions = 1) {
+  const real = global.fetch
+  let opened = 0
+  global.fetch = async (url, init) => {
+    const r = await real(url, init)
+    if (!String(url).endsWith('/session') || ++opened > sessions) return r
+    const data = await r.json()
+    return { ...r, json: async () => ({ ...data, profiles: data.profiles.filter((p) => p.key !== key) }) }
+  }
+}
+
+test('a profile added on AIOMetadata since the session was opened is looked in, beside one the session lists', async (t) => {
+  const clock = Date.now
+  let later = 0
+  Date.now = () => clock() + later
+  t.after(() => { Date.now = clock })
+  // The viewing is Baby's, and the session SlickSync holds lists Kid only.
+  const w = kidAndBaby({ viewings: { '': [AT], kid: [], gran: [AT] } })
+  addedSince('gran')
+  assert.equal(await w.remove(), 'unwatched')
+  assert.deepEqual([w.asked(), w.opened(), w.history[''], w.history.gran], [['kid', 'gran'], 2, [AT], []])
+
+  // A row AIOMetadata will never list (signed in, from a configuration they had before) asks for a new
+  // session once, then not again for a few minutes however many removals follow.
+  apps.forgetForTests()
+  const old = world({ viewings: { '': [AT], kid: [] } })
+  old.t.jellyfinProfile.push({ ...old.t.jellyfinProfile[0], id: 'old', jellyfinUserId: userIdFor(EARLIER, 'kid') })
+  const opened = () => old.sent.filter((s) => s.session).length
+  const again = async () => (await apps.takeBack(old.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT], profileLabels: ['Kid'] }, old.deps)).outcome
+  assert.deepEqual([await again(), opened()], ['none', 2])
+  assert.deepEqual([await again(), await again(), opened()], ['none', 'none', 2])
+  later = 6 * 60 * 1000
+  assert.deepEqual([await again(), opened()], ['none', 3], 'looked for again once those minutes are over')
+  assert.deepEqual([await again(), opened()], ['none', 3])
+  assert.deepEqual(old.history[''], [AT], 'and the main profile’s is never touched')
+})
+
 test('with the switch off nothing is sent to AIOMetadata', async () => {
   apps.forgetForTests()
   const { prisma, deps, sent } = world()
