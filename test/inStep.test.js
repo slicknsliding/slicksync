@@ -28,6 +28,7 @@ function table(rows = []) {
     update: async ({ where, data }) => Object.assign(rows.find((x) => hit(x, where)), data),
     updateMany: async ({ where, data }) => { const m = rows.filter((x) => hit(x, where)); m.forEach((r) => Object.assign(r, data)); return { count: m.length } },
     deleteMany: async ({ where }) => { const m = rows.filter((x) => hit(x, where)); m.forEach((r) => rows.splice(rows.indexOf(r), 1)); return { count: m.length } },
+    delete: async ({ where }) => rows.splice(rows.findIndex((x) => hit(x, where)), 1)[0],
     upsert: async ({ where, create, update }) => { const r = rows.find((x) => hit(x, where)); if (r) return Object.assign(r, update); rows.push({ ...create }); return create },
     createMany: async ({ data }) => { rows.push(...data) },
   }
@@ -482,6 +483,134 @@ test('merging people carries what they were kept in step with', async () => {
   const off = { watchSyncSetting: table([set('A', false, []), { ...set('B', true, [{ side: 'nuvio:1', mode: 'both' }]), missed }]), watchSyncMove: table() }
   await kis.rehome(off, ACC, 'B', 'A')
   assert.deepEqual(off.watchSyncSetting.rows.map((s) => [s.userId, s.enabled, s.missed]), [['A', true, missed]])
+})
+
+// Mia, a household profile on Alex's AIOMetadata, is a person of her own (M)
+// and kept in step with her Nuvio profile. `asked` is every call the server gets.
+async function miaOnHerOwn() {
+  fresh()
+  const w = house()
+  const J = w.prisma.user.rows.find((u) => u.id === 'J')
+  Object.assign(J, { jellyfinServerUrl: 'https://aiom.example.com/jellyfin', jellyfinServerKind: 'aiometadata' })
+  w.prisma.user.rows.push({ ...J, id: 'M', username: 'Mia', email: 'mia@server', jellyfinToken: 't2', jellyfinUserId: 'ju2', jellyfinUserName: 'Mia' })
+  const profile = w.prisma.jellyfinProfile.rows[0]
+  profile.ownUserId = 'M'
+  const db = new Proxy(w.prisma, { get: (t, n) => (n === '$transaction' ? (fn) => fn(db) : t[n] || (t[n] = table())) })
+  const profiles = require('../server/utils/jellyfinProfiles')
+  const { createJellyfinProvider } = require('../server/providers/jellyfin')
+  const other = w.deps.createProvider
+  w.deps.createProvider = (row) => (row.providerType !== 'jellyfin' ? other(row) : createJellyfinProvider({
+    serverUrl: row.jellyfinServerUrl, token: row.jellyfinToken, userId: row.jellyfinUserId, serverKind: 'aiometadata', serverId: 'srv-back', slicksyncUserId: row.id,
+    resolveProfiles: () => profiles.trackedProfiles(db, (t) => t, row.id),
+  }))
+  // Alex's own profile has just finished a film, and so has Mia on Nuvio.
+  w.nuvioData[2].watched.push({ content_id: 'tt9', content_type: 'movie', title: 'Mia Film', watched_at: T + 60000 })
+  const asked = []
+  const server = async (url, opts) => {
+    const { pathname, searchParams } = new URL(url)
+    const token = /Token="([^"]+)"/.exec(String(opts?.headers?.Authorization || ''))?.[1]
+    asked.push(`${token} ${opts?.method || 'GET'} ${pathname.replace('/jellyfin', '')}`)
+    const alexPlayed = token === 't' && pathname.endsWith('/Items') && searchParams.get('Filters') === 'IsPlayed'
+    const body = alexPlayed
+      ? { Items: [{ Type: 'Movie', Id: 'j1', Name: 'Alex Film', RunTimeTicks: 60000000000, ProviderIds: { Imdb: 'tt1' }, UserData: { Played: true, PlaybackPositionTicks: 0, LastPlayedDate: new Date(T + 30000).toISOString() } }] }
+      : /\/Items\/[^/]+$/.test(pathname) ? { Id: pathname.split('/').pop() } : { Items: [] }
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(body) }
+  }
+  const mergeBack = () => profiles.mergeProfileBack(db, { profile: { ...profile }, owner: { ...J } })
+  const modes = (id) => JSON.parse(settingOf(w, id).members).map((m) => `${m.side} ${m.mode}`)
+  return { w, db, asked, server, mergeBack, modes }
+}
+
+test('a profile’s person merged back: the main profile stays out of what they were kept in step with', async (t) => {
+  const { w, db, asked, server, mergeBack, modes } = await miaOnHerOwn()
+  await inStep.saveRows(db, w.deps, ACC, [['M|jellyfin', 'N|nuvio:2']], T)
+  assert.deepEqual(modes('M'), ['jellyfin both', 'N|nuvio:2 both'])
+  assert.equal(settingOf(w, 'J'), undefined, 'Alex has nothing kept in step')
+
+  await mergeBack()
+  assert.equal(settingOf(w, 'M'), undefined)
+  assert.deepEqual(modes('J'), ['jellyfin:Mia both', 'N|nuvio:2 both', 'jellyfin off'])
+  // The card on Alex's page, and the page: Alex's own profile is left out.
+  fresh()
+  const card = await kis.describe(db, w.deps, ACC, 'J')
+  assert.deepEqual(card.places.map((p) => `${p.side} ${p.mode}`), ['jellyfin off', 'jellyfin:Mia both', 'N|nuvio:2 both'])
+  const page = await inStep.state(db, w.deps, ACC)
+  assert.deepEqual(page.rows.map((r) => [r.id, r.places]), [['J', ['N|nuvio:2', 'J|jellyfin:Mia']]])
+  assert.equal(page.proposal.find((r) => r.includes('J|jellyfin:Mia')).includes('J|jellyfin'), false, 'and it is not offered back onto that row')
+
+  // The next pass: Mia's film goes to Mia's profile. Nothing is written to
+  // Alex's own profile, nothing is read from it, and Alex's film goes nowhere.
+  t.mock.method(global, 'fetch', server)
+  await kis.runAll(db, () => w.deps, T + 120000)
+  assert.equal(settingOf(w, 'J').lastError, null)
+  assert.ok(asked.some((a) => /^t2 POST \/UserPlayedItems\//.test(a)), 'marked watched as Mia')
+  assert.deepEqual(asked.filter((a) => /^t (POST|DELETE) /.test(a)), [], 'nothing written as Alex')
+  assert.deepEqual(asked.filter((a) => /^t GET .*\/(Items|Resume)$/.test(a)), [], 'Alex’s viewing was not read')
+  assert.deepEqual(w.nuvioData[2].watched.map((i) => i.content_id), ['tt9'], 'Alex’s film was not sent to Mia’s Nuvio')
+  assert.deepEqual(w.prisma.watchSyncMove.rows.map((m) => [m.userId, m.title, m.toLabels]), [['J', 'Mia Film', '["AIOMetadata · Mia"]']])
+
+  // Saved again from the page as it stands: still left out.
+  await inStep.saveRows(db, w.deps, ACC, page.rows.map((r) => r.places), T + 180000)
+  assert.equal(JSON.parse(settingOf(w, 'J').members).find((m) => m.side === 'jellyfin').mode, 'off')
+})
+
+test('a profile’s person merged back: a setting the main person already had is kept as it was', async () => {
+  const { w, db, mergeBack, modes } = await miaOnHerOwn()
+  await inStep.saveRows(db, w.deps, ACC, [['M|jellyfin', 'N|nuvio:2'], ['S|stremio', 'J|jellyfin']], T)
+  // Alex's own row is held by Alex's Stremio person; Alex's server sign-in gets a setting of its own.
+  w.prisma.watchSyncSetting.rows.push({ userId: 'J', accountId: ACC, enabled: true, members: JSON.stringify([{ side: 'jellyfin', mode: 'receive' }, { side: 'N|nuvio:1', mode: 'both', label: 'Alex' }]), enabledAt: new Date(T), lastPassAt: null })
+  const before = { J: modes('J'), S: modes('S') }
+  await mergeBack()
+  assert.deepEqual(modes('J'), ['jellyfin receive', 'N|nuvio:1 both', 'jellyfin:Mia both', 'N|nuvio:2 both'], 'Alex’s own places as Alex set them, with Mia’s row added')
+  assert.deepEqual(modes('J').slice(0, 2), before.J)
+  assert.deepEqual(modes('S'), before.S, 'and somebody else’s row is as it was')
+})
+
+test('a setting that moves to someone with nothing on leaves their own sign-ins out', async () => {
+  const set = (userId, enabled, members) => ({ userId, accountId: ACC, enabled, members: JSON.stringify(members), enabledAt: new Date(T), lastPassAt: null })
+  const jf = (id, more = {}) => ({ id, accountId: ACC, providerType: 'jellyfin', jellyfinServerKind: 'aiostreams', ...more })
+  const asMia = (side) => (side === 'jellyfin' ? 'jellyfin:Mia' : side)
+  const run = async ({ users, creds = [], settings, from, to, mapSide }) => {
+    const tx = { user: table(users), userProviderCredential: table(creds), watchSyncSetting: table(settings), watchSyncMove: table() }
+    await kis.rehome(tx, ACC, from, to, mapSide)
+    return Object.fromEntries(tx.watchSyncSetting.rows.map((s) => [s.userId, JSON.parse(s.members).map((m) => `${m.side} ${m.mode}`)]))
+  }
+  const mine = [{ side: 'jellyfin', mode: 'both' }, { side: 'A|nuvio:1', mode: 'both', label: 'Ana' }]
+  const people = [jf('J'), jf('M')]
+
+  // A household profile's person merged back into the account's person, who also holds a Stremio sign-in.
+  assert.deepEqual(await run({ users: people, creds: [{ id: 'c1', userId: 'J', providerType: 'stremio' }], settings: [set('M', true, mine)], from: 'M', to: 'J', mapSide: asMia }),
+    { J: ['jellyfin:Mia both', 'A|nuvio:1 both', 'jellyfin off', 'stremio off'] })
+  // The one who stays had a setting, switched off: the same.
+  assert.deepEqual(await run({ users: people, settings: [set('J', false, [{ side: 'jellyfin', mode: 'both' }, { side: 'B|stremio', mode: 'both' }]), set('M', true, mine)], from: 'M', to: 'J', mapSide: asMia }),
+    { J: ['jellyfin:Mia both', 'A|nuvio:1 both', 'jellyfin off'] })
+  // The setting that moves names their place itself: as it says.
+  assert.deepEqual(await run({ users: people, settings: [set('M', true, [...mine, { side: 'J|jellyfin', mode: 'receive' }])], from: 'M', to: 'J', mapSide: asMia }),
+    { J: ['jellyfin:Mia both', 'A|nuvio:1 both', 'jellyfin receive'] })
+  // The one who stays has theirs on: nothing of theirs changes, whatever it says or leaves unsaid.
+  assert.deepEqual(await run({ users: people, settings: [set('J', true, [{ side: 'B|stremio', mode: 'both' }]), set('M', true, mine)], from: 'M', to: 'J', mapSide: asMia }),
+    { J: ['B|stremio both', 'jellyfin:Mia both', 'A|nuvio:1 both'] })
+  // The one who leaves had theirs off: nothing moves, and nothing is added.
+  assert.deepEqual(await run({ users: people, settings: [set('M', false, mine)], from: 'M', to: 'J', mapSide: asMia }), {})
+  // Two people merged (userMerge), the one who leaves bringing a Stremio sign-in in place of one SlickSync made for the
+  // one who stays: Stremio came with the setting, and stays on it as before.
+  assert.deepEqual(await run({ users: [jf('J'), { id: 'D', accountId: ACC, providerType: 'stremio' }], creds: [{ id: 'c1', userId: 'J', providerType: 'stremio', origin: 'household' }, { id: 'c2', userId: 'D', providerType: 'nuvio' }], settings: [set('D', true, [{ side: 'A|nuvio:1', mode: 'both' }])], from: 'D', to: 'J' }),
+    { J: ['A|nuvio:1 both', 'jellyfin off'] })
+  // Somebody else's row that named the one who leaves only follows them.
+  assert.deepEqual(await run({ users: people, settings: [set('K', true, [{ side: 'stremio', mode: 'both' }, { side: 'M|jellyfin', mode: 'both' }])], from: 'M', to: 'J', mapSide: asMia }),
+    { K: ['stremio both', 'J|jellyfin:Mia both'] })
+
+  // A Nuvio profile's person merged into the main profile's person (nuvioProfiles.mergeProfilePerson).
+  const nuvio = (id, index) => ({ id, accountId: ACC, providerType: 'nuvio', nuvioUserId: 'na', nuvioProfileId: index })
+  assert.deepEqual(await run({ users: [nuvio('N', 1), nuvio('N2', 2)], settings: [set('N2', true, [{ side: 'nuvio:2', mode: 'both' }, { side: 'M|jellyfin', mode: 'both' }])], from: 'N2', to: 'N', mapSide: (side) => (side === 'stremio' ? 'stremio:2' : side) }),
+    { N: ['nuvio:2 both', 'M|jellyfin both', 'nuvio:1 off'] })
+  // The one who stays is on a profile of their own too: that one is theirs.
+  assert.deepEqual(await run({ users: [nuvio('N2', 2), nuvio('N3', 3)], settings: [set('N3', true, [{ side: 'nuvio:3', mode: 'both' }, { side: 'M|jellyfin', mode: 'both' }])], from: 'N3', to: 'N2' }),
+    { N2: ['nuvio:3 both', 'M|jellyfin both', 'nuvio:2 off'] })
+  // And a Stremio profile's.
+  const stremio = (id, more = {}) => ({ id, accountId: ACC, providerType: 'stremio', stremioAccountId: 'sa', ...more })
+  assert.deepEqual(await run({ users: [stremio('S'), stremio('S2', { stremioProfileId: 'sb', nuvioProfileId: 2 })], settings: [set('S2', true, [{ side: 'stremio', mode: 'both' }, { side: 'N|nuvio:3', mode: 'both' }])], from: 'S2', to: 'S', mapSide: (side) => (side === 'stremio' ? 'stremio:2' : side) }),
+    { S: ['stremio:2 both', 'N|nuvio:3 both', 'stremio off'] })
 })
 
 test('a new name that has to wait makes the one behind it wait too', async () => {

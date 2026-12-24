@@ -26,7 +26,8 @@ const matches = (row, where = {}) => Object.entries(where).every(([k, v]) => {
 })
 const pick = (row, select) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k] ?? null])) : { ...row })
 function table(rows = []) {
-  const uniq = (where) => (where.id ? { id: where.id } : Object.values(where)[0])
+  // By id, by a compound key ({ a_b: { a, b } }) or by one unique column ({ userId }).
+  const uniq = (where) => { const v = Object.values(where)[0]; return where.id ? { id: where.id } : v && typeof v === 'object' ? v : where }
   return {
     rows,
     findMany: async ({ where, select, orderBy } = {}) => {
@@ -39,6 +40,7 @@ function table(rows = []) {
     count: async ({ where } = {}) => rows.filter((r) => matches(r, where)).length,
     create: async ({ data }) => { const r = { id: `r${++seq}`, createdAt: new Date(Date.now() + seq), ...data }; rows.push(r); return r },
     update: async ({ where, data }) => { const r = rows.find((x) => matches(x, uniq(where))); if (!r) throw new Error('not found'); Object.assign(r, data); return r },
+    upsert: async ({ where, create, update }) => { const r = rows.find((x) => matches(x, uniq(where))); if (r) return Object.assign(r, update); rows.push({ id: `r${++seq}`, ...create }); return rows.at(-1) },
     updateMany: async ({ where, data }) => { const hit = rows.filter((r) => matches(r, where)); hit.forEach((r) => Object.assign(r, data)); return { count: hit.length } },
     delete: async ({ where }) => { const i = rows.findIndex((x) => matches(x, uniq(where))); if (i < 0) throw new Error('not found'); return rows.splice(i, 1)[0] },
     deleteMany: async ({ where }) => { const keep = rows.filter((r) => !matches(r, where)); const n = rows.length - keep.length; rows.splice(0, rows.length, ...keep); return { count: n } },
@@ -126,4 +128,41 @@ test('the repair leaves alone a sign-in of someone deleted rather than merged', 
   prisma.userProviderCredential.rows.push({ id: 'c-gone', userId: 'u-deleted', providerType: 'stremio', origin: null, donorId: 'x', createdAt: new Date() })
   assert.equal(await userMerge.rehomeLeftSignIns(prisma), 0)
   assert.equal(prisma.userProviderCredential.rows[0].userId, 'u-deleted')
+})
+
+// Keep in step comes along with whoever is merged in (keepInStep.rehome). The
+// one who stays had nothing on, so their own sign-in was on nobody's row: it
+// is left out of the row that arrives, instead of joining it unasked.
+const keptOn = (userId, members) => ({ id: `kis-${userId}`, accountId: 'default', userId, enabled: true, members: JSON.stringify(members), enabledAt: new Date(), lastPassAt: null })
+const saved = (prisma, userId) => JSON.parse(prisma.watchSyncSetting.rows.find((s) => s.userId === userId).members).map((m) => `${m.side} ${m.mode}`)
+const shown = async (prisma, userId) => (await keepInStep.describe(prisma, deps, 'default', userId)).places.map((p) => `${p.name}${p.profile && p.profile !== p.name ? ` · ${p.profile}` : ''}: ${p.mode}`)
+
+test('a row that comes with a merged person leaves the survivor’s own sign-in out', async () => {
+  const { prisma, dataDir } = household()
+  // The Nuvio person is kept in step with the Stremio person.
+  prisma.watchSyncSetting.rows.push(keptOn('u-nuvio', [{ side: 'nuvio:1', mode: 'both' }, { side: 'u-stremio|stremio', mode: 'both', label: 'u-stremio' }]))
+  await userMerge.mergeUsers(prisma, 'u-aiom', 'u-nuvio', 'default', { dataDir })
+  assert.deepEqual(saved(prisma, 'u-aiom'), ['nuvio:1 both', 'u-stremio|stremio both', 'jellyfin off'])
+  assert.deepEqual(await shown(prisma, 'u-aiom'), ['Nuvio · M7s: both', 'Nuvio · Kids: off', 'AIOMetadata · M7s: off', 'AIOMetadata · Test: off', 'Stremio · u-stremio: both'])
+})
+
+test('a row switched on with nothing chosen keeps the sign-ins that came with it, and only those', async () => {
+  const { prisma, dataDir } = household()
+  await userMerge.mergeUsers(prisma, 'u-nuvio', 'u-stremio', 'default', { dataDir })
+  // Switched on from their card: Stremio and Nuvio, each as it comes.
+  prisma.watchSyncSetting.rows.push(keptOn('u-nuvio', []))
+  await userMerge.mergeUsers(prisma, 'u-aiom', 'u-nuvio', 'default', { dataDir })
+  assert.deepEqual(saved(prisma, 'u-aiom'), ['jellyfin off'])
+  assert.deepEqual(await shown(prisma, 'u-aiom'), ['Stremio: both', 'Nuvio · M7s: both', 'Nuvio · Kids: off', 'AIOMetadata · M7s: off', 'AIOMetadata · Test: off'])
+})
+
+test('a Nuvio profile’s person merged into the main profile’s person: the main profile stays out of their row', async () => {
+  const { prisma, dataDir } = household()
+  for (const t of ['nuvioProfileRoute', 'profileMerge', 'watchStateCursor', 'watchStateEvent']) prisma[t] = table()
+  prisma.user.rows.push({ id: 'u-kids', username: 'Kids', accountId: 'default', createdAt: new Date(), providerType: 'nuvio', nuvioRefreshToken: 'enc:n', nuvioUserId: 'nuv-1', nuvioProfileId: 2 })
+  prisma.watchSyncSetting.rows.push(keptOn('u-kids', [{ side: 'nuvio:2', mode: 'both' }, { side: 'u-aiom|jellyfin:Test', mode: 'both', label: 'Test' }]))
+  await require('../server/utils/nuvioProfiles').mergeProfilePerson(prisma, { accountId: 'default', survivorId: 'u-nuvio', donorId: 'u-kids', profileName: 'Kids', dataDir })
+  assert.equal(prisma.user.rows.some((u) => u.id === 'u-kids'), false)
+  assert.deepEqual(saved(prisma, 'u-nuvio'), ['nuvio:2 both', 'u-aiom|jellyfin:Test both', 'nuvio:1 off'])
+  assert.deepEqual(await shown(prisma, 'u-nuvio'), ['Nuvio · M7s: off', 'Nuvio · Kids: both', 'AIOMetadata · Test: both'])
 })

@@ -462,10 +462,22 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
   return [...moved.values()]
 }
 
+// A person's own sign-ins as their setting names them, from SlickSync alone
+// (no network): the places that take part unless told otherwise (defaultMode).
+async function ownSides(tx, userId) {
+  const user = await tx.user?.findUnique({ where: { id: userId } })
+  if (!user) return []
+  const credentials = (await tx.userProviderCredential?.findMany({ where: { userId } })) || []
+  const own = user.providerType || 'stremio'
+  return [...new Set([own, ...credentials.map((c) => c.providerType)])]
+    .map((type) => (type === 'nuvio' ? `nuvio:${(type === own && Number(user.nuvioProfileId)) || 1}` : type))
+}
+
 /**
  * Two people became one: what they were kept in step with comes along.
  * `mapSide` names the leaving person's sign-in as the one who stays knows it
  * (a profile merged back into its account: "jellyfin" -> "jellyfin:Sam").
+ * Called while both are still there, each with only their own sign-ins.
  */
 async function rehome(tx, accountId, fromId, toId, mapSide = (s) => s) {
   if (!tx.watchSyncSetting) return
@@ -487,25 +499,33 @@ async function rehome(tx, accountId, fromId, toId, mapSide = (s) => s) {
   }
   const leaving = settings.find((s) => s.userId === fromId)
   const staying = settings.find((s) => s.userId === toId)
+  // The setting goes to someone who had nothing on. Their own sign-ins were on
+  // nobody's row, and left unsaid they would join this one (defaultMode): they
+  // are left out, unless it names them itself.
+  const takes = !!leaving?.enabled && !staying?.enabled
+  const taken = takes ? moved(parse(leaving.members, []), fromId, toId) : []
+  if (takes) {
+    const theirs = new Set((await ownSides(tx, fromId)).map(mapSide))
+    for (const side of await ownSides(tx, toId)) {
+      if (!theirs.has(side) && !taken.some((m) => m.side === side)) taken.push({ side, mode: 'off' })
+    }
+  }
   for (const s of settings) {
     if (s === leaving) continue
     const before = parse(s.members, [])
-    const brought = s === staying && leaving?.enabled ? parse(leaving.members, []) : []
-    const after = s === staying && !s.enabled && leaving?.enabled
-      ? moved(brought, fromId, toId)
-      : [...moved(before, s.userId, s.userId)]
-    if (s === staying && s.enabled) for (const m of moved(brought, fromId, toId)) {
+    const after = s === staying && takes ? taken : [...moved(before, s.userId, s.userId)]
+    if (s === staying && s.enabled && leaving?.enabled) for (const m of moved(parse(leaving.members, []), fromId, toId)) {
       const there = after.find((o) => o.side === m.side)
       if (!there) after.push(m); else if (there.mode === 'off') there.mode = m.mode
     }
-    const on = s === staying && !s.enabled && leaving?.enabled ? { enabled: true, enabledAt: leaving.enabledAt, lastPassAt: leaving.lastPassAt, nextUp: leaving.nextUp === true, missed: leaving.missed ?? null } : {}
+    const on = s === staying && takes ? { enabled: true, enabledAt: leaving.enabledAt, lastPassAt: leaving.lastPassAt, nextUp: leaving.nextUp === true, missed: leaving.missed ?? null } : {}
     const members = JSON.stringify(after)
     if (members !== s.members || on.enabled) await tx.watchSyncSetting.update({ where: { userId: s.userId }, data: { members, ...on } })
   }
   await tx.watchSyncMove.updateMany({ where: { userId: fromId }, data: { userId: toId } })
   if (!leaving) return
   if (!staying && leaving.enabled) {
-    await tx.watchSyncSetting.update({ where: { userId: fromId }, data: { userId: toId, members: JSON.stringify(moved(parse(leaving.members, []), fromId, toId)) } })
+    await tx.watchSyncSetting.update({ where: { userId: fromId }, data: { userId: toId, members: JSON.stringify(taken) } })
   } else {
     await tx.watchSyncSetting.deleteMany({ where: { userId: fromId } })
   }

@@ -297,6 +297,11 @@ async function mergeUsers(prisma, survivorId, donorId, accountId, { dataDir = pa
   const archive = { donorRows: {}, overwrittenSurvivorRows: {}, donorGroupIds: [], movedCredentialIds: [], droppedDonorCredentials: [], movedProfileIds: [], separatedProfileIds: [] }
 
   await runMembershipTransaction(prisma, donorFull.accountId, async (tx) => {
+    // What the donor was kept in step with goes along with their sign-in.
+    // First, while each still holds only their own sign-ins: that is how the
+    // survivor's own are told apart, and left out of a row that comes with the donor.
+    await require('./watchCopy/keepInStep').rehome(tx, accountId, donorId, survivorId)
+
     const survivorCredentials = await tx.userProviderCredential.findMany({ where: { userId: survivorId } })
     const donorCredentials = await tx.userProviderCredential.findMany({ where: { userId: donorId } })
     // A sign-in SlickSync made for a household Jellyfin server gives way to
@@ -401,9 +406,6 @@ async function mergeUsers(prisma, survivorId, donorId, accountId, { dataDir = pa
     // NOT adding the survivor to that group too, see getMergePreview's
     // groupsDiffer comment.
     archive.donorGroupIds = await require('./helpers/database').dropFromAllGroups(tx, donorFull.accountId, donorId)
-
-    // What the donor was kept in step with goes along with their sign-in.
-    await require('./watchCopy/keepInStep').rehome(tx, accountId, donorId, survivorId)
 
     // 6. The donor row itself is retired - its full state is captured in
     // `donor` below, written to the archive file right after this commits.
