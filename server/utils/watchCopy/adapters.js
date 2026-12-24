@@ -32,6 +32,11 @@ const msOf = (v) => {
 const posterFor = (id) => (/^tt\d+$/.test(id || '') ? `https://images.metahub.space/poster/medium/${id}/img` : null)
 // A Stremio video id that names an episode without a season: kitsu:9:4, never tt123:1:2.
 const flatVideoId = (id, vid) => !/^tt\d+$/.test(id) && vid.startsWith(`${id}:`) && !vid.slice(id.length + 1).includes(':')
+// Kitsu gives a show one season, and the Kitsu addon names its episodes
+// that way: kitsu:<show>:<episode>. Under mal:, anilist: and anidb: it hands
+// out the show's Kitsu id instead, so those have no form that can be told
+// from the id; tmdb: and tvdb: shows name a season.
+const KITSU_SHOW = /^kitsu:\d+$/
 
 // Cinemeta's episode list for a show, as Stremio numbers it.
 const CINEMETA = 'https://v3-cinemeta.strem.io'
@@ -277,8 +282,11 @@ const stremio = {
         st.timeOffset = r.position
         st.duration = r.duration || st.duration || 0
         if (item.type === 'series') {
-          // An item that names its episodes without a season keeps doing so in season 1.
-          const flat = r.season === 1 && flatVideoId(item.id, String(before?.state?.video_id || ''))
+          // An item that names its episodes without a season keeps doing so in
+          // season 1. One with no episode id of its own yet (new to Stremio,
+          // or never started there) gets the one Stremio's apps look for.
+          const own = String(before?.state?.video_id || '')
+          const flat = r.season === 1 && (own ? flatVideoId(item.id, own) : KITSU_SHOW.test(item.id))
           st.video_id = flat ? `${item.id}:${r.episode}` : `${item.id}:${r.season}:${r.episode}`
           st.season = r.season
           st.episode = r.episode
