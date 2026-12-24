@@ -7,6 +7,9 @@ const apps = require('../server/utils/removeViewingApps')
 const { removeViewing, restoreViewing } = require('../server/utils/removeViewing')
 const { userIdFor } = require('../server/utils/aiometadataHousehold')
 const { refOf, sideOf } = require('../server/utils/profileKeys')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 
 const UUID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 const ORIGIN = 'https://aiom.test'
@@ -47,6 +50,7 @@ function world({ version = 'v4.3.1', pages = true, password = 'pw', locked = [],
     episodeWatchHistory: [],
     watchActivity: [{ id: 'w1', accountId: 'a', userId: 'u1', itemId: 'tt0133093', date: new Date('2026-12-13T00:00:00Z'), watchTimeSeconds: 8160 }],
     watchSession: [],
+    credentials: [],
     trash: [],
   }
   const model = (rows) => ({
@@ -58,6 +62,7 @@ function world({ version = 'v4.3.1', pages = true, password = 'pw', locked = [],
   const prisma = {
     user: model('users'),
     jellyfinProfile: model('jellyfinProfile'),
+    userProviderCredential: model('credentials'),
     movieWatchHistory: model('movieWatchHistory'),
     episodeWatchHistory: model('episodeWatchHistory'),
     watchActivity: model('watchActivity'),
@@ -108,8 +113,9 @@ function world({ version = 'v4.3.1', pages = true, password = 'pw', locked = [],
     findItem: async (id, type) => `item:${type}:${id}`,
     setPlayedAt: async (itemId, at, profile) => { marked.push({ itemId, at, profile }) },
   }
-  const deps = { decrypt: (text) => text, createProvider: () => provider }
-  return { t, prisma, deps, sent, history, marked, expire: () => { validToken = 'gone' } }
+  const made = [] // the sign-in rows a provider was made from
+  const deps = { decrypt: (text) => text, createProvider: (row) => { made.push(row); return provider } }
+  return { t, prisma, deps, sent, history, marked, made, expire: () => { validToken = 'gone' } }
 }
 
 const DAY = { day: '2026-12-13', from: '2026-12-13T00:00:00.000Z', to: '2026-12-14T00:00:00.000Z' }
@@ -818,4 +824,113 @@ test('with the switch off nothing is sent to AIOMetadata', async () => {
   const r = await removeViewing(prisma, 'a', 'u1', { itemId: 'tt0133093', ...DAY }, deps)
   assert.deepEqual(r.apps, [])
   assert.equal(sent.length, 0)
+})
+
+// Alex merged into Jo, who is on Nuvio, as a merge leaves it
+// (server/utils/userMerge.js): Alex's row is gone and their sign-in is one of
+// Jo's, the household and the history are Jo's, and the merge's record holds
+// Alex's row - the only place the configuration password still is.
+function mergedIntoJo(w, t, { record = (donor) => ({ donorId: 'u1', survivorId: 'u4', donor }), file = 'u1-1766500000000.json' } = {}) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-merged-'))
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  const alex = w.t.users.find((u) => u.id === 'u1')
+  const held = record(alex)
+  if (held) {
+    fs.mkdirSync(path.join(dataDir, 'backup', 'merges'), { recursive: true })
+    fs.writeFileSync(path.join(dataDir, 'backup', 'merges', 'u1-1766500000000.json'), JSON.stringify(held))
+  }
+  w.t.users = w.t.users.filter((u) => u.id !== 'u1')
+  w.t.users.push({ id: 'u4', accountId: 'a', username: 'Jo', providerType: 'nuvio', nuvioRefreshToken: 'r-jo', nuvioUserId: 'n-jo' })
+  w.t.credentials.push({
+    id: 'c1', userId: 'u4', providerType: 'jellyfin', jellyfinServerKind: 'aiometadata', jellyfinServerUrl: alex.jellyfinServerUrl, jellyfinServerId: null,
+    jellyfinUserId: alex.jellyfinUserId, jellyfinUserName: 'Alex', jellyfinToken: alex.jellyfinToken, donorId: 'u1', mergeArchivePath: file, origin: null,
+  })
+  for (const p of w.t.jellyfinProfile) if (p.ownerUserId === 'u1') p.ownerUserId = 'u4'
+  for (const rows of ['movieWatchHistory', 'episodeWatchHistory', 'watchActivity', 'watchSession']) for (const r of w.t[rows]) if (r.userId === 'u1') r.userId = 'u4'
+  return { ...w, deps: { ...w.deps, dataDir } }
+}
+const OFFERED = [{ key: 'aiometadata', name: 'AIOMetadata' }]
+
+test('an AIOMetadata sign-in that came from a merge: offered, taken out and put back as their own would be', async (t) => {
+  apps.forgetForTests()
+  const w = mergedIntoJo(world(), t)
+  assert.deepEqual(await apps.appsFor(w.prisma, 'a', 'u4', w.deps), OFFERED)
+  assert.deepEqual(await apps.appsFor(w.prisma, 'a', 'u2', w.deps), OFFERED, 'a separated household user still goes with that password')
+  assert.deepEqual(w.sent.filter((s) => s.session).map((s) => s.session), [{ password: 'pw' }], 'opened with the password the sign-in was added with')
+
+  const r = await removeViewing(w.prisma, 'a', 'u4', { itemId: 'tt0133093', ...DAY, apps: ['aiometadata'] }, w.deps)
+  assert.deepEqual(r.apps, [{ key: 'aiometadata', name: 'AIOMetadata', outcome: 'unwatched' }])
+  assert.deepEqual(w.sent.find((s) => s.remove).remove, { itemId: 'item:movie:tt0133093', at: Date.parse('2026-12-13T21:30:00Z'), profile: '' })
+  assert.deepEqual(w.history[''], [], 'its only viewing is gone there')
+
+  const back = await restoreViewing(w.prisma, JSON.parse(w.t.trash[0].payload), 'a', w.deps)
+  assert.equal(back.inApps, 1)
+  assert.deepEqual(w.marked, [{ itemId: 'item:movie:tt0133093', at: Date.parse('2026-12-13T21:30:00Z'), profile: null }], 'marked watched on its own date')
+  assert.equal(w.made.length, 2, 'once to take it out, once to put it back')
+  for (const row of w.made) {
+    assert.deepEqual([row.id, row.providerType, row.jellyfinServerKind, row.jellyfinToken, row.jellyfinUserId], ['u4', 'jellyfin', 'aiometadata', 'tok-alex', MAIN_ID], 'reached with the sign-in the merge gave them, never their Nuvio one')
+  }
+  const jo = w.t.users.find((u) => u.id === 'u4')
+  assert.deepEqual([jo.providerType, jo.aioConfigId, jo.aioConfigPassword], ['nuvio', undefined, undefined], 'nothing is written on their own row')
+})
+
+test('a sign-in that came from a merge: a viewing of a household user of theirs is found on that profile', async (t) => {
+  apps.forgetForTests()
+  const at = Date.parse('2026-12-13T21:35:00Z')
+  const w = mergedIntoJo(world({ viewings: { '': [at], kid: [at] } }), t)
+  Object.assign(w.t.movieWatchHistory[0], { profileLabel: 'Kid', profileKey: sideOf(KID) })
+  const r = await removeViewing(w.prisma, 'a', 'u4', { itemId: 'tt0133093', ...DAY, apps: ['aiometadata'] }, w.deps)
+  assert.equal(r.apps[0].outcome, 'unwatched')
+  assert.deepEqual(w.sent.filter((s) => s.remove).map((s) => s.remove.profile), ['kid'], 'Kid alone is asked')
+  assert.deepEqual([w.history.kid, w.history['']], [[], [at]], 'the main profile keeps its own')
+  await restoreViewing(w.prisma, JSON.parse(w.t.trash[0].payload), 'a', w.deps)
+  assert.equal(w.marked[0].profile, refOf(KID), 'marked watched again on Kid')
+})
+
+test('a sign-in that came from a merge is not offered when SlickSync cannot tell its password', async (t) => {
+  const offered = async (w, id = 'u4') => { apps.forgetForTests(); return (await apps.appsFor(w.prisma, 'a', id, w.deps)).length === 1 }
+  const sessions = (w) => w.sent.filter((s) => s.session).length
+  const GONE = { key: 'aiometadata', userId: 'u4', itemId: 'item:movie:tt0133093', done: [{ at: 1, outcome: 'unwatched', profile: null }] }
+
+  let w = mergedIntoJo(world(), t, { record: () => null })
+  assert.equal(await offered(w), false, 'the merge’s record is gone')
+  const r = await removeViewing(w.prisma, 'a', 'u4', { itemId: 'tt0133093', ...DAY, apps: ['aiometadata'] }, w.deps)
+  assert.equal(r.apps[0].outcome, 'unavailable', 'and asking anyway says so')
+  assert.equal(await offered(w, 'u2'), false, 'nor for whoever goes with that password')
+  assert.equal(sessions(w), 0, 'AIOMetadata is not asked with a password SlickSync does not have')
+
+  w = mergedIntoJo(world(), t, { record: (donor) => ({ donorId: 'u9', survivorId: 'u4', donor }) })
+  assert.equal(await offered(w), false, 'the record is of another merge')
+
+  w = mergedIntoJo(world(), t, { record: (donor) => ({ donorId: 'u1', survivorId: 'u4', donor: { ...donor, accountId: 'b' } }) })
+  assert.equal(await offered(w), false, 'the record is of another account')
+
+  w = mergedIntoJo(world(), t, { record: (donor) => ({ donorId: 'u1', survivorId: 'u4', donor: { ...donor, jellyfinUserId: userIdFor(UUID, 'gran') } }) })
+  assert.equal(await offered(w), false, 'the record is of another user of that server')
+
+  w = mergedIntoJo(world(), t, { record: (donor) => ({ donorId: 'u1', survivorId: 'u4', donor: { ...donor, jellyfinServerUrl: 'https://other.test/jellyfin/' + UUID } }) })
+  assert.equal(await offered(w), false, 'the record is of another server')
+
+  w = mergedIntoJo(world(), t, { record: (donor) => ({ donorId: 'u1', survivorId: 'u4', donor: { ...donor, aioConfigPassword: null } }) })
+  assert.equal(await offered(w), false, 'they were added without the password')
+
+  w = mergedIntoJo(world(), t, { file: '../merges/u1-1766500000000.json' })
+  assert.equal(await offered(w), false, 'a record named with a folder is not read')
+
+  w = mergedIntoJo(world(), t)
+  w.t.credentials[0].jellyfinToken = null
+  assert.equal(await offered(w), false, 'the sign-in needs reconnecting')
+
+  w = mergedIntoJo(world(), t)
+  w.t.credentials[0].jellyfinServerKind = 'aiostreams'
+  assert.equal(await offered(w), false, 'it is not an AIOMetadata sign-in')
+  assert.equal(await apps.putBack(w.prisma, 'a', GONE, w.deps), 0)
+  assert.equal(w.made.length, 0, 'and the Trash puts nothing back through a sign-in of another kind')
+
+  w = mergedIntoJo(world(), t)
+  assert.equal(await offered(w), true, 'and with all of it there, it is')
+  w.t.credentials.length = 0
+  assert.equal(await offered(w), false, 'the merge undone: the sign-in is no longer theirs')
+  assert.equal(await apps.putBack(w.prisma, 'a', GONE, w.deps), 0, 'and the Trash puts nothing back through their Nuvio sign-in')
+  assert.equal(w.made.length, 0)
 })

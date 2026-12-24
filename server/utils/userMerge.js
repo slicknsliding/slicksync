@@ -127,6 +127,35 @@ function readArchive(dataDir, file) {
 }
 
 /**
+ * The configuration a merged-in AIOStreams or AIOMetadata sign-in was added
+ * with: { aioConfigId, aioConfigPassword } (the password as it is stored),
+ * both null when SlickSync can't tell. A merge keeps the sign-in alone; the
+ * configuration password stays on the absorbed person's row in that merge's
+ * record, which Undo merge puts back - so it is read from there, and nothing
+ * is written on the person it was merged into.
+ */
+const mergedConfigs = new Map() // the record's path -> what it holds of the absorbed sign-in
+function configOfMerged(credential, accountId, { dataDir = path.join(process.cwd(), 'data') } = {}) {
+  const none = { aioConfigId: null, aioConfigPassword: null }
+  const file = credential?.mergeArchivePath
+  if (!file || !credential.donorId || file !== path.basename(file)) return none
+  const key = path.join(dataDir, 'backup', 'merges', file)
+  let held = mergedConfigs.get(key)
+  if (!held) {
+    const archive = readArchive(dataDir, file)
+    if (!archive?.donor) return none // not kept: a record that can't be read now may be readable later
+    const d = archive.donor
+    held = { donorId: archive.donorId, accountId: d.accountId, jellyfinServerUrl: d.jellyfinServerUrl, jellyfinUserId: d.jellyfinUserId, aioConfigId: d.aioConfigId || null, aioConfigPassword: d.aioConfigPassword || null }
+    mergedConfigs.set(key, held)
+    if (mergedConfigs.size > 200) mergedConfigs.delete(mergedConfigs.keys().next().value)
+  }
+  // Only the record of this very sign-in: that person of this account, that
+  // server, that user.
+  if (held.donorId !== credential.donorId || held.accountId !== accountId || !held.jellyfinUserId || held.jellyfinUserId !== credential.jellyfinUserId || held.jellyfinServerUrl !== credential.jellyfinServerUrl) return none
+  return { aioConfigId: held.aioConfigId, aioConfigPassword: held.aioConfigPassword }
+}
+
+/**
  * Merges made before Dec 16 2026 left the donor's own merged-in sign-ins,
  * and its AIOStreams/AIOMetadata household, under the donor's id - which no
  * longer exists, so nothing read them again: merging a Stremio+Nuvio person
@@ -577,5 +606,5 @@ module.exports = {
   getMergePreview, getUndoInfo, mergeUsers, undoMerge,
   // Shared with nuvioProfiles.js, which merges profile people the same way.
   pickSurvivorRow, migrateTable, runLongTransaction, NATURAL_KEY,
-  rehomeLeftSignIns, signInsOf,
+  rehomeLeftSignIns, signInsOf, configOfMerged,
 }

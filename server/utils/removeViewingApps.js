@@ -14,7 +14,8 @@
 // (POST /api/own-page/<uuid>/session -> { token, profiles }, the token sent
 // as x-own-page), so the switch is offered only when:
 //   - SlickSync keeps the password (aiometadataHousehold.rememberAccess); a
-//     household user separated into a person of their own uses their owner's;
+//     household user separated into a person of their own uses their owner's,
+//     and a sign-in that came from a merge the one it was added with;
 //   - the instance has its personal pages on (JELLYFIN_OWN_PAGES there,
 //     read from /api/own-page/status);
 //   - the person's profile opens without a PIN (SlickSync never keeps PINs).
@@ -52,14 +53,39 @@ function defaultDeps(accountId) {
 }
 
 /**
+ * The person's row as their Jellyfin-type sign-in: their own, or the
+ * AIOMetadata one a merge gave them beside the sign-in it kept - with the
+ * configuration it was added with, read from the merge's record
+ * (userMerge.configOfMerged). Null when they have neither.
+ */
+async function signInOf(prisma, accountId, userId, dataDir) {
+  const own = await prisma.user.findFirst({ where: { id: userId, accountId }, select: OWNER_SELECT })
+  if (!own || own.providerType === 'jellyfin') return own
+  const c = await prisma.userProviderCredential.findFirst({ where: { userId: own.id, providerType: 'jellyfin' } })
+  if (c?.jellyfinServerKind !== KEY) return null
+  return {
+    ...own,
+    providerType: 'jellyfin',
+    jellyfinServerUrl: c.jellyfinServerUrl,
+    jellyfinServerKind: c.jellyfinServerKind,
+    jellyfinServerId: c.jellyfinServerId,
+    jellyfinUserId: c.jellyfinUserId,
+    jellyfinUserName: c.jellyfinUserName,
+    jellyfinToken: c.jellyfinToken,
+    __credentialId: c.id,
+    ...require('./userMerge').configOfMerged(c, own.accountId, dataDir ? { dataDir } : undefined),
+  }
+}
+
+/**
  * Whose configuration it is and which of its users are this person:
  * { me, where: { base, uuid, password }, targets: [{ jellyfinUserId, profile }] }
  * - `profile` is how SlickSync reads that user on `me`'s sign-in: by its id
  * there ("id:<user id>", utils/profileKeys.js), which a rename doesn't change
  * (null: the sign-in's own user). Null when SlickSync can't reach it.
  */
-async function accessOf(prisma, accountId, userId, decrypt) {
-  const me = await prisma.user.findFirst({ where: { id: userId, accountId }, select: OWNER_SELECT })
+async function accessOf(prisma, accountId, userId, decrypt, dataDir) {
+  const me = await signInOf(prisma, accountId, userId, dataDir)
   if (!me || me.providerType !== 'jellyfin' || me.jellyfinServerKind !== KEY || !me.jellyfinToken) return null
   if (canManage(me) && configOf(me.jellyfinServerUrl)) {
     // Household users merged into them watch as them - those SlickSync can
@@ -74,7 +100,7 @@ async function accessOf(prisma, accountId, userId, decrypt) {
   // A household user separated into a person of their own: their own sign-in,
   // their owner's password.
   const own = await prisma.jellyfinProfile.findFirst({ where: { ownUserId: me.id }, select: { ownerUserId: true, jellyfinUserId: true } })
-  const owner = own && await prisma.user.findFirst({ where: { id: own.ownerUserId, accountId }, select: OWNER_SELECT })
+  const owner = own && await signInOf(prisma, accountId, own.ownerUserId, dataDir)
   if (!owner || !canManage(owner) || !configOf(owner.jellyfinServerUrl)) return null
   return { me, where: accessFor(owner, decrypt), targets: [{ jellyfinUserId: own.jellyfinUserId || me.jellyfinUserId, profile: null }] }
 }
@@ -163,7 +189,7 @@ function openTargets(access, session) {
 }
 
 async function usable(prisma, accountId, userId, deps) {
-  const access = await accessOf(prisma, accountId, userId, deps.decrypt).catch(() => null)
+  const access = await accessOf(prisma, accountId, userId, deps.decrypt, deps.dataDir).catch(() => null)
   if (!access) return null
   const { aiomAtLeast } = require('../providers/jellyfin')
   if (!(await aiomAtLeast(access.me.jellyfinServerUrl, MIN_VERSION))) return null
@@ -301,7 +327,7 @@ async function putBack(prisma, accountId, record, deps = defaultDeps(accountId))
   if (record?.key !== KEY) return 0
   const unwatched = (record.done || []).filter((d) => d.outcome === 'unwatched')
   if (!unwatched.length) return 0
-  const me = await prisma.user.findFirst({ where: { id: record.userId, accountId }, select: OWNER_SELECT })
+  const me = await signInOf(prisma, accountId, record.userId, deps.dataDir)
   const provider = me && deps.createProvider(me, { prisma })
   if (!provider) return 0
   let restored = 0
