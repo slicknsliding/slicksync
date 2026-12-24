@@ -37,6 +37,18 @@ const flatVideoId = (id, vid) => !/^tt\d+$/.test(id) && vid.startsWith(`${id}:`)
 // out the show's Kitsu id instead, so those have no form that can be told
 // from the id; tmdb: and tvdb: shows name a season.
 const KITSU_SHOW = /^kitsu:\d+$/
+// Kitsu, MyAnimeList, AniList and AniDB each list one season of a show as an
+// entry of its own, and an addon may name such a show's episodes by another
+// of the four: AIOMetadata gives a MyAnimeList show Kitsu episode ids
+// (mal:123 at kitsu:456:7) unless it is set otherwise. That is episode 7 of
+// the one season, not season 456. Returns the id the episodes go by
+// ('kitsu:456'), or null when the episode id is no such thing.
+const ANIME_ENTRY = /^(?:kitsu|mal|anilist|anidb):\d+$/
+const otherEntry = (id, vid) => {
+  if (!ANIME_ENTRY.test(id) || vid.startsWith(`${id}:`)) return null
+  const at = vid.lastIndexOf(':')
+  return at > 0 && /^\d+$/.test(vid.slice(at + 1)) && ANIME_ENTRY.test(vid.slice(0, at)) ? vid.slice(0, at) : null
+}
 
 // Cinemeta's episode list for a show, as Stremio numbers it.
 const CINEMETA = 'https://v3-cinemeta.strem.io'
@@ -219,10 +231,11 @@ const stremio = {
         else if (pos > 0 && !(dur > 0 && pos >= dur * FINISHED)) t.resume = { position: pos, duration: dur, at }
       } else {
         if (st.watched) series.push(t)
-        // tt123:1:2; an id without seasons (kitsu:9:4) is show:episode.
+        // tt123:1:2; an id without seasons (kitsu:9:4) is show:episode, and so
+        // is one that goes by another id for the show (mal:7 at kitsu:9:4).
         const vid = String(st.video_id || '')
         const v = vid.split(':')
-        const season = flatVideoId(id, vid) ? 1 : Number(v[v.length - 2])
+        const season = flatVideoId(id, vid) || otherEntry(id, vid) ? 1 : Number(v[v.length - 2])
         const episode = Number(v[v.length - 1])
         if (pos > 0 && Number.isInteger(season) && Number.isInteger(episode) && !(dur > 0 && pos >= dur * FINISHED)) {
           t.resume = { season, episode, position: pos, duration: dur, at }
@@ -354,11 +367,13 @@ const stremio = {
         st.duration = r.duration || st.duration || 0
         if (item.type === 'series') {
           // An item that names its episodes without a season keeps doing so in
-          // season 1. One with no episode id of its own yet (new to Stremio,
+          // season 1, under the id they go by (its own, or another one for
+          // the show). One with no episode id of its own yet (new to Stremio,
           // or never started there) gets the one Stremio's apps look for.
           const own = String(before?.state?.video_id || '')
+          const entry = r.season === 1 ? otherEntry(item.id, own) : null
           const flat = r.season === 1 && (own ? flatVideoId(item.id, own) : KITSU_SHOW.test(item.id))
-          st.video_id = flat ? `${item.id}:${r.episode}` : `${item.id}:${r.season}:${r.episode}`
+          st.video_id = entry ? `${entry}:${r.episode}` : flat ? `${item.id}:${r.episode}` : `${item.id}:${r.season}:${r.episode}`
           st.season = r.season
           st.episode = r.episode
         } else st.video_id = item.id

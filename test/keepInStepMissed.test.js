@@ -1389,6 +1389,16 @@ test('Stremio: a resume point keeps the form of the item’s own episode id (kit
   assert.equal(await to('tt5', 'tt5:1:4'), 'tt5:1:5')
   // One that names a season itself keeps that too, whatever kind of id it is under.
   assert.equal(await to('kitsu:9', 'kitsu:9:1:4'), 'kitsu:9:1:5')
+  // Episodes that go by another id for the show keep that id (AIOMetadata: a MyAnimeList show at Kitsu episode ids).
+  assert.equal(await to('mal:77', 'kitsu:9:4'), 'kitsu:9:5')
+  assert.equal(await to('anilist:77', 'kitsu:9:4'), 'kitsu:9:5')
+  assert.equal(await to('anidb:77', 'kitsu:9:4'), 'kitsu:9:5')
+  assert.equal(await to('kitsu:9', 'mal:77:4'), 'mal:77:5')
+  // Not in another season, and not under an id that names its seasons: as before.
+  assert.equal(await to('mal:77', 'kitsu:9:4', 2), 'mal:77:2:5')
+  assert.equal(await to('tmdb:7', 'kitsu:9:4'), 'tmdb:7:1:5')
+  assert.equal(await to('tt5', 'kitsu:9:4'), 'tt5:1:5')
+  assert.equal(await to('mal:77', 'tt9:1:4'), 'mal:77:1:5')
 })
 
 test('Stremio: a show with no episode id of its own yet gets the form its kind of id has there', async () => {
@@ -1442,6 +1452,60 @@ test('Keep in step: anime stopped in Stremio and carried on elsewhere moves on i
   await w.pass()
   assert.deepEqual([tom[0].state.video_id, tom[0].state.timeOffset], ['kitsu:9:5', 5 * MIN])
   assert.deepEqual(w.stored(), [])
+})
+
+test('Stremio read: the episode a show is stopped at, by the form of its episode id', async () => {
+  const at = async (id, video_id) => {
+    forgetForTests()
+    const read = await ADAPTERS.stremio.read({ getLibrary: async () => [held(id, { video_id, timeOffset: 10 * MIN, duration: 24 * MIN })] }, null, { fetch: noNetwork })
+    const r = read.state.get(id)?.resume
+    return r ? [r.season, r.episode] : null
+  }
+  assert.deepEqual(await at('tt5', 'tt5:2:4'), [2, 4])
+  assert.deepEqual(await at('tmdb:7', 'tmdb:7:2:4'), [2, 4])
+  assert.deepEqual(await at('kitsu:9', 'kitsu:9:4'), [1, 4])
+  assert.deepEqual(await at('mal:77', 'mal:77:4'), [1, 4])
+  // Another id for the same one-season entry: that episode, not a season by the other id's number.
+  assert.deepEqual(await at('mal:77', 'kitsu:9:4'), [1, 4])
+  assert.deepEqual(await at('anilist:77', 'kitsu:9:4'), [1, 4])
+  assert.deepEqual(await at('anidb:77', 'kitsu:9:4'), [1, 4])
+  assert.deepEqual(await at('kitsu:9', 'mal:77:4'), [1, 4])
+  // An IMDb episode id under such a show names its season, as before.
+  assert.deepEqual(await at('mal:77', 'tt9:2:4'), [2, 4])
+})
+
+test('Keep in step: anime whose episodes Stremio names by another id for the show (mal:7 at kitsu:9:4) is passed on as that episode', async () => {
+  // AIOMetadata gives a MyAnimeList show Kitsu episode ids: episode 4 of its one season, not season 9.
+  for (const [id, vid] of [['mal:7', 'kitsu:9:4'], ['anilist:7', 'kitsu:9:4'], ['anidb:7', 'kitsu:9:4'], ['kitsu:9', 'mal:7:4']]) {
+    const sam = server('aiometadata', { [id]: [1, 2, 3, 4, 5] })
+    const tom = [held(id, { video_id: vid, timeOffset: 10 * MIN, duration: 40 * MIN, lastWatched: new Date(AT).toISOString() }, { name: 'Anime', _mtime: new Date(AT).toISOString() })]
+    const w = world({ Tom: tom, Sam: sam })
+    w.deps.fetch = noNetwork
+    for (let i = 0; i < 3; i++) await w.pass()
+    assert.deepEqual(w.nuvioData.progress.map((p) => [p.content_id, p.season, p.episode, p.position]), [[id, 1, 4, 10 * MIN]], id)
+    assert.deepEqual(sam.calls, [`${id}/4`], id)
+    assert.deepEqual(rows(await w.list()), [['S1 E4 · 30 min left', ['Nuvio · Chris', 'AIOMetadata · Sam'], undefined]], id)
+    assert.deepEqual(w.stored(), [], id)
+    assert.equal(tom[0].state.video_id, vid, id)
+  }
+})
+
+test('Keep in step: such anime carried on elsewhere moves on in Stremio under the id its episodes go by', async () => {
+  for (const [id, vid, next] of [['mal:7', 'kitsu:9:4', 'kitsu:9:5'], ['kitsu:9', 'mal:7:4', 'mal:7:5']]) {
+    const tom = [held(id, { video_id: vid, timeOffset: 10 * MIN, duration: 40 * MIN }, { name: 'Anime' })]
+    const w = world({ Tom: tom })
+    w.deps.fetch = noNetwork
+    w.nuvioData.progress.push({ ...stopped(5, 5), content_id: id, progress_key: `${id}_s1e5` })
+    await w.pass()
+    assert.deepEqual([tom[0]._id, tom[0].state.video_id, tom[0].state.timeOffset], [id, next, 5 * MIN], id)
+    // Read back as that episode at the same place: nothing more to do, either way.
+    const first = JSON.stringify(tom)
+    await w.pass()
+    assert.equal(JSON.stringify(tom), first, id)
+    assert.equal(w.nuvioData.progress.length, 1, id)
+    assert.equal(w.moves.length, 1, id)
+    assert.deepEqual(w.stored(), [], id)
+  }
 })
 
 test('a title that reached the place under another kind of id is not said to be missing there', async () => {
