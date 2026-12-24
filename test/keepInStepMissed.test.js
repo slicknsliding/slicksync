@@ -2000,3 +2000,75 @@ test('Keep in step into Stremio: a live channel Stremio holds itself is left exa
     assert.equal(w.setting.lastError, null)
   }
 })
+
+// --------------------------- a special finished on a Stremio or Nuvio place
+
+// Both keep a finished special, but what is read of a show leaves specials
+// out, so the plan can't see that one is finished there.
+const SPECIAL_LIST = [{ id: 'tt5:0:1', season: 0, episode: 1 }, { id: 'tt5:0:2', season: 0, episode: 2 }, { id: 'tt5:1:1', season: 1, episode: 1 }, { id: 'tt5:1:2', season: 1, episode: 2 }]
+const specialList = async () => ({ ok: true, json: async () => ({ meta: { videos: SPECIAL_LIST } }) })
+const finishedIn = (...vids) => bits.writeWatched(new Set(vids), bits.orderVideos(SPECIAL_LIST))
+// Tom's show in Stremio as the app leaves it when an episode ends: counted, nothing to continue.
+const tomFinished = (...vids) => held('tt5', { watched: finishedIn(...vids), timesWatched: 1, flaggedWatched: 1, video_id: vids[vids.length - 1], duration: 40 * MIN, lastWatched: new Date(AT + MIN).toISOString() }, { name: 'T-Rex', _mtime: new Date(AT + MIN).toISOString() })
+const specialNo = (n, position, at = AT) => ({ ...special(position, at), episode: n, progress_key: `tt5_s0e${n}` })
+
+test('Keep in step into Stremio: a special finished there is not put back to where it was stopped elsewhere', async () => {
+  // Started on Nuvio, finished on Stremio a minute later.
+  const tom = [tomFinished('tt5:0:1')]
+  const before = JSON.stringify(tom)
+  const w = world({ Tom: tom })
+  w.deps.fetch = specialList
+  w.nuvioData.progress.push(special(10))
+  for (let i = 0; i < 4; i++) await w.pass()
+  assert.equal(JSON.stringify(tom), before)
+  assert.deepEqual(rows(await w.list()), [])
+  assert.deepEqual(w.stored(), [])
+  assert.equal(w.setting.lastError, null)
+  // Another special of the show, stopped elsewhere: that one still follows.
+  w.nuvioData.progress.push(specialNo(2, 12, NOW + 15 * MIN))
+  await w.pass()
+  assert.deepEqual([tom[0].state.video_id, tom[0].state.timeOffset], ['tt5:0:2', 12 * MIN])
+  assert.deepEqual(bits.readWatched(tom[0].state.watched, bits.orderVideos(SPECIAL_LIST)), new Set(['tt5:0:1']), 'what was finished there stays finished')
+})
+
+test('Keep in step into Stremio: a special not finished there still follows, and so does a show with no episode list', async () => {
+  for (const [what, id, list, item] of [
+    ['another special finished there', 'tt5', specialList, tomFinished('tt5:0:2')],
+    ['never opened there', 'tt5', specialList, held('tt5')],
+    ['not there at all', 'tt5', specialList, null],
+    ['a show Stremio has no list for', 'kitsu:9', noNetwork, held('kitsu:9')],
+  ]) {
+    const tom = item ? [item] : []
+    const w = world({ Tom: tom })
+    w.deps.fetch = list
+    w.nuvioData.progress.push({ ...special(10), content_id: id, progress_key: `${id}_s0e1` })
+    await w.pass()
+    assert.deepEqual(tom.map((i) => [i._id, i.state.video_id, i.state.timeOffset]), [[id, `${id}:0:1`, 10 * MIN]], what)
+    const first = JSON.stringify(tom)
+    for (let i = 0; i < 3; i++) await w.pass()
+    assert.equal(JSON.stringify(tom), first, `${what}: written once`)
+  }
+})
+
+test('Keep in step into Nuvio: a special finished there is not put back to where it was stopped elsewhere', async () => {
+  // Started on Stremio, finished on Nuvio a minute later.
+  const stoppedIn = (vid) => held('tt5', { video_id: vid, timeOffset: 10 * MIN, duration: 40 * MIN, lastWatched: new Date(AT).toISOString() }, { name: 'T-Rex', removed: true, temp: true, _mtime: new Date(AT).toISOString() })
+  const tom = [stoppedIn('tt5:0:1')]
+  const w = world({ Tom: tom })
+  w.deps.fetch = specialList
+  w.nuvioData.watched.push({ ...seen(1, AT + MIN), season: 0 })
+  for (let i = 0; i < 4; i++) await w.pass()
+  assert.deepEqual(w.nuvioData.progress, [])
+  assert.equal(w.nuvioData.watched.length, 1)
+  assert.deepEqual(rows(await w.list()), [])
+  assert.deepEqual(w.stored(), [])
+  assert.equal(w.setting.lastError, null)
+  // Another special of the show still follows, and so does this one when it isn't finished there.
+  for (const [what, vid, finished] of [['another special', 'tt5:0:2', [1]], ['this one, not finished there', 'tt5:0:1', []]]) {
+    const o = world({ Tom: [stoppedIn(vid)] })
+    o.deps.fetch = specialList
+    for (const n of finished) o.nuvioData.watched.push({ ...seen(n, AT + MIN), season: 0 })
+    for (let i = 0; i < 4; i++) await o.pass()
+    assert.deepEqual(o.nuvioData.progress.map((p) => [p.progress_key, p.position]), [[`tt5_s0e${vid.slice(-1)}`, 10 * MIN]], what)
+  }
+})

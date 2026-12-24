@@ -144,6 +144,21 @@ function touch(t, at) {
 
 // ---------------------------------------------------------------- Stremio
 
+// A special is not among what Stremio's and Nuvio's read() keep of a show,
+// so the plan can't tell that one is finished on the place it writes to.
+// Each of those readers notes the specials its place has finished
+// (`specials`: title id -> Set of 's:e'), and a stopping point from elsewhere
+// never goes onto one of those: started in one app and finished in another,
+// it would come back partway.
+const noteSpecial = (specials, id, s, e) => { if (!specials.has(id)) specials.set(id, new Set()); specials.get(id).add(epKey(s, e)) }
+const finishedSpecial = (read, item, r) => item.type === 'series' && r?.season != null && r.season <= 0 && !!read.specials?.get(item.id)?.has(epKey(r.season, r.episode))
+// What a writer goes by: the title's changes, without such a stopping point.
+const changesOf = (read, item) => (finishedSpecial(read, item, item.changes.resume) ? { ...item.changes, resume: null } : item.changes)
+// A stopping point and nothing else: left on a finished special, nothing is written.
+const onlyResume = (c) => !!c.resume && !c.markWatched && !c.addLibrary && !c.addEpisodes?.length && !c.endResume?.length
+// What such a place has of that special, for the Copy page.
+const asFinished = (r) => ({ type: 'series', episodes: new Map([[epKey(r.season, r.episode), 0]]), resume: null })
+
 // A show Stremio counts as watched, with nothing to continue or carried on
 // with since `markAt`: just as a whole-show mark from then would leave it.
 const countedWatched = (st, markAt) => (Number(st?.timesWatched) || 0) > 0 && (Number(st?.flaggedWatched) || 0) > 0 &&
@@ -157,6 +172,7 @@ const stremio = {
     // Held as another kind (Stremio keeps a live channel as "tv"): nothing is
     // read from one, and write() leaves it as it is.
     const other = new Set()
+    const specials = new Map()
     const series = []
     for (const it of Array.isArray(items) ? items : []) {
       const id = it?._id
@@ -205,20 +221,24 @@ const stremio = {
         const parts = vid.split(':')
         const s = Number(parts[parts.length - 2])
         const e = Number(parts[parts.length - 1])
-        if (Number.isInteger(s) && Number.isInteger(e) && s > 0) t.episodes.set(epKey(s, e), at)
+        if (!Number.isInteger(s) || !Number.isInteger(e)) continue
+        if (s > 0) t.episodes.set(epKey(s, e), at)
+        else noteSpecial(specials, t.id, s, e)
       }
     })
     for (const [id, t] of state) if (t.type === 'series' && !t.episodes.size && !t.resume && !t.inLibrary) state.delete(id)
-    return { state, raw, other }
+    return { state, raw, other, specials }
   },
 
   // A title write() would leave exactly as it is, told from what was read:
   // the Copy page lists one as "will copy" only when it will. Returns
-  // { outcome: 'there', has } with what Stremio has of it, { outcome: 'none' }
-  // for one Stremio has no way to take, or null when it copies.
+  // { outcome: 'there' | 'further', has } with what Stremio has of it,
+  // { outcome: 'none' } for one Stremio has no way to take, or null when it
+  // copies.
   kept(_provider, read, item, deps = {}) {
     if (read.other?.has(item.id)) return { outcome: 'none' }
     const c = item.changes
+    if (onlyResume(c) && finishedSpecial(read, item, c.resume)) return { outcome: 'further', has: asFinished(c.resume) }
     if (item.type !== 'series' || !c.markWatched || c.resume || c.addLibrary || c.addEpisodes?.length) return null
     const st = read.raw.get(item.id)?.state
     if (!countedWatched(st, c.markWatched.at || deps.now || Date.now())) return null
@@ -234,7 +254,7 @@ const stremio = {
     const skipped = []
     const unlisted = []
     for (const item of items) {
-      const c = item.changes
+      const c = changesOf(read, item)
       // A new item under an id Stremio holds as another kind would take its
       // place: their channel gone from the library, and a show where it was.
       if (read.other?.has(item.id)) { skipped.push(item.key); continue }
@@ -406,6 +426,7 @@ const nuvio = {
     const profileId = Number(profile) || 1
     const ws = await provider.getWatchState(profileId)
     const state = new Map()
+    const specials = new Map()
     const get = (id, type, name, poster) => {
       let t = state.get(id)
       if (!t) { t = blankTitle(id, type, name, poster); state.set(id, t) }
@@ -419,7 +440,9 @@ const nuvio = {
       const at = msOf(w.watched_at)
       const isEp = w.season != null && w.episode != null
       const t = get(id, isEp ? 'series' : nuvioType(w.content_type), w.title)
-      if (isEp) { if (Number(w.season) > 0) t.episodes.set(epKey(Number(w.season), Number(w.episode)), at) } else t.watchedAt = at
+      if (!isEp) t.watchedAt = at
+      else if (Number(w.season) > 0) t.episodes.set(epKey(Number(w.season), Number(w.episode)), at)
+      else if (Number.isInteger(Number(w.season)) && Number.isInteger(Number(w.episode))) noteSpecial(specials, id, Number(w.season), Number(w.episode))
       touch(t, at)
     }
     for (const p of ws.progress) {
@@ -444,10 +467,17 @@ const nuvio = {
       touch(t, msOf(l.added_at))
     }
     return {
-      state, profileId,
+      state, profileId, specials,
       library: new Map(ws.library.map((l) => [l.content_id, l])),
       progress: new Map(ws.progress.filter((p) => p.progress_key).map((p) => [p.progress_key, p])),
     }
+  },
+
+  // A title write() would leave exactly as it is, for the Copy page (see
+  // stremio.kept): a stopping point for a special finished here.
+  kept(_provider, read, item) {
+    const c = item.changes
+    return onlyResume(c) && finishedSpecial(read, item, c.resume) ? { outcome: 'further', has: asFinished(c.resume) } : null
   },
 
   async write(provider, read, items, deps = {}) {
@@ -456,12 +486,14 @@ const nuvio = {
     const watched = []
     const progress = []
     const library = []
+    const skipped = [] // nothing written, and nothing to say
     const ended = [] // resume points of what is now finished
     // at: when the copy ran - undo leaves alone what changed after it.
     // progress holds what each resume point was before (null: there was none).
     const undo = { kind: 'nuvio', profileId, at: now, watched: [], progress: [], library: [] }
     for (const item of items) {
-      const c = item.changes
+      const c = changesOf(read, item)
+      if (!c.resume && onlyResume(item.changes)) { skipped.push(item.key); continue }
       const ctype = item.type === 'movie' ? 'movie' : 'series'
       const endResume = (season, episode, at) => {
         for (const [key, row] of read.progress || []) {
@@ -515,7 +547,7 @@ const nuvio = {
     }
     for (let i = 0; i < library.length; i += 200) await provider.pushLibraryItems(profileId, library.slice(i, i + 200))
     undo.at = deps.now || Date.now()
-    return { undo, written: items.length, failed: [], missed: [], skipped: [], own }
+    return { undo, written: items.length - skipped.length, failed: [], missed: [], skipped, own }
   },
 
   // Takes back what the copy wrote - except what they've watched since (a

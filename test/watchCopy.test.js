@@ -594,12 +594,18 @@ test('Jellyfin undo: what the server refuses is counted and kept for another try
 
 // ------------------------------------- the preview lists what a copy writes
 
-// One person with a Nuvio profile to copy from and one place to copy to.
-function copyWorld({ nuvio, stremio = null, jellyfin = null }) {
+// One person with a Nuvio profile to copy from and one place to copy to
+// (`toNuvio`: the other way round, from their Stremio into Nuvio).
+function copyWorld({ nuvio, stremio = null, jellyfin = null, fetch = null, toNuvio = false }) {
   watchCopy.forgetForTests()
   forgetForTests()
   const runs = []
-  const nuvioProvider = { getProfiles: async () => [{ profile_index: 1, name: 'Sam' }], getWatchState: async () => ({ watched: [], progress: [], library: [], ...nuvio }) }
+  const nuvioData = { watched: [], progress: [], library: [], ...nuvio }
+  const nuvioProvider = {
+    getProfiles: async () => [{ profile_index: 1, name: 'Sam' }], getWatchState: async () => nuvioData,
+    pushWatchedItems: async (_p, items) => { nuvioData.watched.push(...items) }, pushWatchProgress: async (_p, items) => { nuvioData.progress.push(...items) },
+    pushLibraryItems: async () => {}, deleteWatchProgress: async () => {},
+  }
   const stremioProvider = stremio && {
     getLibrary: async () => stremio,
     addLibraryItem: async (changes) => { for (const c of changes) { const i = stremio.findIndex((x) => x._id === c._id); if (i >= 0) stremio[i] = c; else stremio.push(c) } },
@@ -615,13 +621,13 @@ function copyWorld({ nuvio, stremio = null, jellyfin = null }) {
   const deps = {
     createProvider: (row) => (row.providerType === 'nuvio' ? nuvioProvider : stremioProvider || jellyfin.provider),
     decrypt: (t) => t, wait: true, now: Date.parse('2026-06-10T12:00:00Z'),
-    fetch: async () => { throw new Error('nothing here asks the network') },
+    fetch: fetch || (async () => { throw new Error('nothing here asks the network') }),
   }
-  const to = stremio ? 'stremio' : 'jellyfin'
+  const sides = toNuvio ? { from: 'stremio', to: 'nuvio:1' } : { from: 'nuvio:1', to: stremio ? 'stremio' : 'jellyfin' }
   return {
-    runs,
-    preview: () => watchCopy.preview(prisma, deps, 'acc', 'u1', { from: 'nuvio:1', to }),
-    run: (body = {}) => watchCopy.run(prisma, deps, 'acc', 'u1', { from: 'nuvio:1', to, ...body }),
+    runs, nuvioData,
+    preview: () => watchCopy.preview(prisma, deps, 'acc', 'u1', sides),
+    run: (body = {}) => watchCopy.run(prisma, deps, 'acc', 'u1', { ...sides, ...body }),
   }
 }
 const groups = (pv) => Object.fromEntries(['copy', 'there', 'further', 'match', 'missing'].map((o) => [o, pv.items.filter((i) => i.outcome === o).map((i) => i.key).sort()]))
@@ -710,4 +716,44 @@ test('Copy into Jellyfin, AIOStreams or AIOMetadata: a special already there and
     const down = copyWorld({ jellyfin: { kind, provider: { ...provider, episodesOf: async () => { throw Object.assign(new Error('Bad Gateway'), { status: 502 }) } } }, nuvio: { progress: shows.map((id) => stop(id, 0, 1, 600000)) } })
     assert.deepEqual(groups(await down.preview()).copy, shows, kind)
   }
+})
+
+test('Copy into Stremio or Nuvio: a stopping point for a special finished there is kept as it is', async () => {
+  // Each show has two specials and an episode; tt5's first special is the one finished at the destination.
+  const list = (id) => [{ id: `${id}:0:1`, season: 0, episode: 1 }, { id: `${id}:0:2`, season: 0, episode: 2 }, { id: `${id}:1:1`, season: 1, episode: 1 }]
+  const fetch = async (url) => ({ ok: true, json: async () => ({ meta: { name: 'Show', videos: list(String(url).match(/tt\d+/)[0]) } }) })
+  const blank = { lastWatched: '2026-05-01T00:00:00.000Z', timeWatched: 0, timeOffset: 0, overallTimeWatched: 0, timesWatched: 0, flaggedWatched: 0, duration: 0, video_id: null, watched: null, noNotif: false }
+  const show = (id, state, extra = {}) => ({ _id: id, type: 'series', name: id, poster: 'p.png', removed: false, temp: false, _ctime: '2026-01-01T00:00:00.000Z', _mtime: '2026-05-01T00:00:00.000Z', state: { ...blank, ...state }, ...extra })
+  const done = (id, special) => bits.writeWatched(new Set([`${id}:0:${special}`]), bits.orderVideos(list(id)))
+  const stopNuvio = (id) => ({ content_id: id, content_type: 'series', video_id: `${id}:0:1`, season: 0, episode: 1, position: 600000, duration: 1800000, last_watched: '2026-06-01T10:00:00Z', progress_key: `${id}_s0e1` })
+  const doneNuvio = (id, special) => ({ content_id: id, content_type: 'series', title: id, season: 0, episode: special, watched_at: '2026-06-02T10:00:00Z' })
+
+  // Into Stremio: tt5's first special is finished there; tt6 has its second finished, tt7 nothing.
+  const library = [show('tt5', { watched: done('tt5', 1), timesWatched: 1, flaggedWatched: 1 }), show('tt6', { watched: done('tt6', 2), timesWatched: 1, flaggedWatched: 1 }), show('tt7', {})]
+  const before = JSON.stringify(library[0])
+  const s = copyWorld({ stremio: library, fetch, nuvio: { progress: ['tt5', 'tt6', 'tt7'].map(stopNuvio) } })
+  const ps = await s.preview()
+  assert.deepEqual(groups(ps), { copy: ['tt6', 'tt7'], there: [], further: ['tt5'], match: [], missing: [] })
+  assert.deepEqual(ps.items.filter((i) => i.key === 'tt5').map((i) => [i.to.text, i.to.state, i.changes]), [['S0 E1 finished', 'watched', null]])
+  const js = await s.run()
+  assert.deepEqual([js.state, js.total, js.done, js.failed], ['done', 2, 2, 0])
+  assert.equal(JSON.stringify(library[0]), before)
+  assert.deepEqual(library.slice(1).map((i) => [i._id, i.state.video_id, i.state.timeOffset]), [['tt6', 'tt6:0:1', 600000], ['tt7', 'tt7:0:1', 600000]])
+  assert.deepEqual(bits.readWatched(library[1].state.watched, bits.orderVideos(list('tt6'))), new Set(['tt6:0:2']), 'what was finished there stays finished')
+
+  // Into Nuvio, from the same person's Stremio: the same three shows stopped in their first special.
+  const stopped = ['tt5', 'tt6', 'tt7'].map((id) => show(id, { video_id: `${id}:0:1`, timeOffset: 600000, duration: 1800000, lastWatched: '2026-06-01T10:00:00.000Z' }, { removed: true, temp: true }))
+  const n = copyWorld({ stremio: stopped, fetch, toNuvio: true, nuvio: { watched: [doneNuvio('tt5', 1), doneNuvio('tt6', 2)] } })
+  const pn = await n.preview()
+  assert.deepEqual(groups(pn), { copy: ['tt6', 'tt7'], there: [], further: ['tt5'], match: [], missing: [] })
+  assert.deepEqual(pn.items.filter((i) => i.key === 'tt5').map((i) => [i.to.text, i.to.state, i.changes]), [['S0 E1 finished', 'watched', null]])
+  const jn = await n.run()
+  assert.deepEqual([jn.state, jn.total, jn.done, jn.failed], ['done', 2, 2, 0])
+  assert.deepEqual(n.nuvioData.progress.map((p) => [p.progress_key, p.position]).sort(), [['tt6_s0e1', 600000], ['tt7_s0e1', 600000]])
+  assert.equal(n.nuvioData.watched.length, 2)
+
+  // Asked for by key all the same, with nothing else to copy: nothing is written.
+  const only = copyWorld({ stremio: [stopped[0]], fetch, toNuvio: true, nuvio: { watched: [doneNuvio('tt5', 1)] } })
+  await assert.rejects(only.run({ keys: ['tt5'] }), /Nothing to copy/)
+  assert.deepEqual(only.nuvioData.progress, [])
 })
