@@ -11,6 +11,10 @@
 // encoded name has no colon of its own, so the two can't be taken for each
 // other. Names are still read everywhere. Nothing that is stored is rewritten
 // here except the key beside the name on a history row (keyHistory).
+//
+// Whatever looks a viewing's profile up goes by the key when the row has one
+// (profileOf): Remove from Activity, a household user's daily limit, and
+// Separate. A row without a key goes by the name it carries, as it always did.
 
 const { SOURCE_MARKERS } = require('./profileLabels')
 
@@ -30,6 +34,21 @@ function userIdOf(ref) {
   const m = REF.exec(String(ref || ''))
   return (m && plainId(m[1])) || null
 }
+
+/** The profile a history row's key names, as "id:<user id>"; null without one. */
+function refFromKey(profileKey) {
+  const key = String(profileKey || '')
+  const id = key.startsWith('jellyfin:') ? userIdOf(key.slice('jellyfin:'.length)) : null
+  return id ? `id:${id}` : null
+}
+
+/**
+ * The profile a history row was recorded under, as it is handed on: a
+ * household profile by its id when the row has a key, else the name the row
+ * carries (a Nuvio or Stremio profile, a source, a household profile from
+ * before keys), else null - the person's own.
+ */
+const profileOf = (row) => refFromKey(row?.profileKey) || row?.profileLabel || null
 
 /**
  * What to call a profile of theirs in a message: a name as it is, an id as
@@ -126,4 +145,4 @@ async function keyHistory(prisma, { userIds = null } = {}) {
   return { keyed, unsure }
 }
 
-module.exports = { plainId, refOf, sideOf, userIdOf, nameOf, forRecord, fromRecord, keysByName, keyHistory }
+module.exports = { plainId, refOf, sideOf, userIdOf, refFromKey, profileOf, nameOf, forRecord, fromRecord, keysByName, keyHistory }

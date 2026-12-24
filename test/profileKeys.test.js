@@ -11,6 +11,8 @@ const { createJellyfinProvider } = require('../server/providers/jellyfin')
 const { processLibraryItem } = require('../server/utils/metricsProcessor')
 const { removeViewing, restoreViewing } = require('../server/utils/removeViewing')
 const { migrateTable } = require('../server/utils/userMerge')
+const { moveProfileHistory } = require('../server/utils/nuvioProfiles')
+const screenTime = require('../server/utils/screenTime')
 
 const SAM = '5a1e0c9d-77B2-4f10-9a3e-0c1d2e3f4a5b'
 const SAM_PLAIN = '5a1e0c9d77b24f109a3e0c1d2e3f4a5b'
@@ -352,4 +354,117 @@ test('a profile is called by the name it has now', async () => {
   assert.equal(await keys.nameOf(prisma, 'owner', 'id:kid'), 'id:kid')
   assert.equal(await keys.nameOf(prisma, 'owner', 'id:ffff'), null)
   assert.equal(await keys.nameOf(prisma, 'someone-else', `id:${SAM_PLAIN}`), null)
+})
+
+// ---- what looks a viewing's profile up goes by the key
+
+test('a row hands on its profile by id when it has a key, else by the name it carries', () => {
+  assert.equal(keys.refFromKey(keys.sideOf(SAM)), `id:${SAM_PLAIN}`)
+  for (const none of [null, '', 'Sam', 'jellyfin', 'jellyfin:Sam', 'nuvio:2', `id:${SAM_PLAIN}`]) assert.equal(keys.refFromKey(none), null, String(none))
+  assert.equal(keys.profileOf({ profileLabel: 'Sam', profileKey: keys.sideOf(SAM) }), `id:${SAM_PLAIN}`)
+  assert.equal(keys.profileOf({ profileLabel: 'Kids' }), 'Kids')
+  assert.equal(keys.profileOf({ profileLabel: null, profileKey: null }), null)
+})
+
+// A table that reads the where clauses moveProfileHistory uses.
+function table(rows) {
+  const one = (row, where) => Object.entries(where).every(([k, v]) => {
+    if (k === 'OR') return v.some((w) => one(row, w))
+    if (v && typeof v === 'object' && !(v instanceof Date)) {
+      if ('in' in v) return v.in.includes(row[k])
+      return (!v.gte || new Date(row[k]).getTime() >= new Date(v.gte).getTime())
+    }
+    return (row[k] ?? null) === v
+  })
+  return {
+    rows,
+    findMany: async ({ where }) => rows.filter((r) => one(r, where)),
+    findFirst: async ({ where }) => rows.find((r) => one(r, where)) || null,
+    update: async ({ where, data }) => Object.assign(rows.find((r) => r.id === where.id), data),
+    delete: async ({ where }) => { rows.splice(rows.findIndex((r) => r.id === where.id), 1) },
+    updateMany: async ({ where, data }) => { const hit = rows.filter((r) => one(r, where)); for (const r of hit) Object.assign(r, data); return { count: hit.length } },
+  }
+}
+
+test('Separate: a profile takes what it recorded under its key, an earlier name included, and leaves another profile\'s rows of the same name', async () => {
+  const K = keys.sideOf('aa')
+  const OTHER = keys.sideOf('bb')
+  const world = () => {
+    const movie = (id, profileLabel, profileKey = null) => ({ id, accountId: 'a', userId: 'owner', itemId: `tt-${id}`, profileLabel, profileKey, watchedAt: new Date('2026-12-01') })
+    const time = (id, itemId, profileLabel, profileKey = null) => ({ id, accountId: 'a', userId: 'owner', itemId, itemType: 'movie', videoId: null, profileLabel, profileKey, createdAt: new Date('2026-12-01') })
+    return {
+      movieWatchHistory: table([
+        movie('now', 'Sam', K), // recorded under the name it has now
+        movie('then', 'Sammy', K), // recorded before it was renamed
+        movie('theirs', 'Sam', OTHER), // another household user, called Sam at the time
+        movie('older', 'Sam'), // from before keys
+        movie('own', null),
+      ]),
+      episodeWatchHistory: table([]),
+      watchActivity: table([
+        time('w-now', 'tt-now', 'Sam', K), time('w-then', 'tt-then', 'Sammy', K), time('w-theirs', 'tt-theirs', 'Sam', OTHER),
+        time('w-older', 'tt-older', 'Sam'), time('w-unnamed', 'tt-now', null), time('w-own', 'tt-own', null),
+      ]),
+    }
+  }
+  const whose = (t) => Object.fromEntries([...t.movieWatchHistory.rows, ...t.watchActivity.rows].map((r) => [r.id, r.userId]))
+
+  const tx = world()
+  const moved = await moveProfileHistory(tx, { accountId: 'a', fromUserId: 'owner', toUserId: 'sam', profileLabel: 'Sam', profileKey: K })
+  assert.deepEqual(moved, { movies: 3, episodes: 0, activity: 4 })
+  assert.deepEqual(whose(tx), {
+    now: 'sam', then: 'sam', theirs: 'owner', older: 'sam', own: 'owner',
+    'w-now': 'sam', 'w-then': 'sam', 'w-theirs': 'owner', 'w-older': 'sam', 'w-unnamed': 'sam', 'w-own': 'owner',
+  })
+  const unnamed = tx.watchActivity.rows.find((r) => r.id === 'w-unnamed')
+  assert.deepEqual([unnamed.profileLabel, unnamed.profileKey], ['Sam', K], 'watch time from before it carried a name goes with its title, named and keyed')
+
+  // A Nuvio or Stremio profile has no key: it goes by its name, as before.
+  const byName = world()
+  await moveProfileHistory(byName, { accountId: 'a', fromUserId: 'owner', toUserId: 'sam', profileLabel: 'Sam' })
+  assert.deepEqual(whose(byName), {
+    now: 'sam', then: 'owner', theirs: 'sam', older: 'sam', own: 'owner',
+    'w-now': 'sam', 'w-then': 'owner', 'w-theirs': 'sam', 'w-older': 'sam', 'w-unnamed': 'sam', 'w-own': 'owner',
+  })
+})
+
+test('a household user\'s daily limit counts what carries its key, whatever name is on the row', async () => {
+  const TZ = 'America/Los_Angeles'
+  const KID = 'hh-p1'
+  const K = keys.sideOf('c0ffee01')
+  const OTHER = keys.sideOf('c0ffee02')
+  const activity = [
+    { label: 'Kid', key: K, minutes: 30 },
+    { label: 'Kiddo', key: K, minutes: 20 }, // recorded under another name of the same user
+    { label: 'Kid', key: OTHER, minutes: 15 }, // another household user, called Kid at the time
+    { label: 'Kid', key: null, minutes: 5 }, // from before keys: by the name
+    { label: 'Imported', key: null, minutes: 7 },
+    { label: null, key: null, minutes: 40 },
+  ]
+  const limits = { dad: { minutes: 600, days: [] }, [KID]: { minutes: 60, days: [] } }
+  const sync = { accountTimezone: TZ, screenTime: limits }
+  const dad = { id: 'dad', username: 'Dad', email: 'dad@example.invalid', providerType: 'jellyfin', jellyfinServerKind: 'aiostreams', isActive: true, accountId: 'acc', createdAt: new Date(0) }
+  const kid = { id: 'p1', accountId: 'acc', name: 'Kid', ownerUserId: 'dad', jellyfinUserId: 'C0FFEE-01', ownUserId: null, skip: false }
+  const prisma = {
+    appAccount: { findMany: async () => [{ id: 'acc', sync: JSON.stringify(sync) }], findUnique: async () => ({ sync: JSON.stringify(sync) }), findFirst: async () => ({ sync: JSON.stringify(sync) }) },
+    user: { findMany: async ({ where }) => (where.id?.in?.includes('dad') ? [dad] : []), findFirst: async ({ where }) => (where.id === 'dad' ? dad : null), findUnique: async ({ where }) => (where.id === 'dad' ? dad : null) },
+    jellyfinProfile: { findFirst: async ({ where }) => (where.id === 'p1' ? kid : null), findMany: async () => [kid] },
+    nuvioProfileRoute: { findMany: async () => [] },
+    group: { count: async () => 1, findMany: async () => [] },
+    watchActivity: {
+      groupBy: async ({ by, where }) => {
+        const rows = activity.filter((a) => !where.profileLabel || a.label)
+        const cut = (a) => by.map((c) => ({ userId: 'dad', profileLabel: a.label, profileKey: a.key }[c])).join('|')
+        const sums = new Map()
+        for (const a of rows) sums.set(cut(a), { userId: 'dad', ...(by.includes('profileLabel') ? { profileLabel: a.label } : {}), ...(by.includes('profileKey') ? { profileKey: a.key } : {}), s: (sums.get(cut(a))?.s || 0) + a.minutes * 60 })
+        return [...sums.values()].map(({ s, ...r }) => ({ ...r, _sum: { watchTimeSeconds: s } }))
+      },
+    },
+  }
+  const gate = { gateUsable: async () => ({ ok: true }) }
+  assert.equal((await screenTime.getLimit(prisma, 'acc', KID, gate)).todayMinutes, 55, 'its key, and the row from before keys that has its name')
+  assert.equal((await screenTime.getLimit(prisma, 'acc', 'dad', gate)).todayMinutes, 62, 'everything recorded on Dad, less what is Kid\'s')
+  // Renamed: the keyed rows still count; the one from before keys had only the name.
+  kid.name = 'Kit'
+  assert.equal((await screenTime.getLimit(prisma, 'acc', KID, gate)).todayMinutes, 50)
 })

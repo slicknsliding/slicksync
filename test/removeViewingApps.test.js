@@ -6,10 +6,12 @@ const assert = require('node:assert/strict')
 const apps = require('../server/utils/removeViewingApps')
 const { removeViewing, restoreViewing } = require('../server/utils/removeViewing')
 const { userIdFor } = require('../server/utils/aiometadataHousehold')
+const { refOf, sideOf } = require('../server/utils/profileKeys')
 
 const UUID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 const ORIGIN = 'https://aiom.test'
 const MAIN_ID = UUID.replace(/-/g, '')
+const KID = userIdFor(UUID, 'kid')
 
 function matches(row, where = {}) {
   return Object.entries(where).every(([k, v]) => {
@@ -189,7 +191,101 @@ test('a viewing of a merged household user is found on their profile', async () 
   assert.equal(sent.filter((s) => s.remove)[0].remove.profile, 'kid', 'the profile it was recorded under is tried first')
   assert.deepEqual(history.kid, [])
   await restoreViewing(prisma, JSON.parse(t.trash[0].payload), 'a', deps)
-  assert.equal(marked[0].profile, 'Kid', 'marked watched again on Kid, not on Alex')
+  assert.equal(marked[0].profile, refOf(KID), 'marked watched again on Kid (by the id of that user on the server), not on Alex')
+})
+
+// From here on the viewing has its profile's key, as every viewing recorded
+// on a household profile does (server/utils/profileKeys.js).
+test('a viewing that has its profile’s key is taken out of that profile’s history, whatever the profile is called now', async () => {
+  const at = Date.parse('2026-12-13T21:35:00Z')
+  const keyed = (w, key = sideOf(KID)) => Object.assign(w.t.movieWatchHistory[0], { profileLabel: 'Kid', profileKey: key })
+  const remove = async (w) => {
+    const app = (await removeViewing(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ...DAY, apps: ['aiometadata'] }, w.deps)).apps[0]
+    return app.message ? `${app.outcome}: ${app.message}` : app.outcome
+  }
+  const asked = (w) => w.sent.filter((s) => s.remove).map((s) => s.remove.profile)
+  const baby = { id: 'p3', accountId: 'a', ownerUserId: 'u1', jellyfinUserId: userIdFor(UUID, 'baby'), name: 'Baby', token: 'tok-baby', skip: false, ownUserId: null, createdAt: new Date('2026-01-01') }
+
+  // Renamed since it was watched: the row still says Kid.
+  apps.forgetForTests()
+  const renamed = world({ viewings: { '': [at], kid: [at] } })
+  keyed(renamed)
+  renamed.t.jellyfinProfile[0].name = 'Kiddo'
+  assert.equal(await remove(renamed), 'unwatched')
+  assert.deepEqual([asked(renamed), renamed.history[''], renamed.history.kid], [['kid'], [at], []])
+  const payload = JSON.parse(renamed.t.trash[0].payload)
+  assert.equal(payload.apps[0].done[0].profile, refOf(KID), 'the Trash keeps the user, not a name')
+  // Renamed again before the restore: it is still put back on that user.
+  renamed.t.jellyfinProfile[0].name = 'Kit'
+  await restoreViewing(renamed.prisma, payload, 'a', renamed.deps)
+  assert.equal(renamed.marked[0].profile, refOf(KID))
+
+  // Two household users traded names: the one this was watched on is called
+  // Baby now, and the other one is called Kid.
+  for (const withKey of [true, false]) {
+    apps.forgetForTests()
+    const traded = world({ more: ['baby'], viewings: { '': [at], kid: [at], baby: [at] } })
+    traded.t.jellyfinProfile.push({ ...baby, name: 'Kid' })
+    traded.t.jellyfinProfile[0].name = 'Baby'
+    if (withKey) keyed(traded); else traded.t.movieWatchHistory[0].profileLabel = 'Kid'
+    assert.equal(await remove(traded), 'unwatched')
+    // With the key it is the user it was watched on. A row from before keys
+    // has only the name, which is whoever holds it now - as it always was.
+    assert.deepEqual([asked(traded), traded.history.kid, traded.history.baby], withKey ? [['kid'], [], [at]] : [['baby'], [at], []], `key ${withKey}`)
+    assert.deepEqual(traded.history[''], [at], 'never the main profile’s')
+  }
+
+  // The user it was watched on is no longer one of theirs: nothing is taken
+  // out of anyone's history instead.
+  apps.forgetForTests()
+  const gone = world({ viewings: { '': [at], kid: [at] } })
+  keyed(gone, sideOf('feedfeedfeedfeedfeedfeedfeedfeed'))
+  assert.equal(await remove(gone), 'failed: that sign-in needs reconnecting')
+  assert.deepEqual([asked(gone), gone.history[''], gone.history.kid], [[], [at], [at]])
+
+  // No longer signed in here: refused, as with a name.
+  apps.forgetForTests()
+  const out = world({ viewings: { '': [at], kid: [at] } })
+  keyed(out)
+  out.t.jellyfinProfile[0].token = null
+  assert.equal(await remove(out), 'failed: that sign-in needs reconnecting')
+  assert.deepEqual([asked(out), out.history[''], out.history.kid], [[], [at], [at]])
+})
+
+test('keys: the main profile’s own row beside a household profile’s, a person of their own, and a record from before', async () => {
+  const at = Date.parse('2026-12-13T21:35:00Z')
+  const asked = (w) => w.sent.filter((s) => s.remove).map((s) => s.remove.profile)
+  // Finished on the main profile, behind a PIN, and Kid has watch time that
+  // day under its key: Kid's history is asked, the main one's is not.
+  apps.forgetForTests()
+  const beside = world({ viewings: { '': [at], kid: [at] }, locked: [''] })
+  beside.t.movieWatchHistory.length = 0
+  beside.t.watchActivity.push({ ...beside.t.watchActivity[0], id: 'w2', profileLabel: 'Kid', profileKey: sideOf(KID) })
+  beside.t.watchSession.push({ id: 's1', accountId: 'a', userId: 'u1', itemId: 'tt0133093', startTime: new Date(at - 3600000), endTime: new Date(at), isActive: false })
+  beside.t.jellyfinProfile[0].name = 'Kiddo'
+  const b = await removeViewing(beside.prisma, 'a', 'u1', { itemId: 'tt0133093', ...DAY, apps: ['aiometadata'] }, beside.deps)
+  assert.equal(b.apps[0].outcome, 'unwatched')
+  assert.deepEqual([asked(beside), beside.history[''], beside.history.kid], [['kid'], [at], []])
+
+  // Gran is a person of her own. What she recorded as that profile carries
+  // its key, which is her own sign-in: her own history, as her own rows.
+  apps.forgetForTests()
+  const gran = world({ viewings: { '': [at], gran: [at] } })
+  const GRAN = userIdFor(UUID, 'gran')
+  const g = await apps.takeBack(gran.prisma, 'a', 'u2', { itemId: 'tt0133093', ats: [at], profileLabel: refOf(GRAN), profileLabels: [refOf(GRAN)] }, gran.deps)
+  assert.equal(g.outcome, 'unwatched')
+  assert.deepEqual([asked(gran), gran.history[''], g.record.done[0].profile], [['gran'], [at], null])
+  // Behind a PIN it is locked, never someone else's.
+  apps.forgetForTests()
+  const pinned = world({ viewings: { '': [at], gran: [at] }, locked: ['gran'] })
+  assert.equal((await apps.takeBack(pinned.prisma, 'a', 'u2', { itemId: 'tt0133093', ats: [at], profileLabels: [refOf(GRAN)] }, pinned.deps)).outcome, 'locked')
+  assert.deepEqual(asked(pinned), [])
+
+  // A Trash record made before keys names the profile: it is still put back.
+  apps.forgetForTests()
+  const old = world()
+  const n = await apps.putBack(old.prisma, 'a', { key: 'aiometadata', userId: 'u1', itemId: 'item:movie:tt0133093', done: [{ at, outcome: 'unwatched', profile: 'Kid' }] }, old.deps)
+  assert.deepEqual([n, old.marked], [1, [{ itemId: 'item:movie:tt0133093', at, profile: 'Kid' }]])
 })
 
 test('nothing there then, a session that ran out, and AIOMetadata down', async () => {

@@ -17,7 +17,7 @@
 // mark the title or episode unwatched there (removeViewingMarks.js). What each
 // did is kept with the Trash entry so a restore can undo it there too.
 
-const { forRecord, fromRecord, keyHistory } = require('./profileKeys')
+const { forRecord, fromRecord, keyHistory, profileOf } = require('./profileKeys')
 
 function fail(message, status = 400) {
   return Object.assign(new Error(message), { status })
@@ -85,9 +85,12 @@ async function removeViewing(prisma, accountId, userId, { itemId, videoId = null
   const marks = require('./removeViewingMarks')
   const history = [...movies, ...episodes]
   // The profile it was recorded under: said by what was finished that day,
-  // else by its watch time. Where those rows name more than one, the main
-  // profile only if a row is its own, else the first row's profile.
-  const labels = new Set((history.length ? history : activity).map((r) => r.profileLabel || null))
+  // else by its watch time. A household profile is named by its id on the
+  // server when the row has its key (utils/profileKeys.js), so it is found
+  // whatever it is called now; a row without one names it as it was then.
+  // Where those rows name more than one, the main profile only if a row is
+  // its own, else the first row's profile.
+  const labels = new Set((history.length ? history : activity).map((r) => profileOf(r)))
   const profileLabel = labels.has(null) || !labels.size ? null : [...labels][0]
   const jobs = []
   if (wanted.has(viewingApps.KEY)) {

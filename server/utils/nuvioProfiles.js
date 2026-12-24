@@ -122,9 +122,14 @@ async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profile
   const counts = { movies: 0, episodes: 0, activity: 0 }
   if (!profileLabel || !fromUserId || !toUserId || fromUserId === toUserId) return counts
   const watchedSince = since ? { watchedAt: { gte: since } } : {}
+  // A household profile's rows are found by its key (utils/profileKeys.js):
+  // what it recorded under an earlier name moves too, and another profile's
+  // rows under the same name stay. A row without a key goes by the name, as
+  // a Nuvio or Stremio profile's always do.
+  const theirs = profileKey ? { OR: [{ profileKey }, { profileKey: null, profileLabel }] } : { profileLabel }
 
   const movedMovieIds = []
-  const movies = await tx.movieWatchHistory.findMany({ where: { accountId, userId: fromUserId, profileLabel, ...watchedSince } })
+  const movies = await tx.movieWatchHistory.findMany({ where: { accountId, userId: fromUserId, ...theirs, ...watchedSince } })
   for (const row of movies) {
     const existing = await tx.movieWatchHistory.findFirst({ where: { accountId, userId: toUserId, itemId: row.itemId } })
     if (existing) {
@@ -138,7 +143,7 @@ async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profile
   }
 
   const movedVideoIds = []
-  const episodes = await tx.episodeWatchHistory.findMany({ where: { accountId, userId: fromUserId, profileLabel, ...watchedSince } })
+  const episodes = await tx.episodeWatchHistory.findMany({ where: { accountId, userId: fromUserId, ...theirs, ...watchedSince } })
   for (const row of episodes) {
     const existing = await tx.episodeWatchHistory.findFirst({ where: { accountId, userId: toUserId, videoId: row.videoId } })
     if (existing) {
@@ -155,7 +160,7 @@ async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profile
 
   const createdSince = since ? { createdAt: { gte: since } } : {}
   const labelled = await tx.watchActivity.updateMany({
-    where: { accountId, userId: fromUserId, profileLabel, ...createdSince },
+    where: { accountId, userId: fromUserId, ...theirs, ...createdSince },
     data: { userId: toUserId },
   })
   counts.activity += labelled.count

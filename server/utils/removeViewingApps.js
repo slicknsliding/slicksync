@@ -25,6 +25,7 @@
 // rewatch stays removed there - the title is still watched, from the others.
 
 const { canManage, configOf, accessFor, userIdFor, request } = require('./aiometadataHousehold')
+const { plainId, refOf, userIdOf } = require('./profileKeys')
 
 const KEY = 'aiometadata'
 const NAME = 'AIOMetadata'
@@ -41,8 +42,6 @@ const OWNER_SELECT = {
   jellyfinServerId: true, jellyfinUserId: true, jellyfinUserName: true, jellyfinToken: true, aioConfigId: true, aioConfigPassword: true,
 }
 
-const plainId = (id) => String(id || '').replace(/-/g, '').toLowerCase()
-
 function defaultDeps(accountId) {
   const { decrypt, encrypt } = require('./encryption')
   const req = { appAccountId: accountId }
@@ -55,7 +54,8 @@ function defaultDeps(accountId) {
 /**
  * Whose configuration it is and which of its users are this person:
  * { me, where: { base, uuid, password }, targets: [{ jellyfinUserId, profile }] }
- * - `profile` is the name SlickSync reads that user under on `me`'s sign-in
+ * - `profile` is how SlickSync reads that user on `me`'s sign-in: by its id
+ * there ("id:<user id>", utils/profileKeys.js), which a rename doesn't change
  * (null: the sign-in's own user). Null when SlickSync can't reach it.
  */
 async function accessOf(prisma, accountId, userId, decrypt) {
@@ -68,7 +68,7 @@ async function accessOf(prisma, accountId, userId, decrypt) {
     return {
       me,
       where: accessFor(me, decrypt),
-      targets: [{ jellyfinUserId: me.jellyfinUserId, profile: null }, ...merged.map((p) => ({ jellyfinUserId: p.jellyfinUserId, profile: p.name }))],
+      targets: [{ jellyfinUserId: me.jellyfinUserId, profile: null }, ...merged.map((p) => ({ jellyfinUserId: p.jellyfinUserId, profile: refOf(p.jellyfinUserId) }))],
     }
   }
   // A household user separated into a person of their own: their own sign-in,
@@ -167,7 +167,9 @@ async function appsFor(prisma, accountId, userId, deps = defaultDeps(accountId))
  * it (ms): the history entries of that day, else when its sessions ended.
  * `profileLabels` are the household profiles those rows name - [] when one of
  * the rows is the main profile's own, with the ones named beside it in
- * `besideMain`.
+ * `besideMain`. Each is named by its id on the server ("id:<user id>",
+ * utils/profileKeys.js) when the row has its key, else by the name the row
+ * carries.
  * Returns { key, name, outcome, record } - outcome 'removed' | 'unwatched'
  * (as AIOMetadata did), 'none' (no viewing there then), 'locked',
  * 'unavailable' or 'failed' (with `message`); `record` is what the Trash
@@ -187,11 +189,26 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
     const aiomItem = provider && await provider.findItem(videoId || itemId, videoId ? 'series' : 'movie')
     if (!aiomItem) return out('none')
     let session = await sessionFor(access.where)
+    // Which users on the server those rows name. A row with a key names its
+    // user outright, whatever the profile is called now. One without a key
+    // goes by the name it carries, as before.
+    const unkeyed = [...new Set([profileLabel, ...profileLabels, ...besideMain].filter((p) => p && !userIdOf(p)))]
+    const byName = unkeyed.length ? await prisma.jellyfinProfile.findMany({ where: { ownerUserId: access.me.id, name: { in: unkeyed } }, select: { jellyfinUserId: true, name: true } }) : []
+    const usersOf = (p) => (userIdOf(p) ? [userIdOf(p)] : byName.filter((r) => r.name === p).map((r) => plainId(r.jellyfinUserId)))
+    // The sign-in's own user, named by its id, is the main profile's own row.
+    const ownId = plainId(access.targets.find((t) => !t.profile)?.jellyfinUserId)
+    const isOwn = (p) => !!ownId && userIdOf(p) === ownId
+    if (profileLabels.some(isOwn)) {
+      besideMain = profileLabels.filter((p) => !isOwn(p))
+      profileLabels = []
+    }
+    const first = new Set(profileLabel && !isOwn(profileLabel) ? usersOf(profileLabel) : [])
+    const beside = new Set(besideMain.flatMap(usersOf))
     // Recorded under household profiles of theirs: those profiles' histories
     // only, never the main one's instead. One SlickSync isn't signed in to
     // keeps its viewing: the Trash couldn't put it back.
-    const named = profileLabels.length ? await prisma.jellyfinProfile.findMany({ where: { ownerUserId: access.me.id, name: { in: profileLabels } }, select: { jellyfinUserId: true } }) : []
-    const theirs = named.length ? access.targets.filter((t) => t.profile && named.some((n) => n.jellyfinUserId === t.jellyfinUserId)) : access.targets
+    const named = [...new Set(profileLabels.flatMap(usersOf))].map((id) => ({ jellyfinUserId: id }))
+    const theirs = named.length ? access.targets.filter((t) => t.profile && named.some((n) => n.jellyfinUserId === plainId(t.jellyfinUserId))) : access.targets
     if (!theirs.length) return out('failed', { message: 'that sign-in needs reconnecting' })
     // A profile added on AIOMetadata since the session was opened is in a new
     // one. A row no session lists (signed in, from a configuration they had
@@ -207,8 +224,8 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
     const ownPinned = !!own && session.profiles.some((p) => p?.key === keyIn(own) && p.open === false)
     // The profile it was recorded under first, when SlickSync knows it.
     const targets = openTargets({ ...access, targets: theirs }, session)
-      .filter((o) => !ownPinned || (o.profile && besideMain.includes(o.profile)))
-      .sort((a, b) => (b.profile && b.profile === profileLabel ? 1 : 0) - (a.profile && a.profile === profileLabel ? 1 : 0))
+      .filter((o) => !ownPinned || (o.profile && beside.has(userIdOf(o.profile))))
+      .sort((a, b) => (b.profile && first.has(userIdOf(b.profile)) ? 1 : 0) - (a.profile && first.has(userIdOf(a.profile)) ? 1 : 0))
     if (!targets.length && !named.length) return out('locked')
     // What is said when nothing is taken out: a profile it was recorded under
     // that couldn't be looked in may still have it. One behind a PIN first,

@@ -21,6 +21,7 @@
 
 const { showVideos, nuvioId, markPlayedOn } = require('./watchCopy/adapters')
 const { readWatched, writeWatched } = require('./watchCopy/stremioWatched')
+const { plainId, userIdOf } = require('./profileKeys')
 
 const NAMES = { stremio: 'Stremio', nuvio: 'Nuvio', jellyfin: 'Jellyfin', aiostreams: 'AIOStreams' }
 const KEYS = Object.keys(NAMES)
@@ -109,12 +110,19 @@ async function nuvioProfileOf(provider, row, label) {
   return Number.isInteger(index) && index > 0 ? index : own
 }
 
-// A household profile on an AIOStreams sign-in, by the name its viewings carry.
-// One of theirs that isn't signed in keeps its name, so the server refuses it
-// instead of the main profile being marked. Any other label (a source, a
-// profile since renamed) is the main sign-in, as ever.
+// A household profile on an AIOStreams sign-in. A viewing that has the
+// profile's key names it by its id on the server ("id:<user id>",
+// utils/profileKeys.js): that user is asked, whatever it is called now, and
+// one that isn't signed in is refused by the server instead of the main
+// profile being marked. The sign-in's own user is the main profile.
+// A viewing without a key goes by the name it carries, as before: one of
+// theirs that isn't signed in keeps its name, so it is refused too, and any
+// other label (a source, a profile renamed before it had a key) is the main
+// sign-in.
 async function jellyfinProfileOf(prisma, row, userId, label, deps) {
   if (!label || (row.jellyfinServerKind || 'jellyfin') === 'jellyfin') return null
+  const id = userIdOf(label)
+  if (id) return id === plainId(row.jellyfinUserId) ? null : label
   const tracked = await require('./jellyfinProfiles').trackedProfiles(prisma, (t, o) => deps.decrypt(t, o), userId).catch(() => null)
   if (tracked?.some((p) => p.name === label)) return label
   let theirs

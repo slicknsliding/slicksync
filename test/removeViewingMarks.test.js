@@ -22,6 +22,8 @@ function matches(row, where = {}) {
   })
 }
 
+const { plainId, userIdOf } = require('../server/utils/profileKeys')
+
 const SHOW = 'tt0903747'
 const EPISODES = [1, 2, 3].map((e) => `${SHOW}:1:${e}`)
 const day = (d) => new Date(`${d}T00:00:00Z`)
@@ -127,10 +129,14 @@ function world() {
   // AIOStreams / Jellyfin: one played mark per (item, profile).
   const played = new Map([['jf:tt0133093|Kid', { played: true, playedAt: Date.parse('2026-12-13T21:30:00Z'), playCount: 1 }]])
   const jfCalls = []
-  // As the real provider: a named profile is that profile, signed in, or nobody (jellyfinProvider.test.js).
+  // As the real provider: a profile named by its name, or by its id on the
+  // server ("id:<user id>"), is that profile, signed in, or nobody
+  // (jellyfinProvider.test.js, profileKeys.test.js).
   const viewer = (profile) => {
-    if (profile && !t.jellyfinProfile.some((p) => p.name === profile && p.token && !p.skip && !p.ownUserId)) {
-      throw Object.assign(new Error(`${profile} is not signed in on this server`), { code: 'PROFILE_NOT_SIGNED_IN', status: 409 })
+    const id = userIdOf(profile)
+    const signedIn = (p) => p.token && !p.skip && !p.ownUserId && (id ? plainId(p.jellyfinUserId) === id : p.name === profile)
+    if (profile && !t.jellyfinProfile.some(signedIn)) {
+      throw Object.assign(new Error(`${id ? 'That profile' : profile} is not signed in on this server`), { code: 'PROFILE_NOT_SIGNED_IN', status: 409 })
     }
   }
   const jellyfinLike = (serverKind) => ({
@@ -386,4 +392,67 @@ test('switches off: nothing is sent to any app', async () => {
   assert.deepEqual(r.apps, [])
   assert.equal(w.stremioLib.get('tt0133093').state.flaggedWatched, 1)
   assert.equal(w.nuvioCalls.length, 0)
+})
+
+// From here on the viewing has its profile's key, as every viewing recorded
+// on a household profile does (server/utils/profileKeys.js).
+test('AIOStreams: a viewing that has its profile’s key is marked on that user, whatever the profile is called now', async () => {
+  const KID = 'id:kid1'
+  const at = Date.parse('2026-12-13T21:30:00Z')
+  const keyed = (w, key = 'jellyfin:id:kid1') => Object.assign(w.t.movieWatchHistory.find((m) => m.id === 'm3'), { profileLabel: 'Kid', profileKey: key })
+  const has = (w, profile) => w.played.set(`jf:tt0133093|${profile}`, { played: true, playedAt: at, playCount: 1 })
+  const remove = async (w) => (await removeViewing(w.prisma, 'a', 'jo', viewing({ apps: ['aiostreams'] }), w.deps)).apps
+
+  // Renamed since it was watched: the row still says Kid.
+  const w = world()
+  keyed(w)
+  has(w, KID)
+  w.t.jellyfinProfile[0].name = 'Kiddo'
+  assert.deepEqual(await remove(w), [{ key: 'aiostreams', name: 'AIOStreams', outcome: 'unwatched' }])
+  assert.deepEqual(w.jfCalls[0], { setPlayed: false, itemId: 'jf:tt0133093', profile: KID })
+  const payload = JSON.parse(w.t.trash[0].payload)
+  assert.equal(payload.apps[0].profile, KID, 'the Trash keeps the user, not a name')
+  // Renamed again before the restore: it is still put back on that user.
+  w.t.jellyfinProfile[0].name = 'Kit'
+  await restoreViewing(w.prisma, payload, 'a', w.deps)
+  assert.deepEqual(w.jfCalls[1], { setPosition: 8160000, at, itemId: 'jf:tt0133093', profile: KID })
+
+  // Two household users traded names: the one it was watched on is called
+  // Baby now, and the other one, who watched it too, is called Kid.
+  const traded = world()
+  keyed(traded)
+  has(traded, KID)
+  has(traded, 'id:baby1')
+  traded.t.jellyfinProfile[0].name = 'Baby'
+  traded.t.jellyfinProfile.push({ id: 'p2', accountId: 'a', ownerUserId: 'jo', jellyfinUserId: 'baby1', name: 'Kid', token: 't-baby', skip: false, ownUserId: null })
+  assert.equal((await remove(traded))[0].outcome, 'unwatched')
+  assert.deepEqual(traded.jfCalls, [{ setPlayed: false, itemId: 'jf:tt0133093', profile: KID }])
+  assert.equal(traded.played.get('jf:tt0133093|id:baby1').played, true, 'the one called Kid now keeps theirs')
+
+  // Not signed in any more, or no longer one of theirs: refused, and the
+  // main profile is never marked instead.
+  for (const gone of [{ token: null }, { skip: true }, { jellyfinUserId: 'elsewhere' }]) {
+    const g = world()
+    keyed(g)
+    has(g, KID)
+    has(g, '')
+    Object.assign(g.t.jellyfinProfile[0], gone)
+    assert.deepEqual(await remove(g), [{ key: 'aiostreams', name: 'AIOStreams', outcome: 'failed', message: 'that sign-in needs reconnecting' }], JSON.stringify(gone))
+    assert.deepEqual(g.jfCalls, [])
+    assert.equal(g.played.get('jf:tt0133093|').played, true)
+  }
+
+  // The key is the sign-in's own user (they were that profile before they
+  // became a person of their own): their own mark.
+  const own = world()
+  keyed(own, 'jellyfin:id:jo1')
+  has(own, '')
+  assert.equal((await remove(own))[0].outcome, 'unwatched')
+  assert.deepEqual(own.jfCalls, [{ setPlayed: false, itemId: 'jf:tt0133093', profile: null }])
+
+  // A Trash record made before keys names the profile: it is still put back.
+  const old = world()
+  const { putBack } = require('../server/utils/removeViewingMarks')
+  assert.equal(await putBack(old.prisma, 'a', { key: 'aiostreams', userId: 'jo', itemId: 'jf:tt0133093', at, profile: 'Kid' }, old.deps), 1)
+  assert.deepEqual(old.jfCalls[0], { setPosition: 8160000, at, itemId: 'jf:tt0133093', profile: 'Kid' })
 })
