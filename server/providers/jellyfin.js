@@ -630,22 +630,25 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
      * The server's item for a title SlickSync knows by its own id
      * (tt123 / tt123:1:2). AIOStreams and AIOMetadata build their ids from
      * the title's id, so they are computed and checked; a real Jellyfin is
-     * searched through its movies and shows.
+     * searched through its movies and shows. With `strict`, an AIOStreams or
+     * AIOMetadata that could not answer throws instead of reading as "not there".
      */
-    async findItem(stremioId, type) {
+    async findItem(stremioId, type, { strict = false } = {}) {
       const { base: baseId, season: s, episode: e } = splitStremioId(stremioId)
       const season = s != null && s !== '' ? Number(s) : null
       const episode = e != null && e !== '' ? Number(e) : null
       const wantEpisode = type === 'series' && Number.isInteger(season) && Number.isInteger(episode)
       if (isAio) {
+        let failure = null
         for (const version of [0, 1]) {
           const id = encodePackedId({ kind: wantEpisode ? 'episode' : type === 'series' ? 'series' : 'movie', base: baseId, season: wantEpisode ? season : null, episode: wantEpisode ? episode : null, version })
           if (!id) break
           try {
             const item = await call(`/Items/${id}?userId=${userId}`)
             if (item?.Id) return normId(item.Id)
-          } catch { /* try the next layout */ }
+          } catch (e) { if (e.status !== 400 && e.status !== 404) failure = e /* try the next layout */ }
         }
+        if (strict && failure) throw failure
         return null
       }
       const kind = type === 'series' ? 'Series' : 'Movie'

@@ -244,7 +244,7 @@ export function InStepPage() {
               const places = row.places.map((k) => byKey.get(k)).filter((p): p is InStepPlace => !!p);
               if (!places.length) return null;
               return (
-                <Person key={row.id} face={faceOf(row.places, byKey)} line={<RowLine row={row} />}>
+                <Person key={row.id} face={faceOf(row.places, byKey)} line={<RowLine row={row} apps={places.map((p) => APPS[p.app].name)} />}>
                   {places.map((p) => {
                     const isOpen = open?.row === i && open.key === p.key;
                     return (
@@ -357,15 +357,34 @@ function faceOf(keys: string[], byKey: Map<string, InStepPlace>) {
   };
 }
 
-function RowLine({ row }: { row: InStepRow }) {
+/** What a row last did. `apps`: the app name of each of its profiles. */
+function RowLine({ row, apps }: { row: InStepRow; apps: string[] }) {
   if (row.error) return <Link href={`/users/${row.id}`} className="mt-px block text-[13px] text-warning hover:underline">{row.error}</Link>;
   const last = row.last;
   if (!last) return <p className="mt-px text-[13px] text-muted">What’s watched from now on shows up on the others</p>;
-  // "Nuvio · Kids": the app is enough, unless both ends are on the same one.
   const app = (label: string) => label.split(' · ')[0];
+  const episode = /S\d+ E\d+/.exec(last.what)?.[0];
+  const missed = last.missed || [];
+  const refused = last.refused || [];
+  if (missed.length || refused.length) {
+    // Here the app is enough unless another profile on the row or on this move is on the same one.
+    const all = [last.from, ...last.to, ...missed, ...refused];
+    const shared = (l: string) => apps.filter((a) => a === app(l)).length > 1 || all.some((o) => o !== l && app(o) === app(l));
+    const names = (labels: string[]) => [...new Set(labels.map((l) => (shared(l) ? l.replace(' · ', ' ') : app(l))))].join(', ');
+    return (
+      <p className="mt-px text-[13px] text-warning">
+        {[
+          [last.title, episode].filter(Boolean).join(' '),
+          missed.length > 0 && `couldn’t find it on ${names(missed)}`,
+          refused.length > 0 && `couldn’t update ${names(refused)}`,
+          (formatRelativeTime(last.at) || '').toLowerCase(),
+        ].filter(Boolean).join(' · ')}
+      </p>
+    );
+  }
+  // "Nuvio · Kids": the app is enough, unless both ends are on the same one.
   const same = last.to.some((l) => app(l) === app(last.from));
   const name = (label: string) => (same ? label.replace(' · ', ' ') : app(label));
-  const episode = /S\d+ E\d+/.exec(last.what)?.[0];
   return (
     <p className="mt-px text-[13px] text-muted">
       {[[last.title, episode].filter(Boolean).join(' '), `${name(last.from)} → ${[...new Set(last.to.map(name))].join(', ')}`, (formatRelativeTime(last.at) || '').toLowerCase()].join(' · ')}

@@ -21,12 +21,18 @@ const parse = (json) => { try { return JSON.parse(json) || [] } catch { return [
 const ownIndex = (u) => (Number(u.nuvioProfileId) > 0 ? Number(u.nuvioProfileId) : 1)
 
 const cache = new Map() // account -> { at, value }
-function forget(accountId) { cache.delete(accountId) }
+// A list that was still being read when a place was renamed or handed on may
+// be from before that: it is used that once and not kept, and neither is an
+// older one it was read to replace.
+let forgotten = 0
+function forget(accountId) { forgotten++; cache.delete(accountId) }
 
 async function placesFor(prisma, deps, accountId, { fresh = false, now = Date.now() } = {}) {
   const hit = cache.get(accountId)
   if (!fresh && hit && now - hit.at < PLACES_FOR_MS) return hit.value
+  const before = forgotten
   const value = await readPlaces(prisma, deps, accountId)
+  if (before !== forgotten) { cache.delete(accountId); return value }
   if (cache.size > 2000) cache.delete(cache.keys().next().value)
   cache.set(accountId, { at: now, value })
   return value
@@ -177,7 +183,7 @@ async function currentRows(prisma, accountId, { places, sameAs }) {
   const settings = await prisma.watchSyncSetting.findMany({ where: { accountId, enabled: true } })
   if (!settings.length) return []
   const byKey = new Map(places.map((p) => [p.key, p]))
-  const moves = await Promise.all(settings.map((s) => prisma.watchSyncMove.findFirst({ where: { userId: s.userId }, orderBy: { at: 'desc' } }).catch(() => null)))
+  const moves = await Promise.all(settings.map((s) => prisma.watchSyncMove.findMany({ where: { userId: s.userId }, orderBy: { at: 'desc' }, take: 10 }).catch(() => [])))
   return settings.map((s, i) => {
     const members = parse(s.members)
     const mode = new Map(members.map((m) => [m.side.includes('|') ? m.side : `${s.userId}|${m.side}`, m.mode]))
@@ -185,12 +191,17 @@ async function currentRows(prisma, accountId, { places, sameAs }) {
     // ones chosen. (The same rule as keepInStep.describe.)
     const keys = new Set(places.filter((p) => p.main && p.personId === s.userId && (mode.get(p.key) || 'both') !== 'off').map((p) => p.key))
     const leftOut = new Set()
+    const picked = new Map()
     for (const [key, m] of mode) {
       const k = sameAs[key] || key
-      if (byKey.has(k)) (m === 'off' ? leftOut : keys).add(k)
+      if (byKey.has(k)) { (m === 'off' ? leftOut : keys).add(k); picked.set(k, m) }
     }
     const ordered = places.filter((p) => keys.has(p.key)).map((p) => p.key)
-    const last = moves[i]
+    // Nothing is said of a place while the row has nothing to move: fewer
+    // than two places, or none that sends (as keepInStep.describe). A household
+    // profile of their own that isn't signed in is no place meanwhile.
+    const moving = ordered.filter((k) => { const p = byKey.get(k); return !(p.locked && p.app !== 'stremio' && p.personId === s.userId) })
+    const sends = moving.length > 1 && moving.some((k) => (picked.get(k) || 'both') === 'both')
     return {
       id: s.userId,
       places: ordered,
@@ -198,7 +209,7 @@ async function currentRows(prisma, accountId, { places, sameAs }) {
       since: s.enabledAt,
       lastPass: s.lastPassAt,
       error: s.lastError || null,
-      last: last ? { at: last.at, title: last.title, what: last.what, from: last.fromLabel, to: parse(last.toLabels) } : null,
+      last: kis.movesWithMissed(moves[i], sends ? kis.readMissed(s.missed) : [])[0] || null,
     }
   })
 }
@@ -292,11 +303,11 @@ async function saveRows(prisma, deps, accountId, rows, now = Date.now()) {
       const p = byKey.get(k)
       if (p && !p.locked && !isOwn(p) && !row.keys.includes(k)) members.push({ side: k, mode: 'off', label: p.name })
     }
-    const data = { accountId, enabled: true, members: JSON.stringify(members), ...(current?.enabled ? {} : { enabledAt: new Date(now), lastPassAt: null, lastError: null }) }
+    const data = { accountId, enabled: true, members: JSON.stringify(members), ...(current?.enabled ? {} : { enabledAt: new Date(now), lastPassAt: null, lastError: null, missed: null }) }
     await prisma.watchSyncSetting.upsert({ where: { userId: row.holderId }, create: { userId: row.holderId, ...data }, update: data })
   }
   const off = settings.filter((s) => s.enabled && !plan.some((r) => r.holderId === s.userId)).map((s) => s.userId)
-  if (off.length) await prisma.watchSyncSetting.updateMany({ where: { accountId, userId: { in: off } }, data: { enabled: false } })
+  if (off.length) await prisma.watchSyncSetting.updateMany({ where: { accountId, userId: { in: off } }, data: { enabled: false, missed: null } })
   if (plan.length) kis.passNow()
   return state(prisma, deps, accountId)
 }

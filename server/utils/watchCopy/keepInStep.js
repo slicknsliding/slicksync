@@ -22,14 +22,23 @@
 // AIOStreams and AIOMetadata the episode after one moved there as finished is
 // started one second in, so the show stays in Continue Watching as it does on
 // Stremio (adapters.js startNext).
+//
+// A title a place doesn't have is listed with what moved ("Couldn’t find it
+// on ..."), except on a real Jellyfin, which only ever holds its own library.
+// One a place fails to take is tried again by the next passes for as long as
+// they look back that far, as ever, and then listed too: "Couldn’t update
+// ...", or "Couldn’t find it on ..." when the last try failed at looking it
+// up, with an answer that wasn't an outage, for a title the place doesn't
+// hold. A failing title never holds the clock.
 
-const { plan, epKey } = require('./plan')
-const { ADAPTERS } = require('./adapters')
+const { plan, epKey, furthest } = require('./plan')
+const { ADAPTERS, OUTAGE } = require('./adapters')
 const locks = require('./locks')
 
 const PASS_MS = 4 * 60 * 1000
 const MARGIN_MS = 15 * 60 * 1000
 const MOVES_KEPT = 30
+const MISSED_KEPT = 10
 const MODES = new Set(['both', 'receive', 'off'])
 
 function parse(json, fallback) {
@@ -81,6 +90,62 @@ async function linkedPlaces(prisma, accountId, members) {
   return out
 }
 
+/** The setting's `missed` column: [{ key, ep, title, what, at, to: [{ label, why }] }], newest first. */
+function readMissed(json) {
+  const list = parse(json, null)
+  return Array.isArray(list) ? list.filter((e) => e?.key && Array.isArray(e.to) && e.to.every((t) => t?.label)) : []
+}
+
+/** The stored list after a pass: `reached` and `noted` are what each place got and didn't. */
+function nextMissed(before, { labels, reached, noted }) {
+  const has = new Set(reached.map((r) => `${r.key} ${r.ep} ${r.label}`))
+  const list = before
+    // Copies all the way down: `before` stays as stored, to tell whether anything changed.
+    .map((e) => ({ ...e, to: e.to.filter((t) => labels.has(t.label) && !has.has(`${e.key} ${e.ep} ${t.label}`)).map((t) => ({ ...t })) }))
+    .filter((e) => e.to.length)
+  for (const { label, why, ...n } of noted) {
+    let e = list.find((x) => x.key === n.key && x.ep === n.ep)
+    if (!e) list.push(e = { ...n, to: [] })
+    Object.assign(e, { title: n.title, what: n.what, at: Math.max(e.at, n.at) })
+    const there = e.to.find((t) => t.label === label)
+    if (there) there.why = why; else e.to.push({ label, why })
+  }
+  return list.sort((a, b) => b.at - a.at).slice(0, MISSED_KEPT)
+}
+
+const ms = (at) => new Date(at).getTime()
+const newestFirst = (a, b) => ms(b.at) - ms(a.at) || !!(b.missed || b.refused) - !!(a.missed || a.refused)
+
+/**
+ * What moved, newest first, each with the places that didn't get it:
+ * [{ at, title, what, from, to, missed?, refused? }]. A title no place got has
+ * a row of its own, with nothing in `to`. A line never goes on a row that
+ * reached the place it names: that row is about something else of that name.
+ */
+function movesWithMissed(rows, missed) {
+  const moves = rows.map((m) => ({ at: m.at, title: m.title, what: m.what, from: m.fromLabel, to: parse(m.toLabels, []) })).sort(newestFirst)
+  for (const e of missed) {
+    const [season, episode] = String(e.ep || '').split(':').map(Number)
+    // A film's miss never goes on an episode's row: a show can share its name.
+    const same = e.ep ? new RegExp(`\\bS${season} E${episode}\\b`) : e.what === 'Marked watched' ? /^Marked watched$/ : /^(?!Marked watched|.*\bS\d+ E\d+)/
+    // Nor on a row that came from the very place it names, or that reached it.
+    let row = moves.find((m) => m.title === e.title && m.to.length && !e.to.some((t) => t.label === m.from || m.to.includes(t.label)) && same.test(m.what) && ms(m.at) >= e.at - 60000)
+    if (!row) moves.push(row = { at: new Date(e.at), title: e.title, what: e.what, from: '', to: [] })
+    for (const t of e.to) {
+      const field = t.why === 'refused' ? 'refused' : 'missed'
+      row[field] = [...new Set([...(row[field] || []), t.label])]
+    }
+  }
+  // One title under two kinds of id can put a place on a row twice: one that
+  // couldn't be updated with it does have it.
+  for (const m of moves) {
+    if (!m.missed || !m.refused) continue
+    m.missed = m.missed.filter((l) => !m.refused.includes(l))
+    if (!m.missed.length) delete m.missed
+  }
+  return moves.sort(newestFirst)
+}
+
 async function describe(prisma, deps, accountId, userId) {
   const watchCopy = require('./index')
   const sides = await watchCopy.sides(prisma, deps, accountId, userId)
@@ -92,6 +157,10 @@ async function describe(prisma, deps, accountId, userId) {
     ...await linkedPlaces(prisma, accountId, members),
   ]
   const moves = await prisma.watchSyncMove.findMany({ where: { userId }, orderBy: { at: 'desc' }, take: MOVES_KEPT }).catch(() => [])
+  // A place since left out is no longer said to lack anything, and no place
+  // is while fewer than two are kept in step (nothing looks at the list then).
+  const on = places.filter((p) => p.mode !== 'off')
+  const shown = new Set(on.length > 1 && on.some((p) => p.mode === 'both') ? on.map(placeLabel) : [])
   return {
     enabled: row?.enabled === true,
     nextUp: row?.nextUp === true,
@@ -99,7 +168,7 @@ async function describe(prisma, deps, accountId, userId) {
     lastPass: row?.lastPassAt || null,
     lastError: row?.lastError || null,
     places,
-    moves: moves.map((m) => ({ at: m.at, title: m.title, what: m.what, from: m.fromLabel, to: parse(m.toLabels, []) })),
+    moves: movesWithMissed(moves, readMissed(row?.missed).map((e) => ({ ...e, to: e.to.filter((t) => shown.has(t.label)) })).filter((e) => e.to.length)),
   }
 }
 
@@ -125,9 +194,22 @@ async function save(prisma, deps, accountId, userId, body = {}) {
     members: JSON.stringify(members),
     // "From now on": switching on (again) starts the clock.
     ...(turningOn ? { enabledAt: now, lastPassAt: null, lastError: null } : {}),
+    ...(turningOn || !enabled ? { missed: null } : {}),
   }
   await prisma.watchSyncSetting.upsert({ where: { userId }, create: { userId, ...data, enabledAt: enabled ? now : null }, update: data })
-  return describe(prisma, deps, accountId, userId)
+  const info = await describe(prisma, deps, accountId, userId)
+  // A place just left out loses what was listed for it. From what is stored
+  // now: a pass can have finished while the apps were asked for their profiles.
+  const fresh = data.missed !== null ? await prisma.watchSyncSetting.findUnique({ where: { userId } }).catch(() => null) : null
+  if (fresh?.missed) {
+    const on = new Set(info.places.filter((p) => p.mode !== 'off').map(placeLabel))
+    const listed = readMissed(fresh.missed)
+    const kept = listed.map((e) => ({ ...e, to: e.to.filter((t) => on.has(t.label)) })).filter((e) => e.to.length)
+    if (JSON.stringify(kept) !== JSON.stringify(listed)) {
+      await prisma.watchSyncSetting.update({ where: { userId }, data: { missed: kept.length ? JSON.stringify(kept) : null } }).catch(() => {})
+    }
+  }
+  return info
 }
 
 const epCount = (t) => t?.episodes?.size || 0
@@ -183,6 +265,29 @@ function leftBehind(target, label, merged, moves) {
 
 const placeLabel = (p) => `${p.name}${p.profile && p.profile !== p.name ? ` · ${p.profile}` : ''}`
 
+const isImdb = (id) => /^tt\d+$/.test(String(id))
+const idKind = (id) => (isImdb(id) ? 'tt' : String(id).split(':')[0])
+const sameName = (a, b) => !!a && String(a).trim().toLowerCase() === String(b || '').trim().toLowerCase()
+// A listed title (e: { key, ep, title, at }) that the place has after all:
+// finished there, or carried on with since.
+const has = (t, e) => !!t && ((e.ep ? !!t.episodes?.has(e.ep) : t.watchedAt != null) || (t.resume?.at > e.at && (!e.ep || furthest(t)?.key === e.ep)))
+function arrived(target, e) {
+  const t = target.read.state.get(e.key)
+  if (has(t, e)) return true
+  // Stremio's marks for a show it has no episode list for can't be read:
+  // carried on with there since is as much as can be told. By its own item:
+  // a show that isn't in the library has no title among what was read.
+  const item = target.kind === 'stremio' && !isImdb(e.key) ? target.read.raw?.get(e.key) : null
+  if (item?.type === 'series' && Date.parse(item.state?.lastWatched) > e.at) return true
+  // Under another kind of id (tmdb:5 here, tt5 there) no key matches: the
+  // title of that name, a film for a film, when the place got it since.
+  const film = !e.ep && e.what !== 'Marked watched'
+  for (const o of target.read.state.values()) {
+    if (o !== t && (o.type === 'movie') === film && idKind(o.id) !== idKind(e.key) && sameName(o.name, e.title) && (o.lastActivity || 0) >= e.at - 60000 && has(o, e)) return true
+  }
+  return false
+}
+
 // One person, one pass. Returns what moved. Anything that kept a place from
 // being read or written goes in report.problems: the pass then doesn't count
 // as done, so the next one looks back to the last complete pass and nothing
@@ -195,44 +300,125 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
   const senders = active.filter((p) => p.mode === 'both')
   if (!senders.length || active.length < 2) return []
   const watchCopy = require('./index')
+  const since = Math.max(new Date(setting.enabledAt || now).getTime(), setting.lastPassAt ? new Date(setting.lastPassAt).getTime() - MARGIN_MS : 0)
   const reads = new Map()
   for (const p of active) {
     try {
-      reads.set(p.side, { place: p, ...(await watchCopy.readSide(prisma, deps, accountId, userId, p.side)) })
+      // `since`: what this pass looks at, for a reader that has to ask for more.
+      reads.set(p.side, { place: p, ...(await watchCopy.readSide(prisma, { ...deps, since }, accountId, userId, p.side)) })
     } catch (e) {
       console.warn(`[keepInStep] ${userId} could not read ${p.side}:`, e?.message)
       problems.push(e?.status === 409 ? e.message : `Couldn’t read ${placeLabel(p)} - trying again shortly`)
     }
   }
-  const since = Math.max(new Date(setting.enabledAt || now).getTime(), setting.lastPassAt ? new Date(setting.lastPassAt).getTime() - MARGIN_MS : 0)
   // "Next episode in Continue Watching", for the Jellyfin-type places.
   const upNext = setting.nextUp === true && active.some((p) => p.provider === 'jellyfin')
     ? { upNext: true, timeZone: await require('../dateUtils').resolveAccountTimezone(prisma, accountId).catch(() => undefined) }
     : null
   const moved = new Map() // title key -> { title, what, from, to: Set }
+  const before = readMissed(setting.missed)
+  const reached = [] // { key, ep, label }
+  const noted = [] // what a place doesn’t have, or failed to take
+  // Nuvio's resume points carry no name: whoever has one names the title.
+  const nameOf = (i) => i.name || [...reads.values()].map((r) => r.read.state.get(i.key)?.name).find(Boolean) || i.id
   for (const p of active) {
     const target = reads.get(p.side)
     if (!target) continue
     const from = [...reads.values()].filter((r) => r.place.mode === 'both' && r.place.side !== p.side)
-    if (!from.length) continue
+    // Nobody sends to it: nothing to plan, but a line about it can still go (below).
     const merged = merge(from.map((r) => ({ label: placeLabel(r.place), state: r.read.state })))
     const result = plan(merged, target.read.state, { watched: true, resume: true, sinceMs: since })
     const items = result.items.filter((i) => i.outcome === 'copy')
     const copied = new Set(items.map((i) => i.key))
     items.push(...leftBehind(target, placeLabel(p), merged, info.moves).filter((i) => !copied.has(i.key)))
-    if (!items.length) continue
+    // Listed as missed here, and finished here since or carried on with: it
+    // has it after all. While the title is being sent here the write decides,
+    // unless the place has that very episode (or film) finished.
+    for (const e of before) {
+      const there = target.read.state.get(e.key)
+      const sure = e.ep ? !!there?.episodes?.has(e.ep) : there?.watchedAt != null
+      if ((sure || !items.some((i) => i.key === e.key)) && arrived(target, e)) reached.push({ key: e.key, ep: e.ep, label: placeLabel(p) })
+    }
+    if (!from.length || !items.length) continue
     // A copy into this sign-in is running: this place waits for the next pass.
     const lockKey = locks.keyOf(accountId, watchCopy.parseSide(p.side, userId).personId, target.kind)
     if (!locks.take(lockKey, 'keepInStep')) { problems.push(`${placeLabel(p)} is busy with a copy - trying again shortly`); continue }
     try {
       const w = await ADAPTERS[target.kind].write(target.provider, target.read, items, { ...deps, now, ...upNext })
       require('../ownWrites').note(target.signInId, w.own)
-      const failed = new Set((w.failed || []).map((f) => f.key))
+      const label = placeLabel(p)
+      const failed = new Map((w.failed || []).map((f) => [f.key, f]))
+      const missed = new Map((w.missed || []).map((m) => [m.key, m]))
+      const skipped = new Set(w.skipped)
+      const unlisted = new Set((w.unlisted || []).map((u) => `${u.key} ${u.ep}`))
       for (const i of items) {
-        if (i.quiet || failed.has(i.key)) continue
-        const m = moved.get(i.key) || { title: i.name || i.id, what: i.from.text, from: merged.get(i.key)?.from || '', to: new Set() }
-        m.to.add(placeLabel(p))
+        if (i.quiet) continue
+        // The episode the item's own text names (from.text), so a miss finds its row.
+        const ep = furthest(merged.get(i.key))?.key || ''
+        // What the item itself brings can be an older episode, finished only now:
+        // a line is about that one, and goes when the place has it.
+        const last = i.changes.resume || (i.changes.addEpisodes || []).at(-1)
+        const own = last?.season != null ? epKey(last.season, last.episode) : ep
+        const said = own === ep ? i.from.text : `S${last.season} E${last.episode} finished`
+        const note = (why, what = said) => {
+          // A real Jellyfin holds its own library: a title it lacks is no news.
+          if (why === 'missing' && p.kind === 'jellyfin') return
+          // These servers' specials are not read back: a line could never go.
+          if (p.provider === 'jellyfin' && own.startsWith('0:')) return
+          // Dated as what it is about, not as the show's newest activity.
+          const n = { key: i.key, ep: own, title: nameOf(i), what, at: Math.min(now, last?.at || i.changes.markWatched?.at || merged.get(i.key).lastActivity || now), label, why }
+          // There under another id: nothing to say, and nothing left to say.
+          if (arrived(target, n)) reached.push({ key: n.key, ep: n.ep, label })
+          else noted.push(n)
+        }
+        // One the place doesn't list was not written: a line about it stays.
+        const got = (k) => !unlisted.has(`${i.key} ${k}`)
+        const episodesReached = (except) => {
+          for (const e of i.changes.addEpisodes || []) {
+            const k = epKey(e.season, e.episode)
+            if (k !== except && got(k)) reached.push({ key: i.key, ep: k, label })
+          }
+        }
+        // Older episodes are planned again on every pass (a Stremio sender
+        // dates a show's episodes alike). With one further on, finished no
+        // earlier, on the place already, this one is no news.
+        const behind = () => {
+          if (i.changes.resume || last?.season == null) return false
+          const there = target.read.state.get(i.key)
+          return [...merged.get(i.key).episodes].some(([k, at]) => k !== own && (at || 0) >= (last.at || 0) && !!there?.episodes?.has(k) && furthest({ episodes: new Map([[k, 0], [own, 0]]) }).key === k)
+        }
+        const miss = missed.get(i.key)
+        // Only its newest episode missing: moved, as far as a real Jellyfin goes.
+        if (miss && !(miss.partly && p.kind === 'jellyfin')) {
+          const r = i.changes.resume
+          const isResume = r && r.season === miss.season && r.episode === miss.episode
+          if (miss.season == null && behind()) continue
+          note(miss.refused ? 'refused' : 'missing', miss.season == null || isResume ? undefined : `S${miss.season} E${miss.episode} finished`)
+          if (miss.partly) episodesReached(epKey(miss.season, miss.episode))
+          continue
+        }
+        if (skipped.has(i.key)) continue
+        const f = failed.get(i.key)
+        if (f) {
+          // One title failing never holds the clock: the next passes plan it
+          // again by themselves for as long as what it brings is inside their
+          // look-back. Said on the last pass that does - a little early when
+          // another place holds the clock, and then it goes if it arrives.
+          const c = i.changes
+          const dated = [...(c.markWatched ? [c.markWatched.at || Infinity] : []), ...(c.addEpisodes || []).map((e) => e.at || Infinity), ...(c.resume ? [c.resume.at || 0] : [])]
+          const lastTry = Math.min(merged.get(i.key).lastActivity || 0, dated.length ? Math.max(...dated) : Infinity) < now - MARGIN_MS
+          // One that never answered, or a title the place holds, wasn't "not found".
+          const out = f.unreachable || OUTAGE.has(f.status)
+          const holds = f.held || target.read.state.has(i.key)
+          if (lastTry && !f.quiet && !behind()) note(f.stage === 'find' && !out && !holds ? 'missing' : 'refused')
+          continue
+        }
+        const m = moved.get(i.key) || { title: nameOf(i), what: i.from.text, from: merged.get(i.key)?.from || '', to: new Set() }
+        m.to.add(label)
         moved.set(i.key, m)
+        // What the item brought: a line about a later episode stays.
+        if (got(own)) reached.push({ key: i.key, ep: own, label })
+        episodesReached()
       }
     } catch (e) {
       console.warn(`[keepInStep] ${userId} could not write ${p.side}:`, e?.message)
@@ -247,6 +433,31 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
     })
     const old = await prisma.watchSyncMove.findMany({ where: { userId }, orderBy: { at: 'desc' }, skip: MOVES_KEPT, select: { id: true } })
     if (old.length) await prisma.watchSyncMove.deleteMany({ where: { id: { in: old.map((o) => o.id) } } })
+  }
+  // Bookkeeping: never fails a pass that did its work.
+  try {
+    // Named as on the row of what moved, which is how the two are matched:
+    // places name a title differently.
+    for (const n of noted) {
+      const kept = before.find((e) => e.key === n.key && e.ep === n.ep)?.title
+      n.title = moved.get(n.key)?.title || (info.moves.some((m) => m.title === kept && m.to.length) ? kept : n.title)
+    }
+    const labels = new Set(active.map(placeLabel))
+    if (JSON.stringify(nextMissed(before, { labels, reached, noted })) !== JSON.stringify(before)) {
+      // The setting can have changed while this pass ran: saved onto what is
+      // stored now, without the places since left out. Switched off (and on):
+      // nothing of this pass is kept.
+      const cur = await prisma.watchSyncSetting.findUnique({ where: { userId } })
+      if (cur?.enabled === true && ms(cur.enabledAt) === ms(setting.enabledAt)) {
+        const mode = new Map(parse(cur.members, []).map((m) => [m.side, m.mode]))
+        for (const pl of active) if ((mode.get(pl.side) || (pl.linked ? 'off' : defaultMode(pl))) === 'off') labels.delete(placeLabel(pl))
+        const stored = readMissed(cur.missed)
+        const list = nextMissed(stored, { labels, reached, noted: noted.filter((n) => labels.has(n.label)) })
+        if (JSON.stringify(list) !== JSON.stringify(stored)) await prisma.watchSyncSetting.update({ where: { userId }, data: { missed: list.length ? JSON.stringify(list) : null } })
+      }
+    }
+  } catch (e) {
+    console.warn(`[keepInStep] ${userId} could not save what was missed:`, e?.message)
   }
   return [...moved.values()]
 }
@@ -287,7 +498,7 @@ async function rehome(tx, accountId, fromId, toId, mapSide = (s) => s) {
       const there = after.find((o) => o.side === m.side)
       if (!there) after.push(m); else if (there.mode === 'off') there.mode = m.mode
     }
-    const on = s === staying && !s.enabled && leaving?.enabled ? { enabled: true, enabledAt: leaving.enabledAt, lastPassAt: leaving.lastPassAt, nextUp: leaving.nextUp === true } : {}
+    const on = s === staying && !s.enabled && leaving?.enabled ? { enabled: true, enabledAt: leaving.enabledAt, lastPassAt: leaving.lastPassAt, nextUp: leaving.nextUp === true, missed: leaving.missed ?? null } : {}
     const members = JSON.stringify(after)
     if (members !== s.members || on.enabled) await tx.watchSyncSetting.update({ where: { userId: s.userId }, data: { members, ...on } })
   }
@@ -298,6 +509,56 @@ async function rehome(tx, accountId, fromId, toId, mapSide = (s) => s) {
   } else {
     await tx.watchSyncSetting.deleteMany({ where: { userId: fromId } })
   }
+}
+
+// Places named anew in every setting of the account. `to(person, side, member)`
+// answers { person, side, label? } for a place that changes (`person` is whose
+// sign-in it is: the holder for one of their own). Each setting is mapped once,
+// from its own members, so two profiles that swap names each keep their place.
+async function movePlaces(db, accountId, to) {
+  if (!db.watchSyncSetting) return
+  for (const s of await db.watchSyncSetting.findMany({ where: { accountId } })) {
+    const members = parse(s.members, [])
+    const next = members.map((m) => {
+      const bar = String(m.side).indexOf('|')
+      const r = to(bar < 0 ? s.userId : m.side.slice(0, bar), String(m.side).slice(bar + 1), m)
+      return r ? { ...m, ...(r.label ? { label: r.label } : {}), side: r.person === s.userId ? r.side : `${r.person}|${r.side}` } : null
+    })
+    if (!next.some(Boolean)) continue
+    // One side, one place. One that already sat under a new name, and isn't
+    // moving itself, makes way. Of two that end up together (one sign-in,
+    // named two ways) the first stays, and is on when either was.
+    const taken = new Set(next.filter(Boolean).map((m) => m.side))
+    const after = []
+    members.forEach((m, i) => {
+      const now = next[i] || (taken.has(m.side) ? null : m)
+      const there = now && after.find((o) => o.side === now.side)
+      if (there) { if (there.mode === 'off') there.mode = now.mode } else if (now) after.push(now)
+    })
+    await db.watchSyncSetting.update({ where: { userId: s.userId }, data: { members: JSON.stringify(after) } })
+  }
+}
+
+const profileSide = (name) => `jellyfin:${encodeURIComponent(name)}`
+
+/** Household profiles were renamed on their server (`names`: old -> new): the places that name them follow. */
+async function renameProfiles(db, accountId, ownerId, names) {
+  const renamed = new Map([...names].filter(([from, to]) => from && to && from !== to).map(([from, to]) => [profileSide(from), { side: profileSide(to), from, to }]))
+  if (!renamed.size) return
+  await movePlaces(db, accountId, (person, side, m) => {
+    const r = person === ownerId ? renamed.get(side) : null
+    return r ? { person, side: r.side, ...(m.label === r.from ? { label: r.to } : {}) } : null
+  })
+}
+
+/**
+ * A household user became a person of their own. `was` is every profile
+ * that was them: [{ ownerId, name }]. A place that named one is that person's
+ * sign-in now.
+ */
+async function profileBecamePerson(db, accountId, was, personId) {
+  const theirs = new Set(was.map((w) => `${w.ownerId}|${profileSide(w.name)}`))
+  await movePlaces(db, accountId, (person, side) => (theirs.has(`${person}|${side}`) ? { person: personId, side: 'jellyfin' } : null))
 }
 
 let running = false
@@ -322,7 +583,7 @@ async function runAll(prisma, makeDeps, now = Date.now()) {
         lastError = e?.message || 'Something went wrong'
         console.warn(`[keepInStep] ${s.userId}:`, lastError)
       }
-      // Only a pass with nothing left out moves the clock forward.
+      // The clock moves unless a place could not be read or written as a whole.
       const data = lastError ? { lastError } : { lastPassAt: new Date(now), lastError: null }
       await prisma.watchSyncSetting.update({ where: { userId: s.userId }, data }).catch(() => {})
     }
@@ -350,4 +611,4 @@ function scheduleKeepInStep(prisma, { decrypt, encrypt }) {
 let tick = null
 const passNow = () => { if (tick) setImmediate(tick) }
 
-module.exports = { describe, save, runPerson, runAll, merge, placesOf, rehome, passNow, scheduleKeepInStep, APP_NAME, PASS_MS }
+module.exports = { describe, save, runPerson, runAll, merge, placesOf, rehome, renameProfiles, profileBecamePerson, passNow, scheduleKeepInStep, readMissed, movesWithMissed, APP_NAME, PASS_MS }

@@ -1492,6 +1492,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
       'Only what happens after switching on moves - use a one-time copy for everything before.',
       'It never moves anything backwards: a title further along on one side stays as it is.',
       'If a sign-in can\'t be reached for a while, nothing is lost - it catches up once the sign-in works again, and the card shows what\'s wrong meanwhile.',
+      'A title that couldn\'t be found on Stremio, AIOStreams or AIOMetadata is listed under Recently moved, and so is one an app wouldn\'t take.',
       'Tasks -> AIOSync lists who is synced with whom.',
     ],
     tips: ['It works within one person (their own sign-ins and profiles). To give one person\'s history to someone else, use a one-time copy.'],

@@ -184,7 +184,9 @@ export function KeepInStepCard({ userId }: { userId: string }) {
             {data.moves.slice(0, 8).map((m, i) => (
               <div key={`${m.at}-${i}`} className="text-xs py-1">
                 <div className="flex gap-2"><span className="text-subtle w-12 shrink-0">{ago(m.at)}</span><span className="text-default min-w-0">{m.title} — {m.what}</span></div>
-                <div className="text-muted pl-14">{m.from} → {m.to.join(', ')}</div>
+                {m.to.length > 0 && <div className="text-muted pl-14">{m.from} → {m.to.join(', ')}</div>}
+                {!!m.missed?.length && <div className="pl-14 break-words" style={{ color: '#f5a524' }}>Couldn’t find it on {m.missed.join(', ')}</div>}
+                {!!m.refused?.length && <div className="pl-14 break-words" style={{ color: '#f5a524' }}>Couldn’t update {m.refused.join(', ')}</div>}
               </div>
             ))}
           </div>

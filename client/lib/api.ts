@@ -4408,7 +4408,8 @@ export interface KeepInStep {
   lastPass: string | null;
   lastError: string | null;
   places: { side: string; provider: string; kind: string; name: string; profile: string | null; first: boolean; mode: KeepInStepMode }[];
-  moves: { at: string; title: string; what: string; from: string; to: string[] }[];
+  /** missed: places that could not find the title; refused: places that could not be updated with it. With no `to`, it reached nobody. */
+  moves: { at: string; title: string; what: string; from: string; to: string[]; missed?: string[]; refused?: string[] }[];
 }
 
 export type InStepApp = 'stremio' | 'nuvio' | 'jellyfin' | 'aiostreams' | 'aiometadata';
@@ -4434,7 +4435,7 @@ export interface InStepRow {
   since: string | null;
   lastPass: string | null;
   error: string | null;
-  last: { at: string; title: string; what: string; from: string; to: string[] } | null;
+  last: { at: string; title: string; what: string; from: string; to: string[]; missed?: string[]; refused?: string[] } | null;
 }
 
 export interface InStepState {

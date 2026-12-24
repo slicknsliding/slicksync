@@ -1,6 +1,11 @@
 // Reading and writing one sign-in's watch state, per provider, in the shape
 // plan.js compares (see the top of plan.js). Every write returns an undo
-// record that puts back exactly what it changed and nothing else.
+// record that puts back exactly what it changed and nothing else, and what
+// didn't land, by title key: `failed`, `missed` (not on that side, or with
+// `refused` there but it couldn't be updated; nothing was written, or with
+// `partly` only older episodes), `skipped` (nothing was written and there
+// is nothing to say about it) and `unlisted` (finished episodes that side
+// doesn't list, left out of what was written: [{ key, ep }]).
 //
 // - Stremio: one library item per title. Finished episodes live in the
 //   item's packed watched field (stremioWatched.js), against the show's
@@ -12,8 +17,8 @@
 // - Jellyfin, AIOStreams, AIOMetadata: the server's own played marks (with
 //   the date) and resume positions, per household profile.
 
-const { orderVideos, readWatched, writeWatched } = require('./stremioWatched')
-const { epKey } = require('./plan')
+const { orderVideos, readWatched, writeWatched, parseField } = require('./stremioWatched')
+const { epKey, furthest } = require('./plan')
 const { mapLimit } = require('../mapLimit')
 const { airedAt } = require('../dateUtils')
 const { UP_NEXT_MS } = require('../../providers/jellyfin')
@@ -25,19 +30,32 @@ const msOf = (v) => {
   return Number.isFinite(n) ? n : 0
 }
 const posterFor = (id) => (/^tt\d+$/.test(id || '') ? `https://images.metahub.space/poster/medium/${id}/img` : null)
+// A Stremio video id that names an episode without a season: kitsu:9:4, never tt123:1:2.
+const flatVideoId = (id, vid) => !/^tt\d+$/.test(id) && vid.startsWith(`${id}:`) && !vid.slice(id.length + 1).includes(':')
 
 // Cinemeta's episode list for a show, as Stremio numbers it.
 const CINEMETA = 'https://v3-cinemeta.strem.io'
 const videoCache = new Map()
 const VIDEO_TTL = 6 * 60 * 60 * 1000
 const MISS_TTL = 10 * 60 * 1000
-async function showVideos(id, fetchImpl = fetch) {
+const DOWN_TTL = 60 * 1000
+// Answers that say a server is out, not that it refuses this one thing.
+const OUTAGE = new Set([401, 403, 408, 429, 502, 503, 504])
+/** `need`: episodes the caller is about to look for in the list. */
+async function showVideos(id, fetchImpl = fetch, need = []) {
   if (!/^tt\d+$/.test(id || '')) return null
   const hit = videoCache.get(id)
-  // A miss (Cinemeta down, or no such show) is tried again after a few minutes.
-  if (hit && Date.now() - hit.at < (hit.ids ? VIDEO_TTL : MISS_TTL)) return hit.ids
+  // A list that lacks an episode in `need` may be from before it came out.
+  const lacks = !!hit?.ids && need.some((v) => v && !hit.ids.includes(v))
+  // No such show at all is asked again after a few minutes, and so is
+  // Cinemeta being down when no episode is waited for. One that is waited
+  // for, or that the list lacks, is asked again by the next Keep in step pass.
+  const waited = need.some(Boolean)
+  if (hit && Date.now() - hit.at < (hit.ids && !lacks ? VIDEO_TTL : (hit.none && !hit.ids) || !waited ? MISS_TTL : DOWN_TTL)) return hit.ids
   let ids = null
   let released = null
+  let none = false // Cinemeta answered: it has no episodes for this id
+  let refused = false // it answered with an error that says nothing about being out
   try {
     const res = await fetchImpl(`${CINEMETA}/meta/series/${id}.json`, { signal: AbortSignal.timeout(10000) })
     if (res.ok) {
@@ -45,13 +63,27 @@ async function showVideos(id, fetchImpl = fetch) {
       if (Array.isArray(videos) && videos.length) {
         ids = orderVideos(videos)
         released = new Map(videos.map((v) => [String(v?.id), msOf(v?.released)]))
-      }
+      } else none = true
+    } else {
+      none = res.status === 404
+      refused = !none && !OUTAGE.has(res.status)
     }
-  } catch { ids = null }
+  } catch (e) {
+    ids = null
+    // An answer that isn't a list at all is an error of its own, not an outage.
+    refused = e instanceof SyntaxError
+  }
+  // Asked again and not answered: the list it had still stands, for the
+  // episodes in it. `stale`: the wanted one may be out there by now.
+  const stale = !ids && lacks && !none
+  if (!ids && lacks) ({ ids, released } = hit)
   if (videoCache.size > 3000) videoCache.delete(videoCache.keys().next().value)
-  videoCache.set(id, { at: Date.now(), ids, released })
+  videoCache.set(id, { at: Date.now(), ids, released, none, refused, stale })
   return ids
 }
+
+/** After showVideos() gave null: whether there is no list at all, or it just couldn't be fetched. */
+const hasNoVideos = (id) => !/^tt\d+$/.test(id || '') || videoCache.get(id)?.none === true
 
 /** The next episode they haven't seen that is already out, or null. */
 function nextUnseen(showId, videoId, seen, ids, now) {
@@ -130,8 +162,10 @@ const stremio = {
         else if (pos > 0 && !(dur > 0 && pos >= dur * FINISHED)) t.resume = { position: pos, duration: dur, at }
       } else {
         if (st.watched) series.push(t)
-        const v = String(st.video_id || '').split(':')
-        const season = Number(v[v.length - 2])
+        // tt123:1:2; an id without seasons (kitsu:9:4) is show:episode.
+        const vid = String(st.video_id || '')
+        const v = vid.split(':')
+        const season = flatVideoId(id, vid) ? 1 : Number(v[v.length - 2])
         const episode = Number(v[v.length - 1])
         if (pos > 0 && Number.isInteger(season) && Number.isInteger(episode) && !(dur > 0 && pos >= dur * FINISHED)) {
           t.resume = { season, episode, position: pos, duration: dur, at }
@@ -140,7 +174,12 @@ const stremio = {
       if (t.inLibrary || t.watchedAt != null || t.resume || it.type === 'series') state.set(id, t)
     }
     await mapLimit(series, 6, async (t) => {
-      const ids = await showVideos(t.id, deps.fetch)
+      // Watched since the list was fetched: it may be from before that episode
+      // came out. So may the list of one a Keep in step pass is about to look
+      // at (deps.since): asked for again when it lacks what they last watched.
+      const hit = videoCache.get(t.id)
+      const older = hit && (hit.stale || t.lastActivity > hit.at || (deps.since != null && t.lastActivity >= deps.since))
+      const ids = await showVideos(t.id, deps.fetch, older ? [parseField(raw.get(t.id).state.watched)?.anchor] : [])
       if (!ids) return
       const at = t.lastActivity || 0
       for (const vid of readWatched(raw.get(t.id).state.watched, ids)) {
@@ -159,6 +198,9 @@ const stremio = {
     const undo = []
     const changes = []
     const failed = []
+    const missed = []
+    const skipped = []
+    const unlisted = []
     for (const item of items) {
       const c = item.changes
       const before = read.raw.get(item.id) || null
@@ -173,6 +215,8 @@ const stremio = {
       // When what this copy brings was really watched: the item's stamp.
       let watchedAt = 0
       let wrote = false
+      let noList = null // why there is no episode list to go by: 'none' | 'down' | 'unread'
+      let absent = false // the newest finished episode isn't in Stremio's list
       if (c.markWatched) {
         st.timesWatched = Math.max(1, Number(st.timesWatched) || 0)
         st.flaggedWatched = 1
@@ -182,9 +226,20 @@ const stremio = {
         wrote = true
       }
       if (c.addEpisodes?.length || (c.endResume && item.type === 'series')) {
-        const ids = await showVideos(item.id, deps.fetch)
+        const last = c.addEpisodes?.[c.addEpisodes.length - 1]
+        const lastId = last && `${item.id}:${last.season}:${last.episode}`
+        const marks = parseField(st.watched)
+        // A field with nothing marked in it has nothing to lose.
+        const anchor = marks?.bytes.some(Boolean) ? marks.anchor : null
+        // Asked again when the list lacks the newest one, or the one Stremio's own marks hang on.
+        const ids = await showVideos(item.id, deps.fetch, [lastId, anchor])
+        const stale = videoCache.get(item.id)?.stale === true
         if (!ids) {
-          failed.push({ key: item.key, reason: 'Stremio has no episode list for this show' })
+          noList = hasNoVideos(item.id) ? 'none' : 'down'
+        } else if (anchor && !ids.includes(anchor)) {
+          // Its own marks can't be read off a list without the episode they
+          // hang on: adding to them now would wipe them.
+          noList = stale ? 'down' : 'unread'
         } else {
           const set = readWatched(st.watched, ids)
           const size = set.size
@@ -193,7 +248,11 @@ const stremio = {
           for (const e of c.addEpisodes || []) {
             const vid = `${item.id}:${e.season}:${e.episode}`
             if (ids.includes(vid)) { set.add(vid); newest = Math.max(newest, e.at || 0); watchedAt = Math.max(watchedAt, e.at || 0); finishedAt = Math.max(finishedAt, e.at || now) }
+            else unlisted.push({ key: item.key, ep: epKey(e.season, e.episode) })
           }
+          absent = !!last && !ids.includes(lastId)
+          // Not answered when asked again: the older ones go now, that one is tried again.
+          if (absent && stale) noList = 'down'
           if (set.size > size) { st.watched = writeWatched(set, ids); wrote = true }
           if (Number(st.timeOffset) > 0 && set.has(st.video_id) && (c.endResume || st.timeOffset === 1 || finishedAt >= stoppedAt)) {
             moveOn(st, item.id, set, ids, now)
@@ -209,7 +268,9 @@ const stremio = {
         st.timeOffset = r.position
         st.duration = r.duration || st.duration || 0
         if (item.type === 'series') {
-          st.video_id = `${item.id}:${r.season}:${r.episode}`
+          // An item that names its episodes without a season keeps doing so in season 1.
+          const flat = r.season === 1 && flatVideoId(item.id, String(before?.state?.video_id || ''))
+          st.video_id = flat ? `${item.id}:${r.episode}` : `${item.id}:${r.season}:${r.episode}`
           st.season = r.season
           st.episode = r.episode
         } else st.video_id = item.id
@@ -225,6 +286,27 @@ const stremio = {
         if (!watchedAt) watchedAt = now
         wrote = true
       }
+      const reason = 'Stremio has no episode list for this show'
+      const there = read.state?.get(item.key)
+      // Not fetched: counted as failed even with a resume point written, so it
+      // isn't listed as moved; the next passes plan the finished episode again
+      // by themselves. `unreachable`: Cinemeta didn't answer, rather than
+      // answering with an error of its own. `held`: Stremio has the show.
+      // `quiet`: nothing to say if it never arrives, a resume point carried the show on.
+      if (noList === 'down') failed.push({ key: item.key, reason, stage: 'find', unreachable: videoCache.get(item.id)?.refused !== true, held: !!before, quiet: !!c.resume || !newestMissed(c, there) })
+      // No list, and no resume point that carried the show on either.
+      else if (noList && !c.resume) {
+        const unread = noList === 'unread'
+        failed.push({ key: item.key, reason: unread ? 'Stremio’s watched marks for this show could not be read' : reason })
+        // One it holds wasn't "not found": it couldn't be updated.
+        if (newestMissed(c, there)) missed.push({ key: item.key, ...(unread || before ? { refused: true } : {}) }); else skipped.push(item.key)
+      } else {
+        // The newest finished episode isn't in Stremio's list (not out there
+        // yet, or numbered differently): said, like a title it doesn't have.
+        const gone = absent && !c.resume && newestMissed(c, there)
+        if (gone) missed.push({ key: item.key, ...gone, partly: wrote })
+        else if (!wrote) skipped.push(item.key)
+      }
       if (!wrote) continue
       if (newest) st.lastWatched = new Date(newest).toISOString()
       next._mtime = stremioStamp(before, watchedAt, now)
@@ -232,7 +314,7 @@ const stremio = {
       undo.push({ id: item.id, before, mtime: next._mtime })
     }
     for (let i = 0; i < changes.length; i += 50) await provider.addLibraryItem(changes.slice(i, i + 50))
-    return { undo: { kind: 'stremio', items: undo }, written: undo.length, failed, own: undo.map((u) => ({ id: u.id, mtime: u.mtime })) }
+    return { undo: { kind: 'stremio', items: undo }, written: undo.length, failed, missed, skipped, unlisted, own: undo.map((u) => ({ id: u.id, mtime: u.mtime })) }
   },
 
   // Back to exactly how each item was - unless it has changed since the copy
@@ -387,7 +469,7 @@ const nuvio = {
     }
     for (let i = 0; i < library.length; i += 200) await provider.pushLibraryItems(profileId, library.slice(i, i + 200))
     undo.at = deps.now || Date.now()
-    return { undo, written: items.length, failed: [], own }
+    return { undo, written: items.length, failed: [], missed: [], skipped: [], own }
   },
 
   // Takes back what the copy wrote - except what they've watched since (a
@@ -484,6 +566,20 @@ async function startNext(provider, read, item, eps, { profile, timeZone, now, fe
   return next
 }
 
+// The newest wanted episode of a show, when it couldn't be written. That is
+// worth saying only when it goes past what this side has, as older ones are
+// planned again on every pass, also after the new one arrived: a Stremio
+// sender dates every episode of a show alike, and a Stremio receiver without
+// an episode list keeps the resume point but never the finished ones before it.
+function newestMissed(changes, there) {
+  const want = changes.resume || changes.addEpisodes?.[changes.addEpisodes.length - 1]
+  if (!want) return null
+  const key = epKey(want.season, want.episode)
+  const has = furthest(there)?.key
+  const past = !has || (has !== key && furthest({ episodes: new Map([[has, 0], [key, 0]]) }).key === key)
+  return past ? { season: want.season, episode: want.episode } : null
+}
+
 const jellyfin = {
   async read(provider, profile) {
     const rows = await provider.watchState(profile || null)
@@ -535,8 +631,11 @@ const jellyfin = {
     const undo = { kind: 'jellyfin', profile, at: deps.now || Date.now(), played: [], positions: [] }
     const before = (itemId) => read.positions?.get(itemId) || 0
     const failed = []
+    const missed = []
+    const skipped = []
+    const unlisted = []
     const itemFor = async (id, type) => {
-      if (!index) return provider.findItem(id, type)
+      if (!index) return provider.findItem(id, type, { strict: true })
       const known = index.get(id)?.itemId
       if (known) return known
       // Remux: a title it hasn't saved yet (null on any other server).
@@ -547,20 +646,39 @@ const jellyfin = {
     const wanted = new Map() // itemId -> position to resume at (0 = finished)
     await mapLimit(items, 4, async (item) => {
       const c = item.changes
+      let stage = 'find'
       try {
         const titleId = await itemFor(item.id, item.type)
-        if (!titleId) { failed.push({ key: item.key, reason: 'Not on that server' }); return }
+        if (!titleId) {
+          failed.push({ key: item.key, reason: 'Not on that server' })
+          // A whole-show mark (a live channel) wouldn't be written there either way.
+          if (item.type === 'movie' || c.addEpisodes?.length || c.resume) missed.push({ key: item.key }); else skipped.push(item.key)
+          return
+        }
         if (item.type === 'movie') {
+          stage = 'write'
+          if (!c.markWatched && !c.resume) skipped.push(item.key)
           if (c.markWatched) { await markPlayed(titleId, c.markWatched.at); undo.played.push(titleId); wanted.set(titleId, 0) }
           if (c.resume) { await provider.setPosition(titleId, c.resume.position, profile, c.resume.at); undo.positions.push({ itemId: titleId, before: before(titleId), set: c.resume.position }); wanted.set(titleId, c.resume.position) }
           return
         }
-        if (!c.addEpisodes?.length && !c.resume) return // a whole-show mark: Jellyfin has no such thing
+        if (!c.addEpisodes?.length && !c.resume) { skipped.push(item.key); return } // a whole-show mark: Jellyfin has no such thing
+        stage = 'list'
         const eps = await provider.episodesOf(titleId)
+        // It has the show, so an empty list is the server's trouble, not a title
+        // it lacks. A real Jellyfin lists none for a show whose files carry no
+        // episode numbers: nothing to write there, as ever.
+        if (!eps.length && aio) throw Object.assign(new Error('The server listed no episodes'), { status: 500 })
         const byKey = new Map(eps.map((e) => [epKey(e.season, e.episode), e.itemId]))
+        if (![...(c.addEpisodes || []), ...(c.resume ? [c.resume] : [])].some((e) => byKey.get(epKey(e.season, e.episode)))) {
+          const gone = newestMissed(c, read.state?.get(item.key))
+          if (gone) missed.push({ key: item.key, ...gone }); else skipped.push(item.key)
+          return
+        }
+        stage = 'write'
         for (const e of c.addEpisodes || []) {
           const id = byKey.get(epKey(e.season, e.episode))
-          if (!id) continue
+          if (!id) { unlisted.push({ key: item.key, ep: epKey(e.season, e.episode) }); continue }
           await markPlayed(id, e.at)
           undo.played.push(id)
           wanted.set(id, 0)
@@ -573,8 +691,14 @@ const jellyfin = {
           const next = await startNext(provider, read, item, eps, { profile, timeZone: deps.timeZone, now: deps.now || Date.now(), fetchImpl: deps.fetch }).catch(() => null)
           if (next) { undo.positions.push({ itemId: next.itemId, before: before(next.itemId), set: UP_NEXT_MS }); wanted.set(next.itemId, UP_NEXT_MS) }
         }
+        // Older ones arrived, the newest isn't there.
+        const newest = c.resume || c.addEpisodes[c.addEpisodes.length - 1]
+        const gone = !byKey.get(epKey(newest.season, newest.episode)) && newestMissed(c, read.state?.get(item.key))
+        if (gone) missed.push({ key: item.key, ...gone, partly: true })
       } catch (e) {
-        failed.push({ key: item.key, reason: e?.message || 'The server refused' })
+        // `quiet`: a whole-show mark wouldn't be written there either way.
+        const none = item.type !== 'movie' && !c.addEpisodes?.length && !c.resume
+        failed.push({ key: item.key, reason: e?.message || 'The server refused', stage, status: e?.status, unreachable: e?.unreachable === true, ...(none ? { quiet: true } : {}) })
       }
     })
     // AIOStreams (like Nuvio) refuses an event older than the title's own last
@@ -591,7 +715,7 @@ const jellyfin = {
       })
     }
     undo.at = deps.now || Date.now()
-    return { undo, written: items.length - failed.length, failed }
+    return { undo, written: items.length - failed.length, failed, missed, skipped, unlisted }
   },
 
   // Takes back the played marks and resume points the copy set - except on
@@ -620,4 +744,4 @@ const jellyfin = {
 
 const ADAPTERS = { stremio, nuvio, jellyfin }
 
-module.exports = { ADAPTERS, showVideos, nuvioId, markPlayedOn, forgetForTests: () => videoCache.clear() }
+module.exports = { ADAPTERS, showVideos, nuvioId, markPlayedOn, OUTAGE, forgetForTests: () => videoCache.clear() }

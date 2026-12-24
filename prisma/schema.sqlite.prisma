@@ -1761,6 +1761,8 @@ model WatchSyncSetting {
   dismissedOffers String @default("[]")
   // "Next episode in Continue Watching" on their Jellyfin-type sign-ins.
   nextUp     Boolean   @default(false)
+  // Titles one of their places couldn't find or couldn't be updated with, newest first (JSON array, 10 at most).
+  missed     String?
   updatedAt  DateTime  @updatedAt
 
   @@map("watch_sync_settings")
