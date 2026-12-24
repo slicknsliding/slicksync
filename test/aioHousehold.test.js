@@ -51,15 +51,18 @@ function fakeAio(config, { maxPersonas = 20, signIn = true } = {}) {
 
 function db() {
   const profiles = []
-  return {
+  const prisma = {
     profiles,
     user: { update: async () => ({}), findUnique: async () => ({ aioConfigStateJson: '{}' }), findMany: async () => [], findFirst: async () => null, updateMany: async () => ({}) },
     jellyfinProfile: {
+      findMany: async () => profiles.map((p) => ({ ...p })),
       findUnique: async ({ where }) => profiles.find((p) => p.jellyfinUserId === where.ownerUserId_jellyfinUserId.jellyfinUserId) || null,
       create: async ({ data }) => { profiles.push({ id: `p${profiles.length + 1}`, ...data }); return data },
       update: async ({ where, data }) => Object.assign(profiles.find((p) => p.id === where.id), data),
     },
   }
+  prisma.$transaction = (fn) => fn(prisma)
+  return prisma
 }
 const decrypt = () => 'secret'
 const encrypt = (v) => `enc:${v}`

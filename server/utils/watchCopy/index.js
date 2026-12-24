@@ -170,9 +170,12 @@ async function readSide(prisma, deps, accountId, userId, side) {
   try {
     read = await ADAPTERS[kind].read(provider, profile, deps)
   } catch (e) {
-    // A sign-in that stopped working says which one, in plain words.
-    if (e?.code === 'PROVIDER_AUTH_EXPIRED' || e?.status === 401 || /authenticat|unauthori[sz]ed|invalid auth|session does not exist/i.test(e?.message || '')) {
-      const who = rows[kind].username || 'Their'
+    // A sign-in that stopped working says which one, in plain words: the
+    // household profile's, when the place is one. So does a household profile
+    // that is no longer signed in: it is never read as the main one.
+    const gone = e?.code === 'PROFILE_NOT_SIGNED_IN'
+    if (gone || e?.code === 'PROVIDER_AUTH_EXPIRED' || e?.status === 401 || /authenticat|unauthori[sz]ed|invalid auth|session does not exist/i.test(e?.message || '')) {
+      const who = (kind === 'jellyfin' && profile) || rows[kind].username || 'Their'
       const label = kind === 'jellyfin' ? (KIND_LABEL[rows[kind].jellyfinServerKind || 'jellyfin'] || 'Jellyfin') : kind === 'nuvio' ? 'Nuvio' : 'Stremio'
       throw fail(`${who}’s ${label} sign-in needs reconnecting - reconnect it from their page, then try again`, 409)
     }
@@ -343,6 +346,12 @@ async function undo(prisma, deps, accountId, userId, runId, now = Date.now()) {
   const { provider: kind, personId } = parseSide(row.toSide, userId)
   const { rows } = await personWithSignIns(prisma, accountId, personId)
   if (!rows[kind]) throw fail('They no longer have that sign-in', 409)
+  // Into a household profile that is no longer signed in: said, and nothing
+  // is taken back on the main one instead. Any other trouble reading it is
+  // left to the undo itself.
+  if (record.kind === 'jellyfin' && record.profile) {
+    await readSide(prisma, deps, accountId, userId, row.toSide).catch((e) => { if (e?.status === 409) throw e })
+  }
   const result = await ADAPTERS[record.kind].undo(makeProvider(deps, rows[kind]), record, deps)
   if (result?.failed) {
     // Not undone: keep the run and only what is left, so Undo can be tried again.

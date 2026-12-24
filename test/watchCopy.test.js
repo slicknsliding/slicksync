@@ -464,6 +464,56 @@ test('cards: a copy names what is specific to it, a plain mark says nothing', ()
   assert.equal(by.c, null)
 })
 
+test('undo of a copy into a household profile that is no longer signed in says so, and takes nothing back on the main profile', async () => {
+  watchCopy.forgetForTests()
+  const { createJellyfinProvider } = require('../server/providers/jellyfin')
+  const original = global.fetch
+  const asked = []
+  global.fetch = async (url, opts) => {
+    const token = /Token="([^"]+)"/.exec(String(opts?.headers?.Authorization || ''))?.[1]
+    asked.push(`${token} ${opts?.method || 'GET'} ${new URL(url).pathname}`)
+    if (down && (opts?.method || 'GET') === 'GET') return { ok: false, status: 502, statusText: 'Bad Gateway', headers: { get: () => null }, text: async () => '' }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ Items: [] }) }
+  }
+  let tracked = []
+  let down = false
+  const runs = [{ id: 'run1', accountId: 'acc', userId: 'J', state: 'done', createdAt: new Date(), toSide: 'jellyfin:Sam', undo: JSON.stringify({ kind: 'jellyfin', profile: 'Sam', at: Date.now(), played: ['i1'], positions: [] }) }]
+  const prisma = {
+    user: { findFirst: async () => ({ id: 'J', accountId: 'acc', username: 'Jo', providerType: 'jellyfin', jellyfinToken: 'jo-token', jellyfinServerUrl: 'https://aio.test/jellyfin', jellyfinUserId: 'jo', jellyfinServerKind: 'aiostreams' }) },
+    userProviderCredential: { findMany: async () => [] },
+    watchCopyRun: {
+      findFirst: async ({ where }) => runs.find((r) => r.id === where.id) || null,
+      update: async ({ where, data }) => Object.assign(runs.find((r) => r.id === where.id), data),
+    },
+  }
+  const deps = {
+    decrypt: (t) => t,
+    createProvider: (row) => createJellyfinProvider({ serverUrl: row.jellyfinServerUrl, token: row.jellyfinToken, userId: row.jellyfinUserId, serverKind: 'aiostreams', serverId: 'srv-undo', slicksyncUserId: row.id, resolveProfiles: async () => tracked }),
+  }
+  try {
+    await assert.rejects(watchCopy.undo(prisma, deps, 'acc', 'J', 'run1'), (e) => e.status === 409 && /^Sam’s AIOStreams sign-in needs reconnecting/.test(e.message))
+    assert.deepEqual(asked, [], 'nothing was asked of the server, least of all as the main sign-in')
+    assert.equal(runs[0].state, 'done', 'kept, to undo once Sam is signed in again')
+    assert.deepEqual(JSON.parse(runs[0].undo).played, ['i1'])
+    tracked = [{ id: 'p1', jellyfinUserId: 'sam', name: 'Sam', token: 'sam-token' }]
+    // Signed in again, while the server cannot list its library: the undo itself still goes through.
+    down = true
+    const done = await watchCopy.undo(prisma, deps, 'acc', 'J', 'run1')
+    assert.equal(done.restored, 1)
+    assert.deepEqual(asked.filter((a) => a.startsWith('jo-token')), [])
+    assert.ok(asked.includes('sam-token DELETE /jellyfin/UserPlayedItems/i1'), asked.join(' | '))
+    assert.equal(runs[0].state, 'undone')
+    // A copy into the main sign-in: its library is read once, by the undo itself.
+    runs.push({ id: 'run2', accountId: 'acc', userId: 'J', state: 'done', createdAt: new Date(), toSide: 'jellyfin', undo: JSON.stringify({ kind: 'jellyfin', profile: null, at: Date.now(), played: ['i2'], positions: [] }) })
+    down = false
+    asked.length = 0
+    await watchCopy.undo(prisma, deps, 'acc', 'J', 'run2')
+    assert.deepEqual(asked.filter((a) => a.startsWith('jo-token')), ['jo-token GET /jellyfin/Items', 'jo-token GET /jellyfin/Items', 'jo-token DELETE /jellyfin/UserPlayedItems/i2'])
+  } finally {
+    global.fetch = original
+  }
+})
+
 test('Jellyfin undo: what the server refuses is counted and kept for another try', async () => {
   const calls = []
   let refuse = true

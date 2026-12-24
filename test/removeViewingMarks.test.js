@@ -127,11 +127,17 @@ function world() {
   // AIOStreams / Jellyfin: one played mark per (item, profile).
   const played = new Map([['jf:tt0133093|Kid', { played: true, playedAt: Date.parse('2026-12-13T21:30:00Z'), playCount: 1 }]])
   const jfCalls = []
+  // As the real provider: a named profile is that profile, signed in, or nobody (jellyfinProvider.test.js).
+  const viewer = (profile) => {
+    if (profile && !t.jellyfinProfile.some((p) => p.name === profile && p.token && !p.skip && !p.ownUserId)) {
+      throw Object.assign(new Error(`${profile} is not signed in on this server`), { code: 'PROFILE_NOT_SIGNED_IN', status: 409 })
+    }
+  }
   const jellyfinLike = (serverKind) => ({
     serverKind,
     findItem: async (id, type) => (type === 'movie' && id === 'tt0133093' ? 'jf:tt0133093' : null),
-    playedState: async (itemId, profile) => played.get(`${itemId}|${profile || ''}`) || { played: false, playedAt: 0, playCount: 0 },
-    setPlayed: async (itemId, on, profile) => { jfCalls.push({ setPlayed: on, itemId, profile }); played.set(`${itemId}|${profile || ''}`, { played: on, playedAt: on ? Date.now() : 0, playCount: on ? 1 : 0 }) },
+    playedState: async (itemId, profile) => { viewer(profile); return played.get(`${itemId}|${profile || ''}`) || { played: false, playedAt: 0, playCount: 0 } },
+    setPlayed: async (itemId, on, profile) => { viewer(profile); jfCalls.push({ setPlayed: on, itemId, profile }); played.set(`${itemId}|${profile || ''}`, { played: on, playedAt: on ? Date.now() : 0, playCount: on ? 1 : 0 }) },
     setPlayedAt: async (itemId, at, profile) => { jfCalls.push({ setPlayedAt: at, itemId, profile }); played.set(`${itemId}|${profile || ''}`, { played: true, playedAt: at || Date.now(), playCount: 1 }) },
     runtimeMs: async () => 8160000,
     setPosition: async (itemId, pos, profile, at) => { jfCalls.push({ setPosition: pos, at, itemId, profile }); played.set(`${itemId}|${profile || ''}`, { played: true, playedAt: at, playCount: 1 }) },
@@ -228,6 +234,33 @@ test('Nuvio: the watched entry on the profile it was watched on goes, and comes 
   assert.equal(w.nuvioWatched[1].length, 1, 'another profile’s entry stays')
   await restoreViewing(w.prisma, JSON.parse(w.t.trash[0].payload), 'a', w.deps)
   assert.equal(w.nuvioWatched[2][0].watched_at, '2026-12-13T21:30:00.000Z')
+  // Finished on their own profile, while another profile of that login only has watch time that day: their own entry is the one.
+  const own = world()
+  own.t.movieWatchHistory.find((m) => m.id === 'm2').profileLabel = null
+  own.t.watchActivity.push({ id: 'w9', accountId: 'a', userId: 'ana', itemId: 'tt0133093', videoId: null, date: day('2026-12-13'), watchTimeSeconds: 600, profileLabel: 'Dad' })
+  await removeViewing(own.prisma, 'a', 'ana', viewing({ apps: ['nuvio'] }), own.deps)
+  assert.deepEqual([own.nuvioWatched[1].length, own.nuvioWatched[2].length], [1, 0])
+  // Nothing finished that day, and two other profiles of that login have watch time: never their own entry.
+  for (const add of ['push', 'unshift']) {
+    const two = world()
+    const nuvio = two.deps.createProvider({ providerType: 'nuvio' })
+    nuvio.getProfiles = async () => [{ profile_index: 1, name: 'Dad' }, { profile_index: 2, name: 'Ana' }, { profile_index: 3, name: 'Mum' }]
+    two.nuvioWatched[3] = [{ ...two.nuvioWatched[1][0] }]
+    two.t.movieWatchHistory = two.t.movieWatchHistory.filter((m) => m.id !== 'm2')
+    two.t.watchActivity.find((a) => a.id === 'w6').profileLabel = 'Dad'
+    two.t.watchActivity[add]({ id: 'w9', accountId: 'a', userId: 'ana', itemId: 'tt0133093', videoId: null, date: day('2026-12-13'), watchTimeSeconds: 600, profileLabel: 'Mum' })
+    await removeViewing(two.prisma, 'a', 'ana', viewing({ apps: ['nuvio'] }), two.deps)
+    assert.equal(two.nuvioWatched[2].length, 1, add)
+    assert.deepEqual(two.nuvioCalls.map((c) => c.delete), [add === 'push' ? 1 : 3], add)
+  }
+  // Nothing finished that day, and their own profile has watch time beside another's: their own entry, whichever row comes first.
+  for (const add of ['push', 'unshift']) {
+    const mine = world()
+    mine.t.movieWatchHistory = mine.t.movieWatchHistory.filter((m) => m.id !== 'm2')
+    mine.t.watchActivity[add]({ id: 'w9', accountId: 'a', userId: 'ana', itemId: 'tt0133093', videoId: null, date: day('2026-12-13'), watchTimeSeconds: 600, profileLabel: 'Dad' })
+    await removeViewing(mine.prisma, 'a', 'ana', viewing({ apps: ['nuvio'] }), mine.deps)
+    assert.deepEqual([mine.nuvioCalls.map((c) => c.delete), mine.nuvioWatched[1].length], [[2], 1], add)
+  }
 })
 
 test('Nuvio: a restore it refuses is sent again, dated now; an entry under a bare tmdb id is left', async () => {
@@ -258,6 +291,67 @@ test('AIOStreams: marked unplayed on the household profile it was watched on; th
   // AIOStreams keeps a date only on a playback stop: a stop at the very end.
   assert.deepEqual(w.jfCalls[1], { setPosition: 8160000, at: Date.parse('2026-12-13T21:30:00Z'), itemId: 'jf:tt0133093', profile: 'Kid' })
   assert.equal(w.played.get('jf:tt0133093|Kid').played, true)
+})
+
+test('AIOStreams: a household profile that is no longer signed in is refused, and the main profile is never marked instead', async () => {
+  const mainHasIt = (w) => w.played.set('jf:tt0133093|', { played: true, playedAt: Date.parse('2026-12-01T20:00:00Z'), playCount: 1 })
+  for (const gone of [{ token: null }, { skip: true }, { ownUserId: 'someone' }]) {
+    const w = world()
+    Object.assign(w.t.jellyfinProfile[0], gone)
+    mainHasIt(w)
+    const r = await removeViewing(w.prisma, 'a', 'jo', viewing({ apps: ['aiostreams'] }), w.deps)
+    assert.deepEqual(r.apps, [{ key: 'aiostreams', name: 'AIOStreams', outcome: 'failed', message: 'that sign-in needs reconnecting' }], JSON.stringify(gone))
+    assert.deepEqual(w.jfCalls, [])
+    assert.equal(w.played.get('jf:tt0133093|').played, true)
+    assert.equal(w.t.movieWatchHistory.some((m) => m.id === 'm3'), false, 'SlickSync’s own removal stands')
+  }
+  // A list that can't be read is not taken for "no such profile".
+  const down = world()
+  mainHasIt(down)
+  down.prisma.jellyfinProfile = { findMany: async () => { throw new Error('database is away') }, findFirst: async () => { throw new Error('database is away') } }
+  const d = await removeViewing(down.prisma, 'a', 'jo', viewing({ apps: ['aiostreams'] }), down.deps)
+  assert.deepEqual([d.apps[0].outcome, down.jfCalls], ['failed', []])
+  // A label that is no profile of theirs (where it came from, say) is the main sign-in, as ever.
+  const w = world()
+  w.t.movieWatchHistory.find((m) => m.id === 'm3').profileLabel = 'Imported'
+  // Somebody else has a profile of that name: it is not theirs.
+  w.t.jellyfinProfile.push({ id: 'p9', accountId: 'a', ownerUserId: 'max', jellyfinUserId: 'x1', name: 'Imported', token: null, skip: false, ownUserId: null })
+  mainHasIt(w)
+  const r = await removeViewing(w.prisma, 'a', 'jo', viewing({ apps: ['aiostreams'] }), w.deps)
+  assert.deepEqual(r.apps, [{ key: 'aiostreams', name: 'AIOStreams', outcome: 'unwatched' }])
+  assert.deepEqual(w.jfCalls[0], { setPlayed: false, itemId: 'jf:tt0133093', profile: null })
+  // Finished on the main sign-in, while Kid only has watch time that day: the main mark is the one.
+  const own = world()
+  own.t.movieWatchHistory.find((m) => m.id === 'm3').profileLabel = null
+  own.t.watchActivity.push({ id: 'w8', accountId: 'a', userId: 'jo', itemId: 'tt0133093', videoId: null, date: day('2026-12-13'), watchTimeSeconds: 600, profileLabel: 'Kid' })
+  mainHasIt(own)
+  const o = await removeViewing(own.prisma, 'a', 'jo', viewing({ apps: ['aiostreams'] }), own.deps)
+  assert.deepEqual(o.apps, [{ key: 'aiostreams', name: 'AIOStreams', outcome: 'unwatched' }])
+  assert.deepEqual(own.jfCalls[0], { setPlayed: false, itemId: 'jf:tt0133093', profile: null })
+  // Nothing finished that day, and two household profiles have watch time: one of theirs, never the main mark.
+  for (const add of ['push', 'unshift']) {
+    const two = world()
+    two.t.jellyfinProfile.push({ id: 'p2', accountId: 'a', ownerUserId: 'jo', jellyfinUserId: 'baby1', name: 'Baby', token: 't-baby', skip: false, ownUserId: null })
+    two.played.set('jf:tt0133093|Baby', { played: true, playedAt: Date.parse('2026-12-13T19:00:00Z'), playCount: 1 })
+    two.t.movieWatchHistory = two.t.movieWatchHistory.filter((m) => m.id !== 'm3')
+    two.t.watchActivity.find((a) => a.id === 'w7').profileLabel = 'Kid'
+    two.t.watchActivity[add]({ id: 'w8', accountId: 'a', userId: 'jo', itemId: 'tt0133093', videoId: null, date: day('2026-12-13'), watchTimeSeconds: 600, profileLabel: 'Baby' })
+    mainHasIt(two)
+    const t = await removeViewing(two.prisma, 'a', 'jo', viewing({ apps: ['aiostreams'] }), two.deps)
+    assert.deepEqual(t.apps, [{ key: 'aiostreams', name: 'AIOStreams', outcome: 'unwatched' }], add)
+    assert.deepEqual(two.jfCalls, [{ setPlayed: false, itemId: 'jf:tt0133093', profile: add === 'push' ? 'Kid' : 'Baby' }], add)
+    assert.equal(two.played.get('jf:tt0133093|').played, true, add)
+  }
+  // Nothing finished that day, and the main sign-in has watch time beside Kid's: the main mark, whichever row comes first.
+  for (const add of ['push', 'unshift']) {
+    const mine = world()
+    mine.t.movieWatchHistory = mine.t.movieWatchHistory.filter((m) => m.id !== 'm3')
+    mine.t.watchActivity[add]({ id: 'w8', accountId: 'a', userId: 'jo', itemId: 'tt0133093', videoId: null, date: day('2026-12-13'), watchTimeSeconds: 600, profileLabel: 'Kid' })
+    mainHasIt(mine)
+    await removeViewing(mine.prisma, 'a', 'jo', viewing({ apps: ['aiostreams'] }), mine.deps)
+    assert.deepEqual(mine.jfCalls, [{ setPlayed: false, itemId: 'jf:tt0133093', profile: null }], add)
+    assert.equal(mine.played.get('jf:tt0133093|Kid').played, true, add)
+  }
 })
 
 test('Jellyfin: not played there is "none"; a broken sign-in fails in plain words and SlickSync’s removal stands', async () => {

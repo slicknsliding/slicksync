@@ -169,7 +169,7 @@ async function appsFor(prisma, accountId, userId, deps = defaultDeps(accountId))
  * 'unavailable' or 'failed' (with `message`); `record` is what the Trash
  * needs to put it back.
  */
-async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats = [], profileLabel = null }, deps = defaultDeps(accountId)) {
+async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats = [], profileLabel = null, profileLabels = profileLabel ? [profileLabel] : [] }, deps = defaultDeps(accountId)) {
   const out = (outcome, extra = {}) => ({ key: KEY, name: NAME, outcome, ...extra })
   try {
     const access = await usable(prisma, accountId, userId, deps)
@@ -183,9 +183,24 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
     const aiomItem = provider && await provider.findItem(videoId || itemId, videoId ? 'series' : 'movie')
     if (!aiomItem) return out('none')
     let session = await sessionFor(access.where)
+    // Recorded under household profiles of theirs: those profiles' histories
+    // only, never the main one's instead. One SlickSync isn't signed in to
+    // keeps its viewing: the Trash couldn't put it back.
+    const named = profileLabels.length ? await prisma.jellyfinProfile.findMany({ where: { ownerUserId: access.me.id, name: { in: profileLabels } }, select: { jellyfinUserId: true } }) : []
+    const theirs = named.length ? access.targets.filter((t) => t.profile && named.some((n) => n.jellyfinUserId === t.jellyfinUserId)) : access.targets
+    if (!theirs.length) return out('failed', { message: 'that sign-in needs reconnecting' })
+    // A profile added on AIOMetadata since the session was opened is in a new one.
+    const listed = () => theirs.some((t) => keyOf(access.where.uuid, t.jellyfinUserId, session.profiles) != null)
+    if (named.length && !listed()) session = await sessionFor(access.where, { fresh: true })
     // The profile it was recorded under first, when SlickSync knows it.
-    const targets = openTargets(access, session).sort((a, b) => (b.profile && b.profile === profileLabel ? 1 : 0) - (a.profile && a.profile === profileLabel ? 1 : 0))
-    if (!targets.length) return out('locked')
+    const targets = openTargets({ ...access, targets: theirs }, session).sort((a, b) => (b.profile && b.profile === profileLabel ? 1 : 0) - (a.profile && a.profile === profileLabel ? 1 : 0))
+    if (!targets.length) {
+      if (!named.length || listed()) return out('locked')
+      // Not there under any row SlickSync is signed in to: gone from AIOMetadata,
+      // or there as a row of theirs that isn't signed in.
+      const there = named.some((n) => keyOf(access.where.uuid, n.jellyfinUserId, session.profiles) != null)
+      return there ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none')
+    }
     const send = async (body) => {
       const url = `${access.where.base}/api/dashboard/jellyfin/${encodeURIComponent(access.where.uuid)}/history/remove`
       try {

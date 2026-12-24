@@ -144,10 +144,7 @@ module.exports = ({ prisma, getAccountId, encrypt, decrypt, assignUserToGroup })
       select: { id: true },
     });
     if (!owners.length) return;
-    await prisma.jellyfinProfile.updateMany({
-      where: { ownerUserId: { in: owners.map((o) => o.id) }, jellyfinUserId: login.userId, ownUserId: null },
-      data: { ownUserId: person.id },
-    });
+    await household.claimForPerson(prisma, person, owners.map((o) => o.id), login.userId);
   }
 
   // The password reaches bringHousehold without riding on the login object

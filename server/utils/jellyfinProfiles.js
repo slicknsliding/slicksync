@@ -14,7 +14,7 @@
 // with their own passwords, each added as their own person.
 
 const jfAuth = require('../providers/jellyfinAuth')
-const { migrateTable, runMembershipTransaction } = require('./userMerge')
+const { migrateTable, runLongTransaction, runMembershipTransaction } = require('./userMerge')
 const { moveProfileHistory } = require('./nuvioProfiles')
 
 const HOUSEHOLD_KINDS = new Set(['aiostreams', 'aiometadata'])
@@ -199,6 +199,7 @@ async function repairEchoedHouseholds(prisma, accountId) {
  */
 async function saveHousehold(prisma, encrypt, owner, household) {
   const accountId = owner.accountId || 'default'
+  await takeNames(prisma, accountId, owner, household)
   for (const p of household) {
     const token = p.token ? encrypt(p.token, { appAccountId: accountId }) : null
     const existing = await prisma.jellyfinProfile.findUnique({
@@ -207,7 +208,7 @@ async function saveHousehold(prisma, encrypt, owner, household) {
     if (existing) {
       await prisma.jellyfinProfile.update({
         where: { id: existing.id },
-        data: { name: p.name, loginName: p.loginName || existing.loginName, needsPin: p.token ? false : p.needsPin, ...(token ? { token } : {}) },
+        data: { loginName: p.loginName || existing.loginName, needsPin: p.token ? false : p.needsPin, ...(token ? { token } : {}) },
       })
       // A separated profile's person reads with its own sign-in; keep it fresh too.
       if (existing.ownUserId && token) {
@@ -225,6 +226,30 @@ async function saveHousehold(prisma, encrypt, owner, household) {
       })
     }
   }
+}
+
+// The names the server has now, for the profiles already kept. Keep in step's
+// places go by a profile's name, so two profiles of one person never share
+// one: a rename onto a name another profile still holds here (one this save
+// doesn't list, or a user gone from the server) waits until that name is
+// free. The names and the places that go by them change together (two that
+// traded names each keep their own place), or not at all.
+async function takeNames(prisma, accountId, owner, household) {
+  const rows = await prisma.jellyfinProfile.findMany({ where: { ownerUserId: owner.id }, select: { id: true, jellyfinUserId: true, name: true } })
+  const names = new Map(household.map((p) => [p.jellyfinUserId, p.name]))
+  const after = (r) => names.get(r.jellyfinUserId) || r.name
+  for (let held; (held = rows.find((r) => after(r) !== r.name && rows.some((o) => o !== r && after(o) === after(r))));) names.set(held.jellyfinUserId, held.name)
+  const renamed = rows.filter((r) => after(r) !== r.name).map((r) => ({ id: r.id, from: r.name, to: after(r) }))
+  if (!renamed.length) return
+  try {
+    await runLongTransaction(prisma, async (tx) => {
+      for (const r of renamed) await tx.jellyfinProfile.update({ where: { id: r.id }, data: { name: r.to } })
+      await require('./watchCopy/keepInStep').renameProfiles(tx, accountId, owner.id, new Map(renamed.map((r) => [r.from, r.to])))
+    })
+  } catch (e) {
+    console.warn('[JellyfinProfiles] Profile names kept as they were:', e?.message)
+  }
+  require('./watchCopy/inStep').forget(accountId)
 }
 
 /**
@@ -401,6 +426,22 @@ async function signInProfile(prisma, encrypt, { profile, owner, password, pin })
 }
 
 /**
+ * Someone signed in on their own with a household user's account: on each of
+ * `ownerIds` that lists that user, the profile is this person from now on.
+ */
+async function claimForPerson(prisma, person, ownerIds, jellyfinUserId) {
+  const where = { ownerUserId: { in: ownerIds }, jellyfinUserId, ownUserId: null }
+  const claimed = await prisma.jellyfinProfile.findMany({ where, select: { ownerUserId: true, name: true } })
+  await prisma.jellyfinProfile.updateMany({ where, data: { ownUserId: person.id } })
+  // Whoever was kept in step with the profile is kept in step with the person.
+  if (claimed.length) {
+    await require('./watchCopy/keepInStep').profileBecamePerson(prisma, person.accountId || 'default', claimed.map((r) => ({ ownerId: r.ownerUserId, name: r.name })), person.id)
+      .catch((e) => console.warn('[JellyfinProfiles] Keep in step did not follow the profile:', e?.message))
+    require('./watchCopy/inStep').forget(person.accountId || 'default')
+  }
+}
+
+/**
  * Separate a profile into its own person: they get the profile's sign-in, the
  * owner's groups, and everything watched on that profile so far.
  */
@@ -437,6 +478,8 @@ async function separateProfile(prisma, { profile, owner }) {
     const ownerGroup = await tx.group.findFirst({ where: { accountId, userIds: { contains: owner.id } }, select: { id: true } })
     if (ownerGroup) await require('./helpers/database').moveIntoGroup(tx, accountId, created.id, ownerGroup.id)
     await tx.jellyfinProfile.update({ where: { id: profile.id }, data: { ownUserId: created.id, skip: false } })
+    // Whoever was kept in step with the profile is kept in step with the person.
+    await require('./watchCopy/keepInStep').profileBecamePerson(tx, accountId, [{ ownerId: owner.id, name: profile.name }], created.id)
   })
   return { person: { id: created.id, username }, moved }
 }
@@ -492,6 +535,7 @@ module.exports = { describeMain,
   handToHolders,
   signInHousehold,
   saveHousehold,
+  claimForPerson,
   trackedProfiles,
   describeHousehold,
   setTracked,

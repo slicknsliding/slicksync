@@ -207,8 +207,13 @@ test('changing a row keeps its clock, and a row that is gone is switched off', a
   await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio', 'N|nuvio:1']], T)
   await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio', 'N|nuvio:1', 'J|jellyfin']], T + 3600000)
   assert.equal(+settingOf(w, 'S').enabledAt, T, 'still from the first Start')
+  settingOf(w, 'S').missed = '[1]'
   await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio']], T + 7200000)
   assert.equal(settingOf(w, 'S').enabled, false, 'a row of one is nothing to keep in step')
+  assert.equal(settingOf(w, 'S').missed, null, 'what was missed goes with it')
+  settingOf(w, 'S').missed = '[1]'
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio', 'N|nuvio:1']], T + 7300000)
+  assert.equal(settingOf(w, 'S').missed, null, 'and a new Start begins without any')
 })
 
 test('a profile left out of a row is not offered back on it, and can still go on another', async () => {
@@ -260,6 +265,197 @@ test('another account’s sign-in can never be linked', async () => {
   await assert.rejects(inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio', 'X|nuvio:1']], T), /no longer there/)
 })
 
+test('nothing is said of a place on the page while nothing on its row sends', async () => {
+  fresh()
+  const w = house()
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio', 'N|nuvio:1']], T)
+  const s = settingOf(w, 'S')
+  s.missed = JSON.stringify([{ key: 'tt1', ep: '', title: 'Film', what: 'Watched', at: T + 60000, to: [{ label: 'Stremio', why: 'missing' }] }])
+  const last = async (members) => { s.members = JSON.stringify(members); return (await inStep.state(w.prisma, w.deps, ACC)).rows[0]?.last || null }
+  assert.deepEqual((await last([{ side: 'stremio', mode: 'both' }, { side: 'N|nuvio:1', mode: 'receive' }]))?.missed, ['Stremio'])
+  assert.deepEqual((await last([{ side: 'stremio', mode: 'receive' }, { side: 'N|nuvio:1', mode: 'both' }]))?.missed, ['Stremio'])
+  // Their own sign-in, not named: it sends, as on their card.
+  assert.deepEqual((await last([{ side: 'N|nuvio:1', mode: 'receive' }]))?.missed, ['Stremio'])
+  assert.equal(await last([{ side: 'stremio', mode: 'receive' }, { side: 'N|nuvio:1', mode: 'receive' }]), null)
+  // The card agrees.
+  assert.deepEqual((await kis.describe(w.prisma, w.deps, ACC, 'S')).moves, [])
+})
+
+test('what moved before still shows there, and a place that is gone or goes by its old name sends nothing', async () => {
+  fresh()
+  const w = house()
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio', 'N|nuvio:1']], T)
+  const s = settingOf(w, 'S')
+  s.missed = JSON.stringify([{ key: 'tt1', ep: '', title: 'Film', what: 'Watched', at: T + 60000, to: [{ label: 'Stremio', why: 'missing' }] }])
+  w.prisma.watchSyncMove.rows.push({ userId: 'S', accountId: ACC, at: new Date(T), title: 'Older', what: 'Watched', fromLabel: 'Nuvio', toLabels: '["Stremio"]' })
+  const last = async (members) => { s.members = JSON.stringify(members); inStep.forgetForTests(); return (await inStep.state(w.prisma, w.deps, ACC)).rows[0]?.last || null }
+  const quiet = [{ side: 'stremio', mode: 'receive' }, { side: 'N|nuvio:1', mode: 'receive' }]
+  assert.equal((await last([{ side: 'stremio', mode: 'both' }, { side: 'N|nuvio:1', mode: 'receive' }]))?.title, 'Film')
+  assert.equal((await last(quiet))?.title, 'Older')
+  // A sender that is no longer here sends nothing.
+  assert.equal((await last([...quiet, { side: 'GONE|nuvio:1', mode: 'both' }]))?.title, 'Older')
+  // Mia is a person of her own now; the place still goes by the profile's name, and only receives.
+  Object.assign(w.prisma.jellyfinProfile.rows.find((r) => r.id === 'h1'), { ownUserId: 'M' })
+  w.prisma.user.rows.push({ id: 'M', accountId: ACC, username: 'Mia', email: 'm', providerType: 'jellyfin', jellyfinToken: 't2', jellyfinServerKind: 'aiostreams', jellyfinUserId: 'ju2' })
+  assert.equal((await last([...quiet, { side: 'J|jellyfin:Mia', mode: 'receive' }]))?.title, 'Older')
+})
+
+test('nothing is said on the page either while one place is left: a household profile of their own that is no longer signed in', async () => {
+  const line = async (kidsPin) => {
+    fresh()
+    const w = house({ kidsPin })
+    w.prisma.watchSyncSetting.rows.push({
+      userId: 'J', accountId: ACC, enabled: true, enabledAt: new Date(T), lastPassAt: null,
+      members: JSON.stringify([{ side: 'jellyfin', mode: 'off' }, { side: 'jellyfin:Kids', mode: 'receive' }, { side: 'S|stremio', mode: 'both' }]),
+      missed: JSON.stringify([{ key: 'tt1', ep: '', title: 'Film', what: 'Watched', at: T + 60000, to: [{ label: 'AIOStreams · Kids', why: 'missing' }] }]),
+    })
+    const row = (await inStep.state(w.prisma, w.deps, ACC)).rows.find((r) => r.id === 'J')
+    const card = await kis.describe(w.prisma, w.deps, ACC, 'J')
+    return { places: row?.places, page: row?.last?.missed || null, card: card.moves.map((m) => m.missed) }
+  }
+  // Kids is signed in: Stremio and Kids are in step, and the line shows on both.
+  assert.deepEqual(await line(false), { places: ['S|stremio', 'J|jellyfin:Kids'], page: ['AIOStreams · Kids'], card: [['AIOStreams · Kids']] })
+  // Kids waits for a PIN: one place is left, nothing moves, nothing is said.
+  assert.deepEqual(await line(true), { places: ['S|stremio', 'J|jellyfin:Kids'], page: null, card: [] })
+})
+
+const placed = (userId, members) => ({ userId, accountId: ACC, enabled: true, members: JSON.stringify(members), enabledAt: new Date(T), lastPassAt: null })
+const placesOf = (t) => t.rows.map((s) => JSON.parse(s.members).map((m) => `${m.side} ${m.mode}`))
+
+test('a place that is left out follows its profile too, and two renames at once land on one place each', async () => {
+  const off = { watchSyncSetting: table([placed('S', [{ side: 'J|jellyfin:Mia', mode: 'off', label: 'Mia' }])]) }
+  await kis.renameProfiles(off, ACC, 'J', new Map([['Mia', 'Mimi']]))
+  assert.deepEqual(placesOf(off.watchSyncSetting), [['J|jellyfin:Mimi off']])
+  await kis.profileBecamePerson(off, ACC, [{ ownerId: 'J', name: 'Mimi' }], 'M')
+  assert.deepEqual(placesOf(off.watchSyncSetting), [['M|jellyfin off']])
+  // B is renamed onto a name that already has a place: one place, B's.
+  const two = { watchSyncSetting: table([placed('S', [{ side: 'J|jellyfin:A', mode: 'both' }, { side: 'J|jellyfin:B', mode: 'both' }, { side: 'J|jellyfin:B2', mode: 'receive' }])]) }
+  await kis.renameProfiles(two, ACC, 'J', new Map([['A', 'A2'], ['B', 'B2']]))
+  assert.deepEqual(placesOf(two.watchSyncSetting), [['J|jellyfin:A2 both', 'J|jellyfin:B2 both']])
+})
+
+test('signing in as a household user claims each unclaimed profile of theirs on those accounts, and its places', async () => {
+  const profiles = require('../server/utils/jellyfinProfiles')
+  const row = (id, ownerUserId, ownUserId = null, name = 'Mia') => ({ id, ownerUserId, jellyfinUserId: 'ju2', name, ownUserId })
+  const db = {
+    // Listed by J and by K (under another name); L's is somebody's already; the last is not one of these accounts.
+    jellyfinProfile: table([row('a', 'J'), row('b', 'K', null, 'Mi & Co'), row('c', 'L', 'Z'), row('d', 'ELSEWHERE')]),
+    watchSyncSetting: table([
+      placed('S', [{ side: 'J|jellyfin:Mia', mode: 'both' }]),
+      placed('Q', [{ side: 'K|jellyfin:Mi%20%26%20Co', mode: 'both' }, { side: 'L|jellyfin:Mia', mode: 'both' }]),
+      // Both of them, one left out: one place, and it is on.
+      placed('R', [{ side: 'J|jellyfin:Mia', mode: 'off' }, { side: 'stremio', mode: 'both' }, { side: 'K|jellyfin:Mi%20%26%20Co', mode: 'receive' }]),
+      // The other way round, the one that is on first: it stays on.
+      placed('T', [{ side: 'J|jellyfin:Mia', mode: 'both' }, { side: 'stremio', mode: 'both' }, { side: 'K|jellyfin:Mi%20%26%20Co', mode: 'off' }]),
+    ]),
+  }
+  await profiles.claimForPerson(db, { id: 'M', accountId: ACC }, ['J', 'K', 'L'], 'ju2')
+  assert.deepEqual(db.jellyfinProfile.rows.map((r) => r.ownUserId), ['M', 'M', 'Z', null])
+  assert.deepEqual(placesOf(db.watchSyncSetting), [['M|jellyfin both'], ['M|jellyfin both', 'L|jellyfin:Mia both'], ['M|jellyfin receive', 'stremio both'], ['M|jellyfin both', 'stremio both']])
+})
+
+test('settings that cannot be read never fail a sign-in or a household save', async () => {
+  const profiles = require('../server/utils/jellyfinProfiles')
+  const away = { findMany: async () => { throw new Error('database is away') } }
+  const claim = { jellyfinProfile: table([{ id: 'a', ownerUserId: 'J', jellyfinUserId: 'ju2', name: 'Mia', ownUserId: null }]), watchSyncSetting: away }
+  await profiles.claimForPerson(claim, { id: 'M', accountId: ACC }, ['J'], 'ju2')
+  assert.equal(claim.jellyfinProfile.rows[0].ownUserId, 'M')
+  // A rename whose places cannot follow is not made; the sign-in details are still saved.
+  const rows = [{ id: 'a', ownerUserId: 'J', jellyfinUserId: 'x', name: 'Old', loginName: 'Old', ownUserId: null }]
+  const save = {
+    watchSyncSetting: away,
+    jellyfinProfile: { findMany: async () => rows.map((r) => ({ ...r })), findUnique: async () => ({ ...rows[0] }), update: async ({ data }) => Object.assign(rows[0], data) },
+  }
+  save.$transaction = async (fn) => { const kept = { ...rows[0] }; try { return await fn(save) } catch (e) { rows[0] = kept; throw e } }
+  await profiles.saveHousehold(save, (t) => t, { id: 'J', accountId: ACC }, [{ jellyfinUserId: 'x', name: 'New', loginName: 'New', token: null }])
+  assert.deepEqual([rows[0].name, rows[0].loginName], ['Old', 'New'])
+})
+
+test('a profile given a person of its own takes its places within the same step, whatever the person is called', async () => {
+  const profiles = require('../server/utils/jellyfinProfiles')
+  // Somebody here is already called Mia, so the new person gets another username.
+  const users = table([{ id: 'J', accountId: ACC, username: 'Alex', providerType: 'jellyfin', jellyfinToken: 't', jellyfinServerUrl: 'https://aio.example.com/jellyfin', jellyfinServerKind: 'aiostreams', jellyfinUserId: 'ju1' }, { id: 'O', accountId: ACC, username: 'Mia' }])
+  users.create = async ({ data }) => { const row = { id: 'M', ...data }; users.rows.push(row); return row }
+  const real = { user: users, jellyfinProfile: table([{ id: 'h1', accountId: ACC, ownerUserId: 'J', jellyfinUserId: 'ju2', name: 'Mia', token: 't2', skip: false, ownUserId: null }]), watchSyncSetting: table([placed('S', [{ side: 'J|jellyfin:Mia', mode: 'receive' }])]), watchSyncMove: table() }
+  const inside = new Proxy(real, { get: (t, n) => t[n] || (t[n] = table()) })
+  // Outside the transaction the settings cannot be read at all.
+  const outside = new Proxy(real, { get: (t, n) => (n === '$transaction' ? (fn) => fn(inside) : n === 'watchSyncSetting' ? { findMany: async () => { throw new Error('outside the transaction') } } : t[n] || (t[n] = table())) })
+  const made = await profiles.separateProfile(outside, { profile: real.jellyfinProfile.rows[0], owner: users.rows[0] })
+  assert.equal(made.person.username, 'Mia1')
+  assert.deepEqual(placesOf(real.watchSyncSetting), [['M|jellyfin receive']])
+})
+
+test('the page lists its profiles again once one is renamed or becomes a person, so its row stays on', async () => {
+  const profiles = require('../server/utils/jellyfinProfiles')
+  const start = async () => {
+    fresh()
+    const w = house()
+    const db = new Proxy(w.prisma, { get: (t, n) => (n === '$transaction' ? (fn) => fn(db) : t[n] || (t[n] = table())) })
+    await inStep.saveRows(db, w.deps, ACC, [['S|stremio', 'J|jellyfin:Mia'], ['N|nuvio:1', 'N|nuvio:2']], T)
+    assert.deepEqual((await inStep.state(db, w.deps, ACC)).rows.map((r) => r.places), [['S|stremio', 'J|jellyfin:Mia'], ['N|nuvio:1', 'N|nuvio:2']])
+    return { w, db }
+  }
+  // Whatever happened, the page shows the row with its place as it is now, and saving the other row leaves it on.
+  const stays = async ({ w, db }, place) => {
+    const rows = (await inStep.state(db, w.deps, ACC)).rows.map((r) => r.places)
+    assert.deepEqual(rows, [['S|stremio', place], ['N|nuvio:1', 'N|nuvio:2']])
+    await inStep.saveRows(db, w.deps, ACC, rows, T + 1000)
+    assert.equal(settingOf(w, 'S').enabled, true)
+  }
+  // Renamed on the server.
+  const renamed = await start()
+  renamed.db.jellyfinProfile.findUnique = async ({ where }) => renamed.db.jellyfinProfile.findFirst({ where: where.ownerUserId_jellyfinUserId })
+  await profiles.saveHousehold(renamed.db, (t) => t, renamed.w.prisma.user.rows.find((u) => u.id === 'J'), [{ jellyfinUserId: 'ju2', name: 'Mimi', loginName: 'Mimi', token: null, needsPin: false }])
+  await stays(renamed, 'J|jellyfin:Mimi')
+  // Signed in on her own.
+  const claimed = await start()
+  claimed.w.prisma.user.rows.push({ id: 'M', accountId: ACC, username: 'Mia', email: 'mia@example.com', providerType: 'jellyfin', jellyfinToken: 't2', jellyfinServerKind: 'aiostreams', jellyfinUserId: 'ju2', jellyfinUserName: 'Mia' })
+  await profiles.claimForPerson(claimed.db, { id: 'M', accountId: ACC }, ['J'], 'ju2')
+  await stays(claimed, 'M|jellyfin')
+  // Given her own person on the household card.
+  const split = await start()
+  split.w.prisma.user.create = async ({ data }) => { const row = { id: 'M', ...data }; split.w.prisma.user.rows.push(row); return row }
+  await profiles.separateProfile(split.db, { profile: split.w.prisma.jellyfinProfile.rows.find((r) => r.id === 'h1'), owner: { ...split.w.prisma.user.rows.find((u) => u.id === 'J'), jellyfinServerUrl: 'https://aio.example.com/jellyfin' } })
+  await stays(split, 'M|jellyfin')
+})
+
+test('a profile that becomes a person of its own is kept in step as that person, and as the profile again once merged back', async () => {
+  const profiles = require('../server/utils/jellyfinProfiles')
+  const set = (userId, members, accountId = ACC) => ({ userId, accountId, enabled: true, members: JSON.stringify(members), enabledAt: new Date(T), lastPassAt: null })
+  // S is kept in step with J's profile Mia; J with their own Mia; K with somebody else's Mia; and another household.
+  const start = () => table([
+    set('S', [{ side: 'stremio', mode: 'both' }, { side: 'J|jellyfin:Mia', mode: 'receive', label: 'Mia' }]),
+    set('J', [{ side: 'jellyfin', mode: 'both' }, { side: 'jellyfin:Mia', mode: 'both' }]),
+    set('K', [{ side: 'L|jellyfin:Mia', mode: 'both', label: 'Mia' }]),
+    set('X', [{ side: 'J|jellyfin:Mia', mode: 'both' }], 'another-account'),
+  ])
+  const sides = (t) => t.rows.map((s) => JSON.parse(s.members).map((m) => `${m.side} ${m.mode}`))
+  const AS_PERSON = [['stremio both', 'M|jellyfin receive'], ['jellyfin both', 'M|jellyfin both'], ['L|jellyfin:Mia both'], ['J|jellyfin:Mia both']]
+  const AS_PROFILE = [['stremio both', 'J|jellyfin:Mia receive'], ['jellyfin both', 'jellyfin:Mia both'], ['L|jellyfin:Mia both'], ['J|jellyfin:Mia both']]
+
+  const db = { watchSyncSetting: start(), watchSyncMove: table() }
+  await kis.profileBecamePerson(db, ACC, [{ ownerId: 'J', name: 'Mia' }], 'M')
+  assert.deepEqual(sides(db.watchSyncSetting), AS_PERSON)
+  await kis.rehome(db, ACC, 'M', 'J', (side) => (side === 'jellyfin' ? 'jellyfin:Mia' : side))
+  assert.deepEqual(sides(db.watchSyncSetting), AS_PROFILE)
+
+  // Separate, on the household card.
+  const users = table([{ id: 'J', accountId: ACC, username: 'Alex', providerType: 'jellyfin', jellyfinToken: 't', jellyfinServerUrl: 'https://aio.example.com/jellyfin', jellyfinServerKind: 'aiostreams', jellyfinUserId: 'ju1' }])
+  users.create = async ({ data }) => { const row = { id: 'M', ...data }; users.rows.push(row); return row }
+  const real = { user: users, jellyfinProfile: table([{ id: 'h1', accountId: ACC, ownerUserId: 'J', jellyfinUserId: 'ju2', name: 'Mia', token: 't2', skip: false, ownUserId: null }]), watchSyncSetting: start(), watchSyncMove: table() }
+  const sep = new Proxy(real, { get: (t, name) => (name === '$transaction' ? (fn) => fn(sep) : t[name] || (t[name] = table())) })
+  const made = await profiles.separateProfile(sep, { profile: real.jellyfinProfile.rows[0], owner: users.rows[0] })
+  assert.equal(made.person.id, 'M')
+  assert.equal(real.jellyfinProfile.rows[0].ownUserId, 'M')
+  assert.deepEqual(sides(real.watchSyncSetting), AS_PERSON)
+
+  // Signing in on their own with that household user's account.
+  const claim = { jellyfinProfile: table([{ id: 'h1', ownerUserId: 'J', jellyfinUserId: 'ju2', name: 'Mia', ownUserId: null }, { id: 'h2', ownerUserId: 'J', jellyfinUserId: 'ju3', name: 'Kids', ownUserId: null }]), watchSyncSetting: start() }
+  await profiles.claimForPerson(claim, { id: 'M', accountId: ACC }, ['J'], 'ju2')
+  assert.deepEqual(claim.jellyfinProfile.rows.map((r) => r.ownUserId), ['M', null])
+  assert.deepEqual(sides(claim.watchSyncSetting), AS_PERSON)
+})
+
 test('merging people carries what they were kept in step with', async () => {
   const set = (userId, enabled, members) => ({ userId, accountId: ACC, enabled, members: JSON.stringify(members), enabledAt: new Date(T), lastPassAt: null })
   const tx = { watchSyncSetting: table([set('S', true, [{ side: 'stremio', mode: 'both' }, { side: 'N|nuvio:1', mode: 'both' }, { side: 'J|jellyfin', mode: 'both' }])]), watchSyncMove: table([{ userId: 'N', title: 'x' }]) }
@@ -281,4 +477,92 @@ test('merging people carries what they were kept in step with', async () => {
   await kis.rehome(both, ACC, 'B', 'A')
   assert.equal(both.watchSyncSetting.rows.length, 1)
   assert.deepEqual(JSON.parse(both.watchSyncSetting.rows[0].members).map((m) => [m.side, m.mode]), [['stremio', 'both'], ['nuvio:1', 'both'], ['C|jellyfin', 'receive']])
+  // Only the one who leaves was on: their setting carries on, with what was missed.
+  const missed = '[{"key":"tt1","ep":"","to":[]}]'
+  const off = { watchSyncSetting: table([set('A', false, []), { ...set('B', true, [{ side: 'nuvio:1', mode: 'both' }]), missed }]), watchSyncMove: table() }
+  await kis.rehome(off, ACC, 'B', 'A')
+  assert.deepEqual(off.watchSyncSetting.rows.map((s) => [s.userId, s.enabled, s.missed]), [['A', true, missed]])
+})
+
+test('a new name that has to wait makes the one behind it wait too', async () => {
+  const profiles = require('../server/utils/jellyfinProfiles')
+  // An earlier row still holds Tot: Baby cannot become Tot yet, so Kid cannot become Baby either.
+  const row = (id, name) => ({ id, accountId: ACC, ownerUserId: 'J', jellyfinUserId: id, name, loginName: name, token: 't', ownUserId: null })
+  const db = {
+    jellyfinProfile: table([row('stale', 'Tot'), row('kid', 'Kid'), row('baby', 'Baby')]),
+    watchSyncSetting: table([placed('ana', [{ side: 'J|jellyfin:Kid', mode: 'both' }]), placed('bob', [{ side: 'J|jellyfin:Baby', mode: 'both' }])]),
+  }
+  db.jellyfinProfile.findUnique = ({ where }) => db.jellyfinProfile.findFirst({ where: where.ownerUserId_jellyfinUserId })
+  db.$transaction = (fn) => fn(db)
+  await profiles.saveHousehold(db, (t) => t, { id: 'J', accountId: ACC }, [{ jellyfinUserId: 'kid', name: 'Baby' }, { jellyfinUserId: 'baby', name: 'Tot' }])
+  assert.deepEqual([db.jellyfinProfile.rows.map((r) => r.name), placesOf(db.watchSyncSetting)], [['Tot', 'Kid', 'Baby'], [['J|jellyfin:Kid both'], ['J|jellyfin:Baby both']]])
+})
+
+test('the page and the card say the same of a profile that isn’t signed in', async () => {
+  const both = async (userId, members, label, prep = () => {}) => {
+    fresh()
+    const w = house()
+    prep(w)
+    w.prisma.watchSyncSetting.rows.push({ ...placed(userId, members), missed: JSON.stringify([{ key: 'tt1', ep: '', title: 'Film', what: 'Watched', at: T + 60000, to: [{ label, why: 'missing' }] }]) })
+    const row = (await inStep.state(w.prisma, w.deps, ACC)).rows.find((r) => r.id === userId)
+    const card = await kis.describe(w.prisma, w.deps, ACC, userId)
+    return [row?.last?.missed || null, card.moves[0]?.missed || null]
+  }
+  // Somebody else's profile waiting for its PIN is still a place of the row: the line shows.
+  assert.deepEqual(await both('S', [{ side: 'stremio', mode: 'both' }, { side: 'J|jellyfin:Kids', mode: 'both' }], 'Stremio'), [['Stremio'], ['Stremio']])
+  // Their own second Stremio profile waiting for its sign-in is still a place of the row too.
+  assert.deepEqual(await both('S', [{ side: 'stremio', mode: 'both' }, { side: 'S|stremio:2', mode: 'both' }], 'Stremio', (w) => { w.prisma.stremioProfile.rows[1].authKey = null }), [['Stremio'], ['Stremio']])
+  // Their own such profile is no place meanwhile: with it as the only sender, nothing moves and nothing is said.
+  assert.deepEqual(await both('J', [{ side: 'jellyfin', mode: 'receive' }, { side: 'jellyfin:Kids', mode: 'both' }, { side: 'S|stremio', mode: 'receive' }], 'Stremio · alex'), [null, null])
+})
+
+test('a list of profiles still being read when one became a person is not kept', async () => {
+  const profiles = require('../server/utils/jellyfinProfiles')
+  fresh()
+  const w = house()
+  const db = new Proxy(w.prisma, { get: (t, n) => (n === '$transaction' ? (fn) => fn(db) : t[n] || (t[n] = table())) })
+  await inStep.saveRows(db, w.deps, ACC, [['S|stremio', 'J|jellyfin:Mia'], ['N|nuvio:1', 'N|nuvio:2']], T)
+  // The page starts loading and Nuvio is slow to answer; meanwhile Mia signs in on her own.
+  fresh()
+  const nuvio = w.deps.createProvider({ providerType: 'nuvio' })
+  const answer = nuvio.getProfiles
+  let asked, open
+  const waiting = new Promise((r) => { asked = r })
+  const slow = new Promise((r) => { open = r })
+  nuvio.getProfiles = async () => { asked(); await slow; return answer() }
+  const loading = inStep.state(db, w.deps, ACC)
+  await Promise.race([waiting, loading])
+  w.prisma.user.rows.push({ id: 'M', accountId: ACC, username: 'Mia', email: 'mia@example.com', providerType: 'jellyfin', jellyfinToken: 't2', jellyfinServerKind: 'aiostreams', jellyfinUserId: 'ju2', jellyfinUserName: 'Mia' })
+  await profiles.claimForPerson(db, { id: 'M', accountId: ACC }, ['J'], 'ju2')
+  nuvio.getProfiles = answer
+  open()
+  await loading
+  // Opened again, the page shows the row with its place as it is now, and saving the other row leaves it on.
+  const rows = (await inStep.state(db, w.deps, ACC)).rows.map((r) => r.places)
+  assert.deepEqual(rows, [['S|stremio', 'M|jellyfin'], ['N|nuvio:1', 'N|nuvio:2']])
+  await inStep.saveRows(db, w.deps, ACC, rows, T + 1000)
+  assert.equal(settingOf(w, 'S').enabled, true)
+})
+
+test('a list asked for afresh while something changed elsewhere does not leave the older one in use', async () => {
+  fresh()
+  const w = house()
+  // The page was open, so its list is kept. A profile is then added on Nuvio and the page asks afresh;
+  // while Nuvio answers, a place changes on another account.
+  assert.equal((await inStep.placesFor(w.prisma, w.deps, ACC)).places.some((p) => p.key === 'N|nuvio:9'), false)
+  const nuvio = w.deps.createProvider({ providerType: 'nuvio' })
+  const answer = nuvio.getProfiles
+  const now = async () => [...(await answer()), { profile_index: 9, name: 'New' }]
+  let asked, open
+  const waiting = new Promise((r) => { asked = r })
+  const slow = new Promise((r) => { open = r })
+  nuvio.getProfiles = async () => { asked(); await slow; return now() }
+  const loading = inStep.placesFor(w.prisma, w.deps, ACC, { fresh: true })
+  await Promise.race([waiting, loading])
+  inStep.forget('another-account')
+  nuvio.getProfiles = now
+  open()
+  assert.equal((await loading).places.some((p) => p.key === 'N|nuvio:9'), true)
+  // The next look is the new list as well, not the one from before.
+  assert.equal((await inStep.placesFor(w.prisma, w.deps, ACC)).places.some((p) => p.key === 'N|nuvio:9'), true)
 })

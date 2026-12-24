@@ -110,10 +110,20 @@ async function nuvioProfileOf(provider, row, label) {
 }
 
 // A household profile on an AIOStreams sign-in, by the name its viewings carry.
+// One of theirs that isn't signed in keeps its name, so the server refuses it
+// instead of the main profile being marked. Any other label (a source, a
+// profile since renamed) is the main sign-in, as ever.
 async function jellyfinProfileOf(prisma, row, userId, label, deps) {
   if (!label || (row.jellyfinServerKind || 'jellyfin') === 'jellyfin') return null
-  const tracked = await require('./jellyfinProfiles').trackedProfiles(prisma, (t, o) => deps.decrypt(t, o), userId).catch(() => [])
-  return tracked.find((p) => p.name === label)?.name || null
+  const tracked = await require('./jellyfinProfiles').trackedProfiles(prisma, (t, o) => deps.decrypt(t, o), userId).catch(() => null)
+  if (tracked?.some((p) => p.name === label)) return label
+  let theirs
+  try {
+    theirs = await prisma.jellyfinProfile.findFirst({ where: { ownerUserId: userId, name: label }, select: { id: true } })
+  } catch {
+    throw new Error('Could not load the household profiles')
+  }
+  return theirs ? label : null
 }
 
 const sameEpisode = (w, ep) => (ep

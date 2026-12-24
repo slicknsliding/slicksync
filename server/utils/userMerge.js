@@ -27,6 +27,8 @@ const LONG_TRANSACTION = { timeout: 10 * 60 * 1000, maxWait: 30 * 1000 }
 // so no other membership change reads the list before this one commits.
 function runMembershipTransaction(prisma, accountId, fn) {
   return require('./helpers/database').withMembershipLock(accountId, () => runLongTransaction(prisma, fn))
+    // Who is who changed: Keep my apps in step lists its profiles afresh.
+    .finally(() => require('./watchCopy/inStep').forget(accountId || require('./config').DEFAULT_ACCOUNT_ID))
 }
 
 function runLongTransaction(prisma, fn) {

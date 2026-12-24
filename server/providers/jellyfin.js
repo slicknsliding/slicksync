@@ -315,19 +315,25 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
 
   // The person's household profiles, read once per provider.
   let profilesPromise = null
+  let profilesFailed = false
   function profileViewers() {
     if (typeof resolveProfiles !== 'function') return Promise.resolve([])
     if (!profilesPromise) {
       profilesPromise = Promise.resolve()
         .then(() => resolveProfiles())
         .then((rows) => (Array.isArray(rows) ? rows : []).map((p) => ({ id: p.id, userId: normId(p.jellyfinUserId), token: p.token, label: p.name })))
-        .catch((e) => { console.warn('[JellyfinProvider] Could not load household profiles:', e?.message); return [] })
+        .catch((e) => { profilesFailed = true; console.warn('[JellyfinProvider] Could not load household profiles:', e?.message); return [] })
     }
     return profilesPromise
   }
+  // A named profile is that profile or nobody: one that is no longer signed
+  // in (or tracked) is never read or written as the main sign-in instead.
   async function viewerFor(label) {
     if (!label) return self
-    return (await profileViewers()).find((v) => v.label === label) || self
+    const viewer = (await profileViewers()).find((v) => v.label === label)
+    if (viewer) return viewer
+    if (profilesFailed) throw new Error('Could not load the household profiles')
+    throw Object.assign(new Error(`${label} is not signed in on this server`), { code: 'PROFILE_NOT_SIGNED_IN', status: 409 })
   }
 
   /**

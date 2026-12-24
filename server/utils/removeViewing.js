@@ -77,13 +77,19 @@ async function removeViewing(prisma, accountId, userId, { itemId, videoId = null
   const viewingApps = require('./removeViewingApps')
   const marks = require('./removeViewingMarks')
   const history = [...movies, ...episodes]
-  const profileLabel = history.find((h) => h.profileLabel)?.profileLabel || activity.find((a) => a.profileLabel)?.profileLabel || null
+  // The profile it was recorded under: said by what was finished that day,
+  // else by its watch time. Where those rows name more than one, the main
+  // profile only if a row is its own, else the first row's profile.
+  const labels = new Set((history.length ? history : activity).map((r) => r.profileLabel || null))
+  const profileLabel = labels.has(null) || !labels.size ? null : [...labels][0]
   const jobs = []
   if (wanted.has(viewingApps.KEY)) {
     const msOf = (d) => (d ? new Date(d).getTime() : NaN)
     // The finished viewings that day; with none, when its sessions ended.
     const ats = history.length ? history.map((r) => msOf(r.watchedAt)) : sessions.map((s) => msOf(s.endTime || s.startTime))
-    jobs.push(viewingApps.takeBack(prisma, accountId, userId, { itemId, videoId, ats, profileLabel }, deps))
+    // AIOMetadata keeps a history per profile: each household profile those rows name is looked in.
+    const profileLabels = labels.has(null) ? [] : [...labels]
+    jobs.push(viewingApps.takeBack(prisma, accountId, userId, { itemId, videoId, ats, profileLabel, profileLabels }, deps))
   }
   for (const key of marks.KEYS) {
     if (wanted.has(key)) jobs.push(marks.takeBack(prisma, accountId, userId, key, { itemId, videoId, profileLabel }, deps))
