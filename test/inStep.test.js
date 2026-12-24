@@ -566,3 +566,32 @@ test('a list asked for afresh while something changed elsewhere does not leave t
   // The next look is the new list as well, not the one from before.
   assert.equal((await inStep.placesFor(w.prisma, w.deps, ACC)).places.some((p) => p.key === 'N|nuvio:9'), true)
 })
+
+test('two lists being read at once: the one asked for last is kept, whichever answer comes first', async () => {
+  fresh()
+  const w = house()
+  const db = new Proxy(w.prisma, { get: (t, n) => (n === '$transaction' ? (fn) => fn(db) : t[n] || (t[n] = table())) })
+  const has = (list) => list.places.some((p) => p.key === 'N|nuvio:9')
+  const nuvio = w.deps.createProvider({ providerType: 'nuvio' })
+  const answer = nuvio.getProfiles
+  // The page asks afresh, and Nuvio takes its time over the list as it is now.
+  let asked, open
+  const waiting = new Promise((r) => { asked = r })
+  const slow = new Promise((r) => { open = r })
+  nuvio.getProfiles = async () => { const before = await answer(); asked(); await slow; return before }
+  const first = inStep.placesFor(w.prisma, w.deps, ACC, { fresh: true })
+  await Promise.race([waiting, first])
+  // A profile is added on Nuvio and the page asks afresh again: this time the answer comes at once.
+  nuvio.getProfiles = async () => [...(await answer()), { profile_index: 9, name: 'New' }]
+  assert.equal(has(await inStep.placesFor(w.prisma, w.deps, ACC, { fresh: true })), true)
+  // Only now does the first answer arrive. Whoever asked gets it, and it is not kept over the newer one.
+  open()
+  assert.equal(has(await first), false)
+  assert.equal(has(await inStep.placesFor(w.prisma, w.deps, ACC)), true)
+  // So a row with the new profile can be saved.
+  assert.deepEqual((await inStep.saveRows(db, w.deps, ACC, [['N|nuvio:1', 'N|nuvio:9']], T)).rows.map((r) => r.places), [['N|nuvio:1', 'N|nuvio:9']])
+  // Asked for in the usual order, the later list replaces the earlier one as before.
+  nuvio.getProfiles = answer
+  assert.equal(has(await inStep.placesFor(w.prisma, w.deps, ACC, { fresh: true })), false)
+  assert.equal(has(await inStep.placesFor(w.prisma, w.deps, ACC)), false)
+})

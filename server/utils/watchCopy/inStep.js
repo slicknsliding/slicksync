@@ -20,21 +20,26 @@ const fail = (message, status = 400) => Object.assign(new Error(message), { stat
 const parse = (json) => { try { return JSON.parse(json) || [] } catch { return [] } }
 const ownIndex = (u) => (Number(u.nuvioProfileId) > 0 ? Number(u.nuvioProfileId) : 1)
 
-const cache = new Map() // account -> { at, value }
+const cache = new Map() // account -> { at, value, turn }
 // A list that was still being read when a place was renamed or handed on may
 // be from before that: it is used that once and not kept, and neither is an
 // older one it was read to replace.
 let forgotten = 0
 function forget(accountId) { forgotten++; cache.delete(accountId) }
+// Two lists being read at once can answer in either order: the one asked for
+// last is the one kept.
+let reads = 0
 
 async function placesFor(prisma, deps, accountId, { fresh = false, now = Date.now() } = {}) {
   const hit = cache.get(accountId)
   if (!fresh && hit && now - hit.at < PLACES_FOR_MS) return hit.value
   const before = forgotten
+  const turn = ++reads
   const value = await readPlaces(prisma, deps, accountId)
   if (before !== forgotten) { cache.delete(accountId); return value }
+  if (cache.get(accountId)?.turn > turn) return value
   if (cache.size > 2000) cache.delete(cache.keys().next().value)
-  cache.set(accountId, { at: now, value })
+  cache.set(accountId, { at: now, value, turn })
   return value
 }
 
