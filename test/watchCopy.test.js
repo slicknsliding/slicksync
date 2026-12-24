@@ -161,6 +161,46 @@ test('Stremio undo leaves a title alone when it changed after the copy', async (
   assert.deepEqual(r, { restored: 0, kept: 1 })
 })
 
+test('Stremio: an item it holds as another kind (a live channel is "tv") is not read, and nothing is written in its place', async () => {
+  const now = Date.parse('2026-06-10T12:00:00Z')
+  const noList = async () => { throw new Error('nothing here asks for an episode list') }
+  const channel = (extra = {}) => ({
+    _id: 'tvchan:abc', type: 'tv', name: 'News 24', poster: 'p.png', posterShape: 'landscape', removed: false, temp: false,
+    _ctime: '2026-01-01T00:00:00.000Z', _mtime: '2026-06-01T00:00:00.000Z',
+    state: { lastWatched: '2026-06-01T00:00:00.000Z', timeWatched: 0, timeOffset: 0, overallTimeWatched: 0, timesWatched: 0, flaggedWatched: 0, duration: 0, video_id: null, watched: null, noNotif: false },
+    behaviorHints: { defaultVideoId: 'tvchan:abc', featuredVideoId: null, hasScheduledVideos: false },
+    ...extra,
+  })
+  const arriving = {
+    'marked watched as a whole': { markWatched: { at: now - 60000 } },
+    'a stopping point': { resume: { season: 1, episode: 1, position: 600000, duration: 1800000, at: now - 60000 } },
+    'a finished episode': { addEpisodes: [{ season: 1, episode: 1, at: now - 60000 }] },
+    'added to the library': { addLibrary: true },
+  }
+  const copy = async (library, changes) => {
+    const puts = []
+    const provider = { getLibrary: async () => library, addLibraryItem: async (c) => { puts.push(...c) } }
+    const read = await ADAPTERS.stremio.read(provider, null, { fetch: noList })
+    const r = await ADAPTERS.stremio.write(provider, read, [{ key: 'tvchan:abc', id: 'tvchan:abc', type: 'series', name: 'News 24', changes }], { now, fetch: noList })
+    return { read, r, puts }
+  }
+  for (const held of [channel(), channel({ removed: true }), channel({ type: 'channel' }), channel({ type: 'other' }), channel({ type: 'other', removed: true, temp: true })]) {
+    for (const [what, changes] of Object.entries(arriving)) {
+      const say = `${held.type}${held.removed ? ', not in the library' : ''}: ${what}`
+      const { read, r, puts } = await copy([held], changes)
+      assert.deepEqual([read.state.has('tvchan:abc'), read.raw.has('tvchan:abc')], [false, false], say)
+      assert.deepEqual(puts, [], say)
+      assert.deepEqual([r.written, r.failed, r.missed, r.skipped, r.undo.items], [0, [], [], ['tvchan:abc'], []], say)
+    }
+  }
+  // One Stremio doesn't hold at all is new there, as before. So is what an
+  // undone copy left behind: type "other", out of the library.
+  for (const library of [[], [channel({ type: 'other', removed: true, poster: '' })]]) {
+    const { puts } = await copy(library, arriving['marked watched as a whole'])
+    assert.deepEqual(puts.map((i) => [i._id, i.type, i.removed, i.state.flaggedWatched]), [['tvchan:abc', 'series', true, 1]])
+  }
+})
+
 test('Nuvio: read per profile, write upserts with real dates, undo deletes by key', async () => {
   const calls = []
   const provider = {

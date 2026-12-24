@@ -1978,3 +1978,25 @@ test('a special that keeps failing after it arrived on a Jellyfin-type place lea
     }
   }
 })
+
+// ------------------------------- an item Stremio holds as another kind
+
+// Stremio keeps a live channel as a "tv" item. That is neither a movie nor a
+// show, so nothing is read from it - and nothing may be written in its place.
+test('Keep in step into Stremio: a live channel Stremio holds itself is left exactly as it is', async () => {
+  const channel = (extra = {}) => held('tvchan:abc', {}, { type: 'tv', poster: 'p.png', posterShape: 'landscape', behaviorHints: { defaultVideoId: 'tvchan:abc', featuredVideoId: null, hasScheduledVideos: false }, ...extra })
+  for (const [what, item] of [['in their library', channel()], ['not in their library', channel({ removed: true })], ['kept as a channel', channel({ type: 'channel' })]]) {
+    const tom = [item]
+    const before = JSON.stringify(tom)
+    const w = world({ Tom: tom })
+    w.deps.fetch = noNetwork
+    w.nuvioData.watched.push(wholeShow('tvchan:abc'))
+    // For as long as a pass looks back to the mark.
+    for (let i = 0; i < 5; i++) await w.pass()
+    assert.equal(JSON.stringify(tom), before, what)
+    assert.deepEqual(rows(await w.list()), [], `${what}: nothing is listed as moved`)
+    assert.deepEqual(w.stored(), [], `${what}: no line`)
+    assert.equal(w.nuvioData.watched.length, 1, `${what}: nothing comes back`)
+    assert.equal(w.setting.lastError, null)
+  }
+})

@@ -149,10 +149,19 @@ const stremio = {
     const items = await provider.getLibrary()
     const state = new Map()
     const raw = new Map()
+    // Held as another kind (Stremio keeps a live channel as "tv"): nothing is
+    // read from one, and write() leaves it as it is.
+    const other = new Set()
     const series = []
     for (const it of Array.isArray(items) ? items : []) {
       const id = it?._id
-      if (!id || (it.type !== 'movie' && it.type !== 'series')) continue
+      if (!id) continue
+      if (it.type !== 'movie' && it.type !== 'series') {
+        // All undo() leaves of an item a copy made is type "other", out of
+        // the library: that one a later copy writes over.
+        if (it.type !== 'other' || it.removed !== true || it.temp === true) other.add(id)
+        continue
+      }
       raw.set(id, it)
       const st = it.state || {}
       const t = blankTitle(id, it.type, it.name, it.poster)
@@ -195,7 +204,7 @@ const stremio = {
       }
     })
     for (const [id, t] of state) if (t.type === 'series' && !t.episodes.size && !t.resume && !t.inLibrary) state.delete(id)
-    return { state, raw }
+    return { state, raw, other }
   },
 
   async write(provider, read, items, deps = {}) {
@@ -208,6 +217,9 @@ const stremio = {
     const unlisted = []
     for (const item of items) {
       const c = item.changes
+      // A new item under an id Stremio holds as another kind would take its
+      // place: their channel gone from the library, and a show where it was.
+      if (read.other?.has(item.id)) { skipped.push(item.key); continue }
       const before = read.raw.get(item.id) || null
       const next = before ? JSON.parse(JSON.stringify(before)) : {
         _id: item.id, name: item.name || '', type: item.type, poster: item.poster || '', posterShape: 'poster',
