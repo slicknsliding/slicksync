@@ -195,22 +195,22 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
     // before) asks for one again only after a while, not on every removal.
     const keyIn = (row) => keyOf(access.where.uuid, row.jellyfinUserId, session.profiles)
     const isListed = (row) => keyIn(row) != null
-    const listed = () => theirs.some(isListed)
     const relisted = () => session.relisted && Date.now() - session.at < RELIST_MS
     if (named.length && !theirs.every(isListed) && !relisted()) session = await sessionFor(access.where, { fresh: true, relisted: true })
     // The profile it was recorded under first, when SlickSync knows it.
     const targets = openTargets({ ...access, targets: theirs }, session).sort((a, b) => (b.profile && b.profile === profileLabel ? 1 : 0) - (a.profile && a.profile === profileLabel ? 1 : 0))
-    if (!targets.length) {
-      if (!named.length || listed()) return out('locked')
-      // Not there under any row SlickSync is signed in to: gone from AIOMetadata,
-      // or there as a row of theirs that isn't signed in.
-      return named.some(isListed) ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none')
-    }
-    // A profile it was recorded under that AIOMetadata lists and SlickSync
-    // isn't signed in to is not looked in. Told by the key it is listed under:
-    // a row from a configuration they had before is no other profile.
+    if (!targets.length && !named.length) return out('locked')
+    // What is said when nothing is taken out: a profile it was recorded under
+    // that couldn't be looked in may still have it. One behind a PIN first,
+    // then one AIOMetadata lists that SlickSync isn't signed in to - told by
+    // the key it is listed under, so a row from a configuration they had
+    // before is no other profile. Neither: it is gone from AIOMetadata, or
+    // has no viewing of it then.
     const keys = new Set(theirs.map(keyIn).filter((k) => k != null))
+    const pinned = named.length > 0 && [...keys].some((k) => !targets.some((o) => o.key === k))
     const signedOut = named.some((n) => { const k = keyIn(n); return k != null && !keys.has(k) })
+    const nothing = () => (pinned ? out('locked') : signedOut ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none'))
+    if (!targets.length) return nothing()
     const send = async (body) => {
       const url = `${access.where.base}/api/dashboard/jellyfin/${encodeURIComponent(access.where.uuid)}/history/remove`
       try {
@@ -233,8 +233,7 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
         }
       }
     }
-    // Nothing on those it looked in: one it couldn't look in may still have it.
-    if (!done.length) return signedOut ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none')
+    if (!done.length) return nothing()
     const outcome = done.some((d) => d.outcome === 'unwatched') ? 'unwatched' : 'removed'
     return out(outcome, { record: { key: KEY, userId, itemId: aiomItem, done } })
   } catch (e) {

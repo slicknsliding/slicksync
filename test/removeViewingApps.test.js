@@ -25,7 +25,7 @@ function matches(row, where = {}) {
 
 // One person on AIOMetadata (with its password kept), a household user Kid
 // merged into them, and Gran separated into a person of her own.
-function world({ version = 'v4.3.1', pages = true, password = 'pw', locked = [], viewings, origin = ORIGIN } = {}) {
+function world({ version = 'v4.3.1', pages = true, password = 'pw', locked = [], more = [], viewings, origin = ORIGIN } = {}) {
   // Each AIOMetadata version is kept 10 minutes per address, so one of
   // another version gets an address of its own.
   const SERVER = `${origin}/jellyfin/${UUID}`
@@ -84,7 +84,7 @@ function world({ version = 'v4.3.1', pages = true, password = 'pw', locked = [],
       if (body?.password !== 'pw') return reply(401, { error: 'That password did not open this configuration' })
       validToken = `token${++tokens}`
       return reply(200, { token: validToken, profiles: [
-        ...[['', 'Alex'], ['kid', 'Kid'], ['gran', 'Gran']].map(([key, name]) => ({ key, name, locked: locked.includes(key), open: !locked.includes(key) })),
+        ...[['', 'Alex'], ['kid', 'Kid'], ['gran', 'Gran'], ...more.map((key) => [key, key])].map(([key, name]) => ({ key, name, locked: locked.includes(key), open: !locked.includes(key) })),
       ] })
     }
     if (u.pathname === `/api/dashboard/jellyfin/${UUID}/history/remove`) {
@@ -379,9 +379,9 @@ test('the main profile’s own viewing goes when a household profile only has wa
 
 // Kid and Baby are both household profiles of Alex, signed in here, and that
 // day's rows (watch time, nothing finished) name the two of them.
-function kidAndBaby({ viewings, locked, baby = {} } = {}) {
+function kidAndBaby({ viewings, locked, more, baby = {} } = {}) {
   apps.forgetForTests()
-  const w = world({ viewings, locked })
+  const w = world({ viewings, locked, more })
   Object.assign(w.t.jellyfinProfile[1], { name: 'Baby', token: 'tok-baby', ownUserId: null }, baby)
   w.t.movieWatchHistory.length = 0
   w.t.watchActivity[0].profileLabel = 'Kid'
@@ -465,6 +465,31 @@ test('nothing found on the profile it could look in, and another the viewing was
     const r = await apps.takeBack(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT], profileLabels: ['Kid'] }, w.deps)
     assert.deepEqual([r.outcome, r.message, w.history['']], ['none', undefined, [AT]], String(token))
   }
+})
+
+test('nothing found on the profile it could look in, and another the viewing was recorded under is behind a PIN: that is what is said', async () => {
+  // Kid and Baby are both signed in here; AIOMetadata keeps Baby behind a PIN, so only Kid's history is asked.
+  const w = kidAndBaby({ viewings: { '': [AT], kid: [], gran: [AT] }, locked: ['gran'] })
+  assert.equal(await w.remove(), 'locked')
+  assert.deepEqual([w.asked(), w.opened(), w.history[''], w.history.gran], [['kid'], 1, [AT], [AT]])
+  assert.equal(JSON.parse(w.t.trash[0].payload).apps, undefined, 'nothing to put back')
+  // Kid's own viewing was there and went: it was taken out, and that is all that is said.
+  const found = kidAndBaby({ viewings: { '': [AT], kid: [AT], gran: [AT] }, locked: ['gran'] })
+  assert.equal(await found.remove(), 'unwatched')
+  assert.deepEqual([found.asked(), found.history[''], found.history.kid, found.history.gran], [['kid'], [AT], [], [AT]])
+  // One behind a PIN and one not signed in here: the PIN is what is said, as when no profile can be looked in.
+  for (const open of [true, false]) {
+    const both = kidAndBaby({ viewings: { '': [AT], kid: [], gran: [AT], tot: [AT] }, locked: open ? ['gran'] : ['gran', 'kid'], more: ['tot'] })
+    both.t.jellyfinProfile.push({ ...both.t.jellyfinProfile[0], id: 'p3', jellyfinUserId: userIdFor(UUID, 'tot'), name: 'Tot', token: null })
+    both.t.watchActivity.push({ ...both.t.watchActivity[0], id: 'w3', profileLabel: 'Tot' })
+    assert.equal(await both.remove(), 'locked', String(open))
+    assert.deepEqual([both.asked(), both.history[''], both.history.gran, both.history.tot], [open ? ['kid'] : [], [AT], [AT], [AT]], String(open))
+  }
+  // The viewing is the main profile's own and is not there; a household profile behind a PIN had no part in it.
+  apps.forgetForTests()
+  const main = world({ viewings: { '': [], kid: [AT] }, locked: ['kid'] })
+  assert.equal((await removeViewing(main.prisma, 'a', 'u1', { itemId: 'tt0133093', ...DAY, apps: ['aiometadata'] }, main.deps)).apps[0].outcome, 'none')
+  assert.deepEqual(main.history.kid, [AT])
 })
 
 test('with the switch off nothing is sent to AIOMetadata', async () => {
