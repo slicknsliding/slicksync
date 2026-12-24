@@ -206,6 +206,11 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
       // or there as a row of theirs that isn't signed in.
       return named.some(isListed) ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none')
     }
+    // A profile it was recorded under that AIOMetadata lists and SlickSync
+    // isn't signed in to is not looked in. Told by the key it is listed under:
+    // a row from a configuration they had before is no other profile.
+    const keys = new Set(theirs.map(keyIn).filter((k) => k != null))
+    const signedOut = named.some((n) => { const k = keyIn(n); return k != null && !keys.has(k) })
     const send = async (body) => {
       const url = `${access.where.base}/api/dashboard/jellyfin/${encodeURIComponent(access.where.uuid)}/history/remove`
       try {
@@ -228,7 +233,8 @@ async function takeBack(prisma, accountId, userId, { itemId, videoId = null, ats
         }
       }
     }
-    if (!done.length) return out('none')
+    // Nothing on those it looked in: one it couldn't look in may still have it.
+    if (!done.length) return signedOut ? out('failed', { message: 'that sign-in needs reconnecting' }) : out('none')
     const outcome = done.some((d) => d.outcome === 'unwatched') ? 'unwatched' : 'removed'
     return out(outcome, { record: { key: KEY, userId, itemId: aiomItem, done } })
   } catch (e) {

@@ -436,6 +436,37 @@ test('a profile added on AIOMetadata since the session was opened is looked in, 
   assert.deepEqual(old.history[''], [AT], 'and the main profile’s is never touched')
 })
 
+test('nothing found on the profile it could look in, and another the viewing was recorded under isn’t signed in: that is what is said', async () => {
+  // Baby is still listed on the person but not signed in here, set to skip, or a person of its own. Only Kid's
+  // history is asked, and Baby's viewing is still there.
+  for (const baby of [{ token: null }, { skip: true }, { ownUserId: 'u3' }]) {
+    const w = kidAndBaby({ viewings: { '': [AT], kid: [], gran: [AT] }, baby })
+    assert.equal(await w.remove(), 'failed: that sign-in needs reconnecting', JSON.stringify(baby))
+    assert.deepEqual([w.asked(), w.opened(), w.history[''], w.history.gran], [['kid'], 1, [AT], [AT]], JSON.stringify(baby))
+    assert.equal(JSON.parse(w.t.trash[0].payload).apps, undefined, 'nothing to put back')
+  }
+  // Kid's own viewing was there and went: it was taken out, and that is all that is said.
+  const found = kidAndBaby({ viewings: { '': [AT], kid: [AT], gran: [AT] }, baby: { token: null } })
+  assert.equal(await found.remove(), 'unwatched')
+  assert.deepEqual([found.asked(), found.history[''], found.history.kid, found.history.gran], [['kid'], [AT], [], [AT]])
+  // Baby is not on AIOMetadata at all (a row from a configuration they had before), signed in here or not:
+  // there is no viewing of it there.
+  for (const token of [null, 'tok-baby']) {
+    const w = kidAndBaby({ viewings: { '': [AT], kid: [], gran: [AT] }, baby: { token, jellyfinUserId: userIdFor(EARLIER, 'gran') } })
+    assert.equal(await w.remove(), 'none', String(token))
+    assert.deepEqual([w.asked(), w.history[''], w.history.gran], [['kid'], [AT], [AT]], String(token))
+  }
+  // Kid is kept twice (an earlier configuration's row too, signed in or not): that row is the same profile,
+  // which was looked in, so nothing needs reconnecting.
+  for (const token of [null, 'tok-kid']) {
+    apps.forgetForTests()
+    const w = world({ viewings: { '': [AT], kid: [] } })
+    w.t.jellyfinProfile.push({ ...w.t.jellyfinProfile[0], id: 'old', token, jellyfinUserId: userIdFor(EARLIER, 'kid') })
+    const r = await apps.takeBack(w.prisma, 'a', 'u1', { itemId: 'tt0133093', ats: [AT], profileLabels: ['Kid'] }, w.deps)
+    assert.deepEqual([r.outcome, r.message, w.history['']], ['none', undefined, [AT]], String(token))
+  }
+})
+
 test('with the switch off nothing is sent to AIOMetadata', async () => {
   apps.forgetForTests()
   const { prisma, deps, sent } = world()
