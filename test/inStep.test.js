@@ -626,6 +626,327 @@ test('a row stays with the one who holds it while a profile of theirs is on it',
   assert.deepEqual([w.made.map((m) => m.side), held(w)], [['stremio:2'], ['S2']])
 })
 
+// Who holds which row, since when, and what is on it.
+const rowsOn = (w) => w.prisma.watchSyncSetting.rows.filter((s) => s.enabled)
+  .map((s) => [s.userId, +s.enabledAt, +s.lastPassAt, JSON.parse(s.members).filter((m) => m.mode !== 'off').map((m) => `${m.side} ${m.mode}`).sort()])
+  .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+
+test('a profile’s person merged back while the main person is on somebody else’s row: saving the page as it stands changes nothing', async () => {
+  const { w, db, mergeBack } = await miaOnHerOwn()
+  // Alex's row is held by Alex's Stremio person, with Alex's server sign-in on it; Mia holds her own.
+  await inStep.saveRows(db, w.deps, ACC, [['S|stremio', 'J|jellyfin'], ['M|jellyfin', 'N|nuvio:2']], T)
+  for (const s of w.prisma.watchSyncSetting.rows) s.lastPassAt = new Date(T + 100000)
+  await mergeBack()
+  fresh()
+  const page = await inStep.state(db, w.deps, ACC)
+  assert.deepEqual(page.rows.map((r) => [r.id, r.places]), [['S', ['S|stremio', 'J|jellyfin']], ['J', ['N|nuvio:2', 'J|jellyfin:Mia']]])
+  const was = rowsOn(w)
+  const rows = page.rows.map((r) => r.places)
+  for (const order of [rows, [...rows].reverse()]) {
+    await inStep.saveRows(db, w.deps, ACC, order, T + 180000)
+    assert.deepEqual(w.made, [], 'Mia stays merged: no profile is made a person')
+    assert.deepEqual(rowsOn(w), was, 'both rows run on, with who held them')
+  }
+  // Mia's row is taken off: Alex's is still the Stremio person's.
+  await inStep.saveRows(db, w.deps, ACC, [rows[0]], T + 240000)
+  assert.deepEqual([w.made, rowsOn(w)], [[], was.filter(([id]) => id === 'S')])
+})
+
+test('a Stremio profile’s person merged back while the main one is on somebody else’s row: saving the page as it stands changes nothing', async () => {
+  // Alex's row is the server person's, who only sends to Alex's Stremio; Kids is a person of their own (S2), as in the test below.
+  const merged = async () => {
+    fresh()
+    const w = house()
+    w.prisma.user.rows.push({ ...w.prisma.user.rows[0], id: 'S2', username: 'Kids', nuvioProfileId: 2, stremioProfileId: 'sb', stremioAuthKey: 'k-kids' })
+    w.prisma.watchSyncSetting.rows.push(
+      { ...placed('J', [{ side: 'jellyfin', mode: 'both' }, { side: 'S|stremio', mode: 'receive', label: 'Alex' }]), lastPassAt: new Date(T + 100000) },
+      { ...placed('S2', [{ side: 'stremio', mode: 'both' }, { side: 'N|nuvio:3', mode: 'both', label: 'Kids' }]), lastPassAt: new Date(T + 100000) })
+    await kis.rehome(w.prisma, ACC, 'S2', 'S', (side) => (side === 'stremio' ? 'stremio:2' : side))
+    w.prisma.user.rows.splice(w.prisma.user.rows.findIndex((u) => u.id === 'S2'), 1)
+    return w
+  }
+  let w = await merged()
+  const was = rowsOn(w)
+  const page = await inStep.state(w.prisma, w.deps, ACC)
+  assert.deepEqual(page.rows.map((r) => [r.id, r.places]), [['J', ['S|stremio', 'J|jellyfin']], ['S', ['S|stremio:2', 'N|nuvio:3']]])
+  await inStep.saveRows(w.prisma, w.deps, ACC, page.rows.map((r) => r.places), T + 180000)
+  assert.deepEqual(w.made, [], 'Kids stays merged')
+  assert.deepEqual(rowsOn(w), was, 'both rows run on, with who held them')
+
+  // The Kids row is taken off: Alex's row is not handed to the Stremio person for it.
+  w = await merged()
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio', 'J|jellyfin']], T + 180000)
+  assert.deepEqual([w.made, rowsOn(w)], [[], was.filter(([id]) => id === 'J')])
+})
+
+test('what was watched just before the page is saved still arrives after a profile’s person was merged back', async () => {
+  fresh()
+  const w = house()
+  // Everyone on the rows is a person: Kids on Stremio (S2, merged back into Alex) and Kids on Nuvio (N3).
+  w.prisma.user.rows.push({ ...w.prisma.user.rows[0], id: 'S2', username: 'Kids', nuvioProfileId: 2, stremioProfileId: 'sb', stremioAuthKey: 'k-kids' }, { ...w.prisma.user.rows[1], id: 'N3', username: 'Kids', nuvioProfileId: 3 })
+  w.prisma.watchSyncSetting.rows.push(
+    { ...placed('N', [{ side: 'nuvio:1', mode: 'both' }, { side: 'S|stremio', mode: 'both', label: 'Alex' }]), lastPassAt: new Date(T + 100000) },
+    { ...placed('S2', [{ side: 'stremio', mode: 'both' }, { side: 'N3|nuvio:3', mode: 'both', label: 'Kids' }]), lastPassAt: new Date(T + 100000) })
+  await kis.rehome(w.prisma, ACC, 'S2', 'S', (side) => (side === 'stremio' ? 'stremio:2' : side))
+  w.prisma.user.rows.splice(w.prisma.user.rows.findIndex((u) => u.id === 'S2'), 1)
+  const was = rowsOn(w)
+  w.nuvioData[3].watched.push({ content_id: 'tt7', content_type: 'movie', title: 'Film', watched_at: T + 150000 })
+  const page = await inStep.state(w.prisma, w.deps, ACC)
+  await inStep.saveRows(w.prisma, w.deps, ACC, page.rows.map((r) => r.places), T + 180000)
+  assert.deepEqual(rowsOn(w), was, 'both rows run on, with who held them')
+  await kis.runAll(w.prisma, () => w.deps, T + 340000)
+  assert.ok(w.libraries['stremio:Kids'].some((i) => i._id === 'tt7'), 'the film is on the Kids profile')
+  assert.deepEqual(w.libraries.stremio, [], 'and not on Alex’s own')
+})
+
+test('two people merged, each on a row of their own before: saving the page as it stands changes nothing', async () => {
+  fresh()
+  const w = house()
+  // Alex's Stremio is a sign-in of the server person now. It is on the Nuvio person's row; the server's household is on their own.
+  const S = w.prisma.user.rows.shift()
+  w.prisma.userProviderCredential.rows.push({ id: 'c1', userId: 'J', providerType: 'stremio', stremioAuthKey: S.stremioAuthKey })
+  w.prisma.watchSyncSetting.rows.push(placed('N', [{ side: 'nuvio:1', mode: 'both' }, { side: 'J|stremio', mode: 'both', label: 'Alex' }]),
+    placed('J', [{ side: 'stremio', mode: 'off' }, { side: 'jellyfin', mode: 'both' }, { side: 'N|nuvio:2', mode: 'both', label: 'Mia' }]))
+  const was = rowsOn(w)
+  const page = await inStep.state(w.prisma, w.deps, ACC)
+  assert.deepEqual(page.rows.map((r) => r.id).sort(), ['J', 'N'])
+  await inStep.saveRows(w.prisma, w.deps, ACC, page.rows.map((r) => r.places), T + 180000)
+  assert.deepEqual([w.made, rowsOn(w)], [[], was])
+
+  // Nothing is left of the server person's row but one place, so the page doesn't show it: they still don't take the other one.
+  settingOf(w, 'J').members = JSON.stringify([{ side: 'stremio', mode: 'off' }, { side: 'jellyfin', mode: 'off' }, { side: 'N|nuvio:2', mode: 'both', label: 'Mia' }])
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['J|stremio', 'N|nuvio:1']], T + 240000)
+  assert.deepEqual([w.made, rowsOn(w)], [[], was.filter(([id]) => id === 'N')])
+})
+
+test('someone’s own sign-in put on their row after a merge: the row stays theirs, and what only receives there still does', async () => {
+  // Alex's row is one person's and the Kids row another's, with one place on it that only receives. Kids was a person
+  // (S2 or N3) until merged back into the main one, whose own sign-in is on Alex's row.
+  const merged = async (from, to, rows) => {
+    fresh()
+    const w = house()
+    const main = w.prisma.user.rows.find((u) => u.id === to)
+    w.prisma.user.rows.push({ ...main, id: from, username: 'Kids', ...(from === 'S2' ? { stremioProfileId: 'sb', stremioAuthKey: 'k-kids' } : { nuvioProfileId: 3 }) })
+    w.prisma.watchSyncSetting.rows.push(...rows.map((s) => ({ ...s, lastPassAt: new Date(T + 100000) })))
+    await kis.rehome(w.prisma, ACC, from, to, (side) => (side === 'stremio' ? 'stremio:2' : side))
+    w.prisma.user.rows.splice(w.prisma.user.rows.findIndex((u) => u.id === from), 1)
+    return w
+  }
+  // Alex's Stremio joins the Kids row, and Alex's row is dropped.
+  let w = await merged('S2', 'S', [placed('N', [{ side: 'nuvio:1', mode: 'both' }, { side: 'S|stremio', mode: 'both', label: 'Alex' }]),
+    placed('S2', [{ side: 'stremio', mode: 'both' }, { side: 'N|nuvio:3', mode: 'receive', label: 'Kids' }])])
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio:2', 'N|nuvio:3', 'S|stremio']], T + 180000)
+  assert.deepEqual([w.made, rowsOn(w)], [[], [['S', T, T + 100000, ['N|nuvio:3 receive', 'S|stremio:2 both', 'stremio both']]]])
+  w.nuvioData[3].watched.push({ content_id: 'tt7', content_type: 'movie', title: 'Film', watched_at: T + 200000 })
+  await kis.runAll(w.prisma, () => w.deps, T + 340000)
+  assert.deepEqual(w.libraries, { stremio: [], 'stremio:Kids': [] }, 'a film on the one that only receives goes nowhere')
+
+  // The same with Alex's Nuvio.
+  w = await merged('N3', 'N', [placed('S', [{ side: 'stremio', mode: 'both' }, { side: 'N|nuvio:1', mode: 'both', label: 'Alex' }]),
+    placed('N3', [{ side: 'nuvio:3', mode: 'both' }, { side: 'S|stremio:2', mode: 'receive', label: 'Kids' }])])
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio:2', 'N|nuvio:3', 'N|nuvio:1']], T + 180000)
+  assert.deepEqual([w.made, rowsOn(w)], [[], [['N', T, T + 100000, ['S|stremio:2 receive', 'nuvio:1 both', 'nuvio:3 both']]]])
+})
+
+test('whoever holds a row keeps it when the rows are changed, also with a sign-in of theirs on another one', async () => {
+  // The rows as they are, by who holds them, then the rows as saved. Answers who holds each saved row.
+  const save = async (now, rows, { people = [], oneSignIn = false } = {}) => {
+    fresh()
+    const w = house({ kidsPin: false })
+    const users = w.prisma.user.rows
+    if (people.includes('S2')) users.push({ ...users[0], id: 'S2', stremioProfileId: 'sb', stremioAuthKey: 'k-kids' })
+    if (people.includes('N2')) users.push({ ...users[1], id: 'N2', nuvioProfileId: 2 })
+    // Alex's Stremio merged into the server person.
+    if (oneSignIn) w.prisma.userProviderCredential.rows.push({ id: 'c1', userId: 'J', providerType: 'stremio', stremioAuthKey: users.shift().stremioAuthKey })
+    for (const [id, keys] of Object.entries(now)) {
+      const own = { S: ['stremio'], S2: ['stremio'], N: ['nuvio:1'], N2: ['nuvio:2'], J: oneSignIn ? ['stremio', 'jellyfin'] : ['jellyfin'] }[id]
+      w.prisma.watchSyncSetting.rows.push(placed(id, [...own.filter((side) => !keys.includes(`${id}|${side}`)).map((side) => ({ side, mode: 'off' })),
+        ...keys.map((k) => ({ side: k.startsWith(`${id}|`) && k !== 'S|stremio:2' ? k.slice(id.length + 1) : k, mode: 'both' }))]))
+    }
+    const after = await inStep.saveRows(w.prisma, w.deps, ACC, rows, T + 180000)
+    // A profile that became a person is listed under a new name: found by the rest of the row.
+    return rows.filter((r) => r.length > 1).map((r) => after.rows.find((x) => r.some((k) => x.places.includes(k))).id)
+  }
+  const alex = ['S|stremio', 'N|nuvio:1', 'J|jellyfin']
+
+  assert.deepEqual(await save({ S: ['S|stremio:2', 'J|jellyfin:Kids'], N2: ['N2|nuvio:2', 'J|jellyfin:Mia'], N: ['N|nuvio:1', 'N|nuvio:3'] },
+    [['N2|nuvio:2', 'S|stremio'], ['S|stremio:2', 'J|jellyfin:Kids'], ['N|nuvio:1', 'N|nuvio:3', 'J|jellyfin:Mia']], { people: ['N2'] }),
+  ['N2', 'S', 'N'], 'a sign-in that was on no row is put on somebody else’s')
+
+  assert.deepEqual(await save({ S: alex, N: ['S|stremio:2', 'N|nuvio:3', 'J|jellyfin:Kids'] },
+    [[...alex, 'J|jellyfin:Kids'], ['S|stremio:2', 'N|nuvio:3']]),
+  ['S', 'N'], 'a profile is moved from one row to the other')
+
+  assert.deepEqual(await save({ S: alex, N: ['S|stremio:2', 'N|nuvio:2', 'N|nuvio:3', 'J|jellyfin:Mia'] },
+    [['S|stremio', 'N|nuvio:1'], ['S|stremio:2', 'N|nuvio:2', 'N|nuvio:3', 'J|jellyfin:Mia', 'J|jellyfin']]),
+  ['S', 'N'], 'a sign-in is moved from one row to the other')
+
+  assert.deepEqual(await save({ S: ['S|stremio', 'N|nuvio:1', 'J|jellyfin:Mia'], N: ['S|stremio:2', 'N|nuvio:3', 'J|jellyfin:Kids'], J: ['N|nuvio:2', 'J|jellyfin'] },
+    [['S|stremio', 'N|nuvio:1', 'J|jellyfin:Mia'], ['S|stremio:2', 'N|nuvio:3', 'J|jellyfin:Kids'], ['J|jellyfin']]),
+  ['S', 'N'], 'a third row is taken off')
+
+  assert.deepEqual(await save({ S: [...alex, 'S|stremio:2', 'N|nuvio:3', 'J|jellyfin:Kids'], N: ['N|nuvio:2', 'J|jellyfin:Mia'] },
+    [['N|nuvio:2', 'J|jellyfin:Mia'], ['S|stremio:2', 'N|nuvio:1', 'N|nuvio:3', 'J|jellyfin', 'J|jellyfin:Kids']]),
+  ['N', 'S'], 'someone’s own sign-in is taken off their row')
+
+  // Alex's row loses the Stremio person's place, so it goes to somebody on it; the server person's stays theirs.
+  assert.deepEqual(await save({ S: alex, N: ['S|stremio:2', 'N|nuvio:2'], J: ['J|jellyfin:Mia', 'J|jellyfin:Kids'] },
+    [['S|stremio:2', 'N|nuvio:2'], ['N|nuvio:1', 'J|jellyfin'], ['J|jellyfin:Mia', 'J|jellyfin:Kids']]),
+  ['S2', 'N', 'J'])
+
+  assert.deepEqual(await save({ N: ['J|jellyfin', 'N|nuvio:2', 'N|nuvio:3'], S: ['J|jellyfin:Mia', 'S|stremio:2'] },
+    [['N|nuvio:3', 'J|jellyfin:Mia', 'S|stremio:2'], ['N|nuvio:1'], ['S|stremio', 'N|nuvio:2', 'J|jellyfin']]),
+  ['S', 'N'], 'a profile of each is put on the other’s row')
+
+  // Somebody can be found for every row, so no profile is made a person for one.
+  assert.deepEqual(await save({ J: ['J|jellyfin:Mia', 'N|nuvio:3', 'S|stremio', 'N|nuvio:1', 'J|jellyfin:Kids'] },
+    [['J|jellyfin:Mia', 'N|nuvio:3'], ['S|stremio', 'N|nuvio:1', 'J|jellyfin:Kids']]),
+  ['J', 'S'], 'a row is split in two')
+  assert.deepEqual(await save({ N: ['J|jellyfin:Mia', 'N|nuvio:2'], S: ['J|jellyfin:Kids', 'S|stremio:2'] },
+    [['N|nuvio:2', 'S|stremio'], ['J|jellyfin:Kids', 'J|jellyfin:Mia', 'N|nuvio:3']]),
+  ['S', 'N'], 'both rows are changed')
+
+  assert.deepEqual(await save({ S2: ['S2|stremio', 'N|nuvio:3'], N2: ['N2|nuvio:2', 'J|jellyfin:Mia'] },
+    [['N2|nuvio:2', 'N|nuvio:1', 'S2|stremio']], { people: ['S2', 'N2'] }),
+  ['N2'], 'two people with a row each on one row, nobody merged: the first on it holds it')
+
+  assert.deepEqual(await save({ S2: ['S2|stremio', 'N|nuvio:3'], N: ['N|nuvio:2', 'J|jellyfin:Mia'] }, [['N|nuvio:2', 'S2|stremio']], { people: ['S2'] }),
+    ['S2'], 'the one whose own sign-in is on a row comes before the one with only a profile on it')
+
+  // Switched on from two people's own pages, one sign-in is on both rows. The page shows it on the first only.
+  assert.deepEqual(await save({ J: ['S|stremio', 'J|jellyfin'], S: ['S|stremio', 'N|nuvio:1'] }, [['J|jellyfin:Mia', 'S|stremio']]), ['J'])
+  assert.deepEqual(await save({ J: ['J|jellyfin', 'N|nuvio:1'], N: ['N|nuvio:1', 'S2|stremio'] }, [['N|nuvio:1', 'J|jellyfin:Kids', 'S2|stremio']], { people: ['S2'] }), ['J'])
+
+  // One person with two sign-ins.
+  assert.deepEqual(await save({ J: ['J|stremio', 'N|nuvio:1'], N2: ['N2|nuvio:2', 'J|jellyfin:Mia'] }, [['N2|nuvio:2', 'J|jellyfin:Mia', 'J|stremio', 'N|nuvio:1']], { people: ['N2'], oneSignIn: true }),
+    ['N2'], 'two rows made into one, as much from each: the one whose sign-in comes first on it')
+  assert.deepEqual(await save({ N: ['J|stremio', 'N|nuvio:3', 'J|jellyfin:Kids'], J: ['J|jellyfin', 'N|nuvio:2'] },
+    [['J|jellyfin', 'N|nuvio:2', 'J|stremio'], ['N|nuvio:3', 'J|jellyfin:Kids']], { oneSignIn: true }),
+  ['J', 'N'], 'the other sign-in is moved from somebody else’s row to theirs')
+  assert.deepEqual(await save({ J: ['J|jellyfin', 'J|jellyfin:Mia'], N: ['N2|nuvio:2', 'N|nuvio:1'] },
+    [['N|nuvio:1', 'N|nuvio:3', 'J|jellyfin'], ['N2|nuvio:2', 'J|stremio']], { people: ['N2'], oneSignIn: true }),
+  ['N', 'J'], 'both rows run on, nobody new takes one over')
+  assert.deepEqual(await save({ J: ['J|jellyfin', 'N|nuvio:2'] }, [['J|stremio', 'N|nuvio:3'], ['J|jellyfin', 'N|nuvio:2']], { oneSignIn: true }),
+    ['N3', 'J'], 'a new row with the other sign-in doesn’t take them off theirs')
+  assert.deepEqual(await save({ J: ['J|stremio', 'J|jellyfin', 'N|nuvio:1'], N: ['N|nuvio:2', 'J|jellyfin:Mia'] },
+    [['J|stremio', 'N|nuvio:3'], ['N|nuvio:2', 'J|jellyfin:Mia'], ['N|nuvio:1', 'J|jellyfin']], { oneSignIn: true }),
+  ['N3', 'N', 'J'], 'a row nobody changed stays theirs, and the new row gets the new person')
+  assert.deepEqual(await save({ J: ['J|stremio', 'J|jellyfin', 'J|jellyfin:Mia', 'N|nuvio:1', 'N|nuvio:3'], N: ['N|nuvio:2', 'J|jellyfin:Kids'] },
+    [['J|stremio', 'N|nuvio:1'], ['J|jellyfin', 'N|nuvio:3', 'J|jellyfin:Mia'], ['N|nuvio:2', 'J|jellyfin:Kids']], { oneSignIn: true }),
+  ['J', 'N3', 'N2'], 'a row of sign-ins only needs one of them, so the rows of profiles get the new persons')
+  assert.deepEqual(await save({ J: ['J|stremio', 'N|nuvio:3'], N2: ['N2|nuvio:2', 'N|nuvio:1', 'J|jellyfin', 'J|jellyfin:Kids'] },
+    [['J|jellyfin', 'J|jellyfin:Kids', 'N|nuvio:1'], ['J|stremio', 'N|nuvio:3', 'N2|nuvio:2']], { people: ['N2'], oneSignIn: true }),
+  ['J', 'N2'], 'both rows run on when the two who hold them can have one each')
+
+  // Both have a sign-in of their own off their row. It is the same whichever setting is read first.
+  const either = async (now, rows, holders, why, oneSignIn = true, people = []) => {
+    for (const x of [now, Object.fromEntries(Object.entries(now).reverse())]) {
+      assert.deepEqual(await save(x, rows, { oneSignIn, people }), holders, `${why}, ${Object.keys(x)[0]} read first`)
+    }
+  }
+  const j = ['J|stremio', 'N|nuvio:1']
+  const n = ['N|nuvio:2', 'J|jellyfin:Mia']
+  await either({ N: n, J: [...j, 'J|jellyfin:Kids'] }, [['N|nuvio:1', 'J|stremio', 'J|jellyfin:Kids', 'J|jellyfin:Mia']], ['J'], 'a place is moved to the row with more on it')
+  await either({ N: n, J: j }, [[...j, ...n]], ['J'], 'as much from each, the Stremio sign-in first')
+  await either({ N: n, J: j }, [[...j].reverse().concat(n)], ['N'], 'as much from each, the Nuvio sign-in first')
+  await either({ N: n, J: j }, [['N|nuvio:2', 'J|stremio']], ['J'], 'as much from each, a sign-in comes before a profile')
+  await either({ N: n, J: ['J|jellyfin:Kids', 'N|nuvio:3'] }, [['J|jellyfin:Kids', 'N|nuvio:2']], ['J'], 'as much from each, only profiles')
+  await either({ N: n, J: ['J|stremio', 'N|nuvio:3'] }, [['N|nuvio:1', 'J|jellyfin']], ['N'], 'nothing from either')
+  await either({ N: ['N|nuvio:2', 'N|nuvio:3'], S: ['S|stremio:2', 'N|nuvio:1', 'J|jellyfin'] }, [['S|stremio:2', 'N|nuvio:3'], ['S|stremio', 'N|nuvio:1', 'J|jellyfin']],
+    ['N', 'S'], 'somebody who keeps another row leaves this one to the other', false)
+  await either({ N: ['N|nuvio:2', 'N|nuvio:3'], S: ['S|stremio:2', 'J|jellyfin:Mia', 'J|jellyfin:Kids'] }, [['N|nuvio:1', 'S|stremio:2', 'J|jellyfin:Mia', 'N|nuvio:2'], ['N|nuvio:3', 'J|jellyfin:Kids']],
+    ['S', 'N'], 'whoever has less on a row keeps the other one', false)
+  await either({ N: ['N|nuvio:1', 'J|jellyfin:Mia'], S: ['S|stremio', 'S|stremio:2'] }, [['S|stremio', 'S|stremio:2', 'N|nuvio:1', 'J|jellyfin:Mia']],
+    ['S'], 'nobody merged: a profile of theirs that is on no row doesn’t put them first', false)
+  // One pick on the page: the Stremio sign-in and Mia trade places. Mia's Nuvio person has nothing of theirs elsewhere.
+  await either({ N: ['N|nuvio:1', 'J|jellyfin'], N2: ['N2|nuvio:2', 'J|jellyfin:Mia'], J: ['J|stremio', 'N|nuvio:3'] },
+    [['N|nuvio:1', 'J|jellyfin'], ['N2|nuvio:2', 'J|stremio'], ['N|nuvio:3', 'J|jellyfin:Mia']], ['N', 'N2', 'J'], 'two profiles trade places: every row stays with its holder', true, ['N2'])
+  await either({ N2: ['N2|nuvio:2', 'N|nuvio:3'], N: ['N|nuvio:1', 'J|stremio', 'J|jellyfin:Kids'], J: ['J|jellyfin', 'J|jellyfin:Mia'] },
+    [['J|jellyfin', 'J|jellyfin:Mia', 'N2|nuvio:2', 'N|nuvio:1', 'J|stremio', 'J|jellyfin:Kids']], ['N'], 'three rows made into one: not to the one with the least on it', true, ['N2'])
+  await either({ J: ['J|stremio', 'J|jellyfin', 'J|jellyfin:Mia', 'N|nuvio:1'], N: ['N|nuvio:2', 'N|nuvio:3'] },
+    [['J|jellyfin', 'N|nuvio:3'], ['J|stremio', 'J|jellyfin:Mia', 'N|nuvio:1']], ['N', 'J'], 'someone with a sign-in on two rows keeps the one with more of theirs')
+  await either({ S: ['S|stremio', 'N|nuvio:3'], N: ['S|stremio:2', 'N|nuvio:2'], J: ['J|jellyfin', 'J|jellyfin:Mia', 'J|jellyfin:Kids'] },
+    [['S|stremio:2', 'N|nuvio:2', 'J|jellyfin'], ['J|jellyfin:Mia', 'J|jellyfin:Kids', 'N|nuvio:1', 'S|stremio']], ['N', 'J'], 'someone whose sign-in went to another one’s row keeps the row with the most of theirs', false)
+  // Everybody's sign-in was on their own row and is taken off: nobody is settled first, and it goes to the first one read.
+  assert.deepEqual(await save({ N: ['N|nuvio:1', 'N|nuvio:2'], S: ['S|stremio', 'S|stremio:2', 'J|jellyfin:Kids'] }, [['N|nuvio:2', 'S|stremio:2', 'J|jellyfin:Kids']]), ['N'])
+  // The server person has a sign-in on the Nuvio person's row, and neither of the others has one on the new row.
+  const kids = ['J|jellyfin:Mia', 'J|jellyfin:Kids']
+  await either({ S: ['S|stremio', 'S|stremio:2'], N: ['N|nuvio:1', 'N|nuvio:2', 'N|nuvio:3', 'J|jellyfin'], J: kids },
+    [['S|stremio:2', 'N|nuvio:2', 'N|nuvio:3', 'J|jellyfin', 'J|jellyfin:Mia']], ['N'], 'a row made from three goes to the one with the most on it', false)
+  await either({ S: ['S|stremio', 'S|stremio:2', 'J|jellyfin'], N: ['N|nuvio:1', 'N|nuvio:2', 'N|nuvio:3'], J: kids },
+    [['N|nuvio:2', 'N|nuvio:3', 'S|stremio:2', 'J|jellyfin', 'J|jellyfin:Mia']], ['N'], 'a row made from three, as much from two of them: the first on it', false)
+  // The Stremio person's setting, switched on from their own page, has no row on the page: everything on it is on the server person's.
+  assert.deepEqual(await save({ J: ['S|stremio:2', 'N|nuvio:1', 'J|jellyfin', 'J|jellyfin:Mia'], S: ['S|stremio', 'S|stremio:2', 'J|jellyfin:Mia'], N: ['N|nuvio:2', 'N|nuvio:3'] },
+    [['S|stremio:2', 'J|jellyfin:Mia'], ['N|nuvio:2', 'N|nuvio:3']]), ['J', 'N'], 'a row stays with the one the page shows it with')
+  assert.deepEqual(await save({ N: ['N|nuvio:1', 'N|nuvio:2', 'N|nuvio:3', 'S|stremio:2', 'J|jellyfin'], S: ['S|stremio', 'N|nuvio:3'], J: ['J|jellyfin:Mia', 'J|jellyfin:Kids'] },
+    [['S|stremio', 'N|nuvio:2', 'N|nuvio:3', 'J|jellyfin:Mia']]), ['N'], 'nor does it go to someone the page shows no row for, whose sign-in is put on it')
+  assert.deepEqual(await save({ N: ['N|nuvio:2', 'J|jellyfin:Mia', 'J|jellyfin:Kids'] }, [['N|nuvio:3', 'J|jellyfin:Kids'], ['N|nuvio:2', 'J|jellyfin:Mia']]),
+    ['N3', 'N'], 'a row split in two stays theirs where more of it is')
+
+  // The page lists the rows in the order the settings are read in, a new one last, so both turn round together.
+  const listed = async (now, rows, holders, why, oneSignIn = false) => {
+    const turned = (l) => [...l.slice(0, Object.keys(now).length).reverse(), ...l.slice(Object.keys(now).length)]
+    assert.deepEqual(await save(now, rows, { oneSignIn }), holders, why)
+    assert.deepEqual(await save(Object.fromEntries(turned(Object.entries(now))), turned(rows), { oneSignIn }), turned(holders), `${why}, listed the other way round`)
+  }
+  const mia = ['N|nuvio:2', 'J|jellyfin:Mia']
+  const kid = ['N|nuvio:3', 'J|jellyfin:Kids']
+  const traded = [['N|nuvio:3', 'J|jellyfin:Mia'], ['N|nuvio:2', 'J|jellyfin:Kids']]
+  await listed({ J: kid, N: mia }, traded, ['J', 'N'], 'one pick, two profiles trade places: nobody changes rows')
+  await listed({ J: kid, N: mia, S: alex }, [...traded, alex], ['J', 'N', 'S'], 'two profiles trade places, and neither row would be theirs anyway: the one with the first of their places')
+  await listed({ J: [...mia, ...kid], N: ['S|stremio', 'N|nuvio:1'] }, [[...mia, 'N|nuvio:1'], ['S|stremio', ...kid]],
+    ['N', 'J'], 'a row split in two, as much on each: the one that would be theirs anyway')
+  await listed({ N: ['N|nuvio:1', 'J|jellyfin', 'J|jellyfin:Mia'], J: ['J|stremio', ...kid] }, [['N|nuvio:3', 'J|jellyfin', 'J|jellyfin:Mia'], ['N|nuvio:1', 'J|jellyfin:Kids'], ['J|stremio', 'N|nuvio:2']],
+    ['J', 'N', 'N2'], 'whoever has more on a row keeps another one: it goes to the other one with some on it, not to somebody new', true)
+  await listed({ J: ['N|nuvio:1', 'J|jellyfin', 'J|jellyfin:Kids'], N: mia }, [['N|nuvio:1', 'J|jellyfin:Kids'], [...mia, 'J|jellyfin'], ['J|stremio', 'N|nuvio:3']],
+    ['J', 'N', 'N3'], 'nobody leaves the row with most of theirs for a new one that only has another sign-in of theirs', true)
+})
+
+test('two rows made into one after two merges: it stays with the one who has more on it, and what only receives there still does', async () => {
+  for (const readFirst of ['N', 'S']) {
+    fresh()
+    const w = house({ kidsPin: false })
+    const users = w.prisma.user.rows
+    users.push({ ...users[1], id: 'N2', username: 'Mia', nuvioProfileId: 2 })
+    w.prisma.watchSyncSetting.rows.push(
+      placed('N2', [{ side: 'nuvio:2', mode: 'both' }, { side: 'S|jellyfin:Mia', mode: 'both', label: 'Mia' }]),
+      placed('S', [{ side: 'stremio', mode: 'both' }, { side: 'jellyfin', mode: 'off' }, { side: 'S|stremio:2', mode: 'both', label: 'Kids' }, { side: 'N|nuvio:1', mode: 'receive', label: 'Alex' }]))
+    for (const s of w.prisma.watchSyncSetting.rows) s.lastPassAt = new Date(T + 100000)
+    if (readFirst === 'S') w.prisma.watchSyncSetting.rows.reverse()
+    // The server person merged into Alex's Stremio, and Mia's Nuvio person back into the main one.
+    const server = users.splice(users.findIndex((u) => u.id === 'J'), 1)[0]
+    w.prisma.userProviderCredential.rows.push({ ...server, id: 'c1', userId: 'S' })
+    for (const p of w.prisma.jellyfinProfile.rows) p.ownerUserId = 'S'
+    await kis.rehome(w.prisma, ACC, 'N2', 'N')
+    users.splice(users.findIndex((u) => u.id === 'N2'), 1)
+    const page = await inStep.state(w.prisma, w.deps, ACC)
+    assert.deepEqual(page.rows.map((r) => r.id), readFirst === 'N' ? ['N', 'S'] : ['S', 'N'])
+    await inStep.saveRows(w.prisma, w.deps, ACC, [page.rows.flatMap((r) => r.places)], T + 180000)
+    assert.deepEqual([w.made, rowsOn(w)], [[], [['S', T, T + 100000, ['N|nuvio:1 receive', 'N|nuvio:2 both', 'S|stremio:2 both', 'jellyfin:Mia both', 'stremio both']]]], `${readFirst} read first`)
+    w.nuvioData[1].watched.push({ content_id: 'tt7', content_type: 'movie', title: 'Film', watched_at: T + 200000 })
+    await kis.runAll(w.prisma, () => w.deps, T + 340000)
+    assert.deepEqual(w.libraries.stremio, [], 'a film on the one that only receives goes nowhere')
+  }
+})
+
+test('switched on from two people’s own pages: the one still on a changed row keeps it, and what was just watched arrives', async () => {
+  fresh()
+  const w = house()
+  w.prisma.user.rows.push({ ...w.prisma.user.rows[1], id: 'N3', username: 'Kids', nuvioProfileId: 3 })
+  const both = (sides) => sides.map((side) => ({ side, mode: 'both' }))
+  await kis.save(w.prisma, w.deps, ACC, 'N', { enabled: true, now: T, members: both(['nuvio:1', 'N3|nuvio:3', 'S|stremio:2', 'J|jellyfin']) })
+  await kis.save(w.prisma, w.deps, ACC, 'J', { enabled: true, now: T, members: both(['jellyfin', 'S|stremio:2']) })
+  for (const s of w.prisma.watchSyncSetting.rows) s.lastPassAt = new Date(T + 100000)
+  w.nuvioData[3].watched.push({ content_id: 'tt7', content_type: 'movie', title: 'Film', watched_at: T + 150000 })
+  // The page shows one row, the Nuvio person's. Their own place is taken off it; the server person has it on too.
+  const page = await inStep.state(w.prisma, w.deps, ACC)
+  assert.deepEqual(page.rows.map((r) => [r.id, r.places]), [['N', ['S|stremio:2', 'N|nuvio:1', 'N3|nuvio:3', 'J|jellyfin']]])
+  await inStep.saveRows(w.prisma, w.deps, ACC, [page.rows[0].places.filter((k) => k !== 'N|nuvio:1')], T + 180000)
+  assert.deepEqual([w.made, rowsOn(w)], [[], [['J', T, T + 100000, ['N3|nuvio:3 both', 'S|stremio:2 both', 'jellyfin both']]]])
+  await kis.runAll(w.prisma, () => w.deps, T + 340000)
+  assert.ok(w.libraries['stremio:Kids'].some((i) => i._id === 'tt7'), 'the film is on the Kids profile')
+})
+
 test('a profile’s person merged back: a setting the main person already had is kept as it was', async () => {
   const { w, db, mergeBack, modes } = await miaOnHerOwn()
   await inStep.saveRows(db, w.deps, ACC, [['M|jellyfin', 'N|nuvio:2'], ['S|stremio', 'J|jellyfin']], T)
