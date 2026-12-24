@@ -222,6 +222,9 @@ const stremio = {
     // read from one, and write() leaves it as it is.
     const other = new Set()
     const specials = new Map()
+    // Anime this place names without a season: show id -> the id its episodes
+    // go by ('kitsu:9' for kitsu:9:4), for misread() on the other places.
+    const seasonless = new Map()
     const series = []
     for (const it of Array.isArray(items) ? items : []) {
       const id = it?._id
@@ -250,8 +253,10 @@ const stremio = {
         // is one that goes by another id for the show (mal:7 at kitsu:9:4).
         const vid = String(st.video_id || '')
         const v = vid.split(':')
-        const season = flatVideoId(id, vid) || otherEntry(id, vid) ? 1 : Number(v[v.length - 2])
+        const one = flatVideoId(id, vid) || otherEntry(id, vid)
+        const season = one ? 1 : Number(v[v.length - 2])
         const episode = Number(v[v.length - 1])
+        if (one && ANIME_ENTRY.test(id)) seasonless.set(id, vid.slice(0, vid.lastIndexOf(':')))
         if (pos > 0 && Number.isInteger(season) && Number.isInteger(episode) && !(dur > 0 && pos >= dur * FINISHED)) {
           t.resume = { season, episode, position: pos, duration: dur, at }
         }
@@ -277,7 +282,40 @@ const stremio = {
       }
     })
     for (const [id, t] of state) if (t.type === 'series' && !t.episodes.size && !t.resume && !t.inLibrary) state.delete(id)
-    return { state, raw, other, specials }
+    return { state, raw, other, specials, seasonless }
+  },
+
+  // Up to 1.117.0 an episode id without a season (kitsu:9:4, or mal:7 at
+  // kitsu:9:4) was read as an episode of season 9 and written to the other
+  // places as that: an episode no show has, further along than any real one,
+  // so nothing of the show moved there again. What this place holds of that
+  // reading for `shows` ([{ id, season, as }], keepInStep.js misreadBy): the
+  // item exactly as write() made it, <id>:<season>:<episode>, with the
+  // episode id it should have had.
+  misread(read, shows) {
+    const out = []
+    for (const s of shows) {
+      const it = read.raw?.get(s.id)
+      const head = `${s.id}:${s.season}:`
+      const vid = String(it?.state?.video_id || '')
+      const episode = it?.type === 'series' && vid.startsWith(head) ? vid.slice(head.length) : ''
+      if (/^\d+$/.test(episode)) out.push({ id: s.id, videoId: `${s.as}:${episode}` })
+    }
+    return out
+  },
+
+  // Puts those right: the same item, as far into the same episode, under the
+  // episode id Stremio's apps look for. Stamped a second past the one there:
+  // every device takes it, and the show stays where it was in Continue Watching.
+  async reseason(provider, read, found, deps = {}) {
+    const puts = found.map((f) => {
+      const next = JSON.parse(JSON.stringify(read.raw.get(f.id)))
+      Object.assign(next.state, { video_id: f.videoId, season: 1 })
+      next._mtime = stremioStamp(next, 0, deps.now || Date.now())
+      return next
+    })
+    for (let i = 0; i < puts.length; i += 50) await provider.addLibraryItem(puts.slice(i, i + 50))
+    return { own: puts.map((p) => ({ id: p._id, mtime: p._mtime })) }
   },
 
   // A title write() would leave exactly as it is, told from what was read:
@@ -527,6 +565,41 @@ const nuvio = {
       library: new Map(ws.library.map((l) => [l.content_id, l])),
       progress: new Map(ws.progress.filter((p) => p.progress_key).map((p) => [p.progress_key, p])),
     }
+  },
+
+  // What this profile holds of the reading stremio.misread() describes: the
+  // rows write() made of such a stopping point, each exactly as it made them.
+  misread(read, shows) {
+    const out = []
+    for (const [key, row] of read.progress || []) {
+      const s = shows.find((x) => x.id === row.content_id && x.season === Number(row.season))
+      if (s && key === `${s.id}_s${s.season}e${row.episode}` && row.video_id === `${s.id}:${s.season}:${row.episode}`) out.push(row)
+    }
+    return out
+  },
+
+  // Puts those right: each becomes the row of that episode in season 1, as
+  // far in and dated as it was, unless the episode has a row of its own or is
+  // finished here; then the wrong rows go. In that order: Nuvio refuses a
+  // resume point older than a removal.
+  async reseason(provider, read, found, deps = {}) {
+    const put = []
+    for (const row of found) {
+      const episode = Number(row.episode)
+      const key = `${row.content_id}_s1e${episode}`
+      if (read.progress.has(key) || read.state.get(row.content_id)?.episodes.has(epKey(1, episode))) continue
+      put.push({
+        content_id: row.content_id, content_type: 'series', video_id: `${row.content_id}:1:${episode}`, season: 1, episode,
+        position: Math.round(Number(row.position) || 0), duration: Math.round(Number(row.duration) || 0),
+        last_watched: msOf(row.last_watched) || deps.now || Date.now(), progress_key: key,
+      })
+    }
+    // The newest last: it is the one the tracker goes by (own, below).
+    put.sort((a, b) => a.last_watched - b.last_watched)
+    const gone = found.map((row) => row.progress_key)
+    for (let i = 0; i < put.length; i += 200) await provider.pushWatchProgress(read.profileId, put.slice(i, i + 200))
+    for (let i = 0; i < gone.length; i += 200) await provider.deleteWatchProgress(read.profileId, gone.slice(i, i + 200))
+    return { own: put.map((p) => ({ id: p.content_id, lastWatched: p.last_watched, position: p.position })) }
   },
 
   // A title write() would leave exactly as it is, for the Copy page (see

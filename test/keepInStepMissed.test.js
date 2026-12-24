@@ -1508,6 +1508,198 @@ test('Keep in step: such anime carried on elsewhere moves on in Stremio under th
   }
 })
 
+// What a version up to 1.117.0 left of such anime: Stremio's kitsu:9:4 read as
+// an episode of season 9, and written to the other places as that.
+const LONG_AGO = ON - 600 * MIN
+const wrongRow = (id, season, e, position = 10, at = LONG_AGO) => ({ content_id: id, content_type: 'series', video_id: `${id}:${season}:${e}`, season, episode: e, position: position * MIN, duration: 40 * MIN, last_watched: at, progress_key: `${id}_s${season}e${e}` })
+const anime = (id, vid, at = LONG_AGO) => held(id, { video_id: vid, timeOffset: 10 * MIN, duration: 40 * MIN, lastWatched: new Date(at).toISOString() }, { name: 'Anime', _mtime: new Date(at).toISOString() })
+// Nuvio as it keeps rows: one a key, and a removal takes the row.
+function keepsRows(w) {
+  const nuvio = w.deps.createProvider({ providerType: 'nuvio' })
+  const calls = []
+  const at = (key) => w.nuvioData.progress.findIndex((p) => p.progress_key === key)
+  nuvio.pushWatchProgress = async (_p, items) => { for (const i of items) { calls.push(`put ${i.progress_key}`); if (at(i.progress_key) >= 0) w.nuvioData.progress[at(i.progress_key)] = i; else w.nuvioData.progress.push(i) } }
+  nuvio.deleteWatchProgress = async (_p, keys) => { for (const key of keys) { calls.push(`gone ${key}`); if (at(key) >= 0) w.nuvioData.progress.splice(at(key), 1) } }
+  return { calls, nuvio }
+}
+
+test('Stremio read: the anime it names without a season, with the id their episodes go by', async () => {
+  forgetForTests()
+  const library = [anime('kitsu:9', 'kitsu:9:4'), anime('mal:7', 'kitsu:8:4'), anime('kitsu:5', 'mal:6:2'), anime('kitsu:3', 'kitsu:3:1:4'), anime('mal:9', 'tt9:1:4'), anime('tmdb:7', 'tmdb:7:4'), anime('tt5', 'tt5:2:4'), anime('kitsu:2', '')]
+  const read = await ADAPTERS.stremio.read({ getLibrary: async () => library }, null, { fetch: noNetwork })
+  assert.deepEqual([...read.seasonless], [['kitsu:9', 'kitsu:9'], ['mal:7', 'kitsu:8'], ['kitsu:5', 'mal:6']])
+})
+
+test('Keep in step: a stopping point an older version left in Nuvio at a season the anime does not have becomes that episode of season 1', async () => {
+  for (const [id, vid, season] of [['kitsu:9', 'kitsu:9:4', 9], ['mal:7', 'kitsu:9:4', 9], ['anilist:7', 'kitsu:9:4', 9], ['anidb:7', 'kitsu:9:4', 9], ['kitsu:9', 'mal:7:4', 7]]) {
+    const tom = [anime(id, vid)]
+    const w = world({ Tom: tom })
+    w.deps.fetch = noNetwork
+    const { calls } = keepsRows(w)
+    w.nuvioData.progress.push(wrongRow(id, season, 4), wrongRow(id, season, 3, 25, LONG_AGO - 100 * MIN))
+    const before = JSON.stringify(tom)
+    await w.pass()
+    // As far in and dated as they were; the new rows first: Nuvio refuses a resume point older than a removal.
+    assert.deepEqual(w.nuvioData.progress.map((p) => [p.progress_key, p.video_id, p.season, p.episode, p.position, p.last_watched]), [
+      [`${id}_s1e3`, `${id}:1:3`, 1, 3, 25 * MIN, LONG_AGO - 100 * MIN], [`${id}_s1e4`, `${id}:1:4`, 1, 4, 10 * MIN, LONG_AGO]], id)
+    assert.deepEqual(calls, [`put ${id}_s1e3`, `put ${id}_s1e4`, `gone ${id}_s${season}e4`, `gone ${id}_s${season}e3`], id)
+    assert.equal(JSON.stringify(tom), before, id)
+    assert.equal(w.moves.length, 0, id)
+    assert.equal(w.setting.lastError, null, id)
+    assert.equal(moved(w), NOW, id)
+    await w.pass()
+    assert.equal(calls.length, 4, id)
+    // The show moves there again: the next episode, started in Stremio.
+    tom[0] = anime(id, vid.replace(/4$/, '5'), NOW + 6 * MIN)
+    tom[0].state.timeOffset = 5 * MIN
+    await w.pass()
+    assert.deepEqual(calls.slice(4), [`put ${id}_s1e5`], id)
+    assert.deepEqual(rows(await w.list()), [['S1 E5 · 35 min left', ['Nuvio · Chris'], undefined]], id)
+  }
+})
+
+test('Keep in step: such a stopping point left in another Stremio goes to the episode id the show goes by', async () => {
+  for (const [id, vid, season] of [['kitsu:9', 'kitsu:9:4', 9], ['mal:7', 'kitsu:9:4', 9], ['kitsu:9', 'mal:7:4', 7]]) {
+    const tom = [anime(id, vid)]
+    const wrong = held(id, { video_id: `${id}:${season}:4`, season, episode: 4, timeOffset: 10 * MIN, duration: 40 * MIN }, { name: 'Anime', removed: true, temp: true })
+    const bea = [wrong]
+    const w = world({ Tom: tom, Bea: bea })
+    w.deps.fetch = noNetwork
+    const before = JSON.stringify(tom)
+    await w.pass()
+    // As far into the episode, last watched when it was, and stamped a second past the item it replaces.
+    assert.deepEqual([bea[0].state.video_id, bea[0].state.season, bea[0].state.episode, bea[0].state.timeOffset, bea[0].state.lastWatched, bea[0]._mtime, bea[0].temp],
+      [vid, 1, 4, 10 * MIN, wrong.state.lastWatched, new Date(LONG_AGO + 1000).toISOString(), true], id)
+    assert.equal(JSON.stringify(tom), before, id)
+    // Read as that episode now: nothing more to do, either way.
+    const first = JSON.stringify([tom, bea])
+    await w.pass()
+    assert.equal(JSON.stringify([tom, bea]), first, id)
+    assert.equal(w.nuvioData.progress.length, 0, id)
+    assert.equal(w.moves.length, 0, id)
+    assert.equal(w.setting.lastError, null, id)
+  }
+})
+
+test('Keep in step: a line and a row about an episode of such a season go with it', async () => {
+  const sam = server('aiometadata', { 'mal:7': [1, 2, 3, 4, 5] })
+  const w = world({ Tom: [anime('mal:7', 'kitsu:9:4')], Sam: sam })
+  w.deps.fetch = noNetwork
+  keepsRows(w)
+  w.prisma.watchSyncMove.deleteMany = async ({ where }) => {
+    for (let i = w.moves.length - 1; i >= 0; i--) if (where.userId === 'u1' && where.title.in.includes(w.moves[i].title) && w.moves[i].what.startsWith(where.what.startsWith)) w.moves.splice(i, 1)
+  }
+  const row = (title, what) => ({ at: new Date(ON + MIN), title, what, fromLabel: 'Stremio · Tom', toLabels: JSON.stringify(['Nuvio · Chris']) })
+  w.moves.push(row('Anime', 'S9 E4 · 30 min left'), row('Anime', 'S1 E3 · 30 min left'), row('Other', 'S9 E4 · 30 min left'), row('Anime', 'S90 E4 · 30 min left'))
+  const line = (key, ep, title) => ({ key, ep, title, what: 'S9 E4 · 30 min left', at: ON + MIN, to: [{ label: 'AIOMetadata · Sam', why: 'missing' }] })
+  w.setting.missed = JSON.stringify([line('mal:7', '9:4', 'Anime'), line('tt9', '9:4', 'Other')])
+  w.nuvioData.progress.push(wrongRow('mal:7', 9, 4))
+  assert.deepEqual(rows(await w.list()).filter((r) => r[2]), [['S9 E4 · 30 min left', ['Nuvio · Chris'], ['AIOMetadata · Sam']], ['S9 E4 · 30 min left', ['Nuvio · Chris'], ['AIOMetadata · Sam']]])
+  await w.pass()
+  assert.deepEqual(w.stored().map((e) => [e.key, e.ep]), [['tt9', '9:4']])
+  assert.deepEqual(w.moves.map((m) => [m.title, m.what]), [['Anime', 'S1 E3 · 30 min left'], ['Other', 'S9 E4 · 30 min left'], ['Anime', 'S90 E4 · 30 min left']])
+  assert.deepEqual(w.nuvioData.progress.map((p) => p.progress_key), ['mal:7_s1e4'])
+  assert.deepEqual(sam.calls, [])
+  assert.equal(w.setting.lastError, null)
+})
+
+test('Keep in step: only what that reading wrote is put right', async () => {
+  const tom = [anime('kitsu:9', 'kitsu:9:4'), anime('kitsu:1', 'kitsu:1:4'), anime('tmdb:7', 'tmdb:7:4'), anime('tt5', 'tt5:2:4')]
+  // A second Stremio that holds the show at an episode id of its own.
+  const bea = [anime('kitsu:9', 'kitsu:9:2')]
+  const w = world({ Tom: tom, Bea: bea })
+  w.deps.fetch = noNetwork
+  const { calls } = keepsRows(w)
+  const stay = [
+    { ...wrongRow('kitsu:9', 9, 1), video_id: 'kitsu:9:1' }, // not a row as write() makes one
+    { ...wrongRow('kitsu:9', 9, 2), progress_key: 'elsewhere' },
+    wrongRow('kitsu:9', 2, 3), // a season that reading never gave it
+    wrongRow('kitsu:1', 1, 4), // read right all along
+    wrongRow('tmdb:7', 7, 4), // not anime: a season can be real
+    wrongRow('tt5', 2, 4),
+    wrongRow('kitsu:8', 8, 4), // no Stremio in step holds it
+  ]
+  w.nuvioData.progress.push(...stay.map((r) => ({ ...r })))
+  const before = JSON.stringify([tom, bea])
+  await w.pass()
+  assert.deepEqual(w.nuvioData.progress, stay)
+  assert.deepEqual(calls, [])
+  assert.equal(JSON.stringify([tom, bea]), before)
+  // An episode with a row of its own, or finished there, keeps that: the wrong row just goes.
+  const own = wrongRow('kitsu:9', 1, 5, 20)
+  w.nuvioData.progress.push(wrongRow('kitsu:9', 9, 4), wrongRow('kitsu:9', 9, 5), { ...own })
+  w.nuvioData.watched.push({ content_id: 'kitsu:9', content_type: 'series', title: 'Anime', season: 1, episode: 4, watched_at: LONG_AGO + MIN })
+  await w.pass()
+  assert.deepEqual(calls, ['gone kitsu:9_s9e4', 'gone kitsu:9_s9e5'])
+  assert.deepEqual(w.nuvioData.progress, [...stay, own])
+  assert.equal(JSON.stringify([tom, bea]), before)
+  assert.equal(w.setting.lastError, null)
+})
+
+test('Keep in step: such a stopping point from minutes before the update is put right, not sent on as that season', async () => {
+  const sam = server('aiometadata', { 'kitsu:9': [1, 2, 3, 4, 5] })
+  const tom = [anime('kitsu:9', 'kitsu:9:4', AT)]
+  const w = world({ Tom: tom, Sam: sam })
+  w.deps.fetch = noNetwork
+  keepsRows(w)
+  w.nuvioData.progress.push(wrongRow('kitsu:9', 9, 4, 10, AT))
+  const before = JSON.stringify(tom)
+  await w.pass()
+  await w.pass()
+  // Sent on, it would put Stremio's own item at kitsu:9:9:4.
+  assert.equal(JSON.stringify(tom), before)
+  assert.deepEqual(w.nuvioData.progress.map((p) => p.progress_key), ['kitsu:9_s1e4'])
+  assert.deepEqual(sam.calls, ['kitsu:9/4'])
+  assert.deepEqual(rows(await w.list()), [['S1 E4 · 30 min left', ['AIOMetadata · Sam'], undefined]])
+  assert.deepEqual(w.stored(), [])
+})
+
+test('Keep in step: a place that cannot be put right at once is put right by a later pass', async () => {
+  const locks = require('../server/utils/watchCopy/locks')
+  const start = () => {
+    const tom = [anime('kitsu:9', 'kitsu:9:4')]
+    const w = world({ Tom: tom })
+    w.deps.fetch = noNetwork
+    w.nuvioData.progress.push(wrongRow('kitsu:9', 9, 4))
+    return { w, tom, ...keepsRows(w) }
+  }
+  const keys = (w) => w.nuvioData.progress.map((p) => p.progress_key)
+  // A copy into their Nuvio is running.
+  {
+    const { w } = start()
+    const key = locks.keyOf('acc', 'u1', 'nuvio')
+    assert.equal(locks.take(key, 'copy'), true)
+    try { await w.pass() } finally { locks.release(key) }
+    assert.deepEqual(keys(w), ['kitsu:9_s9e4'])
+    await w.pass()
+    assert.deepEqual(keys(w), ['kitsu:9_s1e4'])
+  }
+  // Nuvio refuses the write: the pass goes on with the place as it was read, and counts as done.
+  {
+    const { w, nuvio } = start()
+    const push = nuvio.pushWatchProgress
+    nuvio.pushWatchProgress = async () => { throw status(500) }
+    await w.pass()
+    assert.deepEqual([keys(w), w.setting.lastError, moved(w)], [['kitsu:9_s9e4'], null, NOW])
+    nuvio.pushWatchProgress = push
+    await w.pass()
+    assert.deepEqual(keys(w), ['kitsu:9_s1e4'])
+  }
+  // Put right, and then Nuvio doesn't answer: left out of that pass, which says so and doesn't count as done.
+  {
+    const { w, tom, nuvio } = start()
+    const before = JSON.stringify(tom)
+    const state = nuvio.getWatchState
+    let reads = 0
+    nuvio.getWatchState = async () => { if (++reads === 2) throw status(503); return state() }
+    await w.pass()
+    assert.deepEqual([keys(w), w.setting.lastError, moved(w)], [['kitsu:9_s1e4'], 'Couldn’t read Nuvio · Chris - trying again shortly', null])
+    assert.equal(JSON.stringify(tom), before)
+    await w.pass()
+    assert.deepEqual([keys(w), w.setting.lastError], [['kitsu:9_s1e4'], null])
+  }
+})
+
 test('a title that reached the place under another kind of id is not said to be missing there', async () => {
   // Nuvio has the show by its TMDB id; Stremio gets it by its IMDb id from another place.
   const tom = []

@@ -296,6 +296,27 @@ function leftBehind(target, label, merged, moves) {
 
 const placeLabel = (p) => `${p.name}${p.profile && p.profile !== p.name ? ` · ${p.profile}` : ''}`
 
+// Up to 1.117.0 an episode Stremio names without a season (kitsu:456:7, or
+// mal:123 at kitsu:456:7) was read as an episode of season 456 and passed on
+// as that (adapters.js misread). The anime the places in `reads` name that
+// way, each with the season that reading gave it and the titles a row about
+// it went by: [{ id, season, as, names }], `as` being the id its episodes go
+// by. Such a show is one season of its own, so nothing real is in that one.
+function misreadBy(reads) {
+  const out = []
+  for (const r of reads) {
+    for (const [id, as] of r.read.seasonless || []) {
+      const season = Number(as.slice(as.lastIndexOf(':') + 1))
+      if (!Number.isInteger(season) || season < 2) continue
+      let show = out.find((x) => x.id === id && x.season === season)
+      if (!show) out.push(show = { id, season, as, names: [id] })
+      const name = r.read.raw?.get(id)?.name
+      if (name && !show.names.includes(name)) show.names.push(name)
+    }
+  }
+  return out
+}
+
 // A special is not among the episodes a place sends (adapters.js), so one
 // started here and finished on another place would stay partway here, and in
 // Continue Watching. It is finished here too, as an episode of a season is,
@@ -367,21 +388,46 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
   const watchCopy = require('./index')
   const since = Math.max(new Date(setting.enabledAt || now).getTime(), setting.lastPassAt ? new Date(setting.lastPassAt).getTime() - MARGIN_MS : 0)
   const reads = new Map()
-  for (const p of active) {
+  const readPlace = async (p) => {
     try {
       // `since`: what this pass looks at, for a reader that has to ask for more.
       reads.set(p.side, { place: p, ...(await watchCopy.readSide(prisma, { ...deps, since }, accountId, userId, p.side)) })
     } catch (e) {
+      reads.delete(p.side)
       console.warn(`[keepInStep] ${userId} could not read ${p.side}:`, e?.message)
       problems.push(e?.status === 409 ? e.message : `Couldn’t read ${placeLabel(p)} - trying again shortly`)
     }
   }
+  for (const p of active) await readPlace(p)
+  // What the old reading of anime left on a place (misreadBy) is put right
+  // before anything is compared, and the place read again: the pass goes by
+  // what is there now. One that can't be put right stays as it was read.
+  for (const r of [...reads.values()]) {
+    const found = ADAPTERS[r.kind].misread?.(r.read, misreadBy([...reads.values()].filter((o) => o !== r))) || []
+    if (!found.length) continue
+    const lockKey = locks.keyOf(accountId, watchCopy.parseSide(r.place.side, userId).personId, r.kind)
+    if (!locks.take(lockKey, 'keepInStep')) continue
+    try {
+      const w = await ADAPTERS[r.kind].reseason(r.provider, r.read, found, { ...deps, now })
+      require('../ownWrites').note(r.signInId, w.own)
+    } catch (e) {
+      console.warn(`[keepInStep] ${userId} could not put right ${r.place.side}:`, e?.message)
+      continue
+    } finally {
+      locks.release(lockKey)
+    }
+    await readPlace(r.place)
+  }
+  // A line or a row that says an episode of such a season moved, or didn't, goes too.
+  const misread = misreadBy([...reads.values()])
+  const real = (e) => !misread.some((x) => x.id === e.key && String(e.ep || '').startsWith(`${x.season}:`))
   // "Next episode in Continue Watching", for the Jellyfin-type places.
   const upNext = setting.nextUp === true && active.some((p) => p.provider === 'jellyfin')
     ? { upNext: true, timeZone: await require('../dateUtils').resolveAccountTimezone(prisma, accountId).catch(() => undefined) }
     : null
   const moved = new Map() // title key -> { title, what, from, to: Set }
-  const before = readMissed(setting.missed)
+  const listed = readMissed(setting.missed)
+  const before = listed.filter(real)
   const reached = [] // { key, ep, label }
   const noted = [] // what a place doesn’t have, or failed to take
   // Nuvio's resume points carry no name: whoever has one names the title.
@@ -536,7 +582,7 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
       n.title = moved.get(n.key)?.title || (info.moves.some((m) => m.title === kept && m.to.length) ? kept : n.title)
     }
     const labels = new Set(active.map(placeLabel))
-    if (JSON.stringify(nextMissed(before, { labels, reached, noted })) !== JSON.stringify(before)) {
+    if (JSON.stringify(nextMissed(before, { labels, reached, noted })) !== JSON.stringify(listed)) {
       // The setting can have changed while this pass ran: saved onto what is
       // stored now, without the places since left out. Switched off (and on):
       // nothing of this pass is kept.
@@ -545,9 +591,13 @@ async function runPerson(prisma, deps, setting, now = Date.now(), report = {}) {
         const mode = new Map(membersOf(cur).map((m) => [m.side, m.mode]))
         for (const pl of active) if ((mode.get(pl.side) || (pl.linked ? 'off' : defaultMode(pl))) === 'off') labels.delete(placeLabel(pl))
         const stored = readMissed(cur.missed)
-        const list = nextMissed(stored, { labels, reached, noted: noted.filter((n) => labels.has(n.label)) })
+        const list = nextMissed(stored.filter(real), { labels, reached, noted: noted.filter((n) => labels.has(n.label)) })
         if (JSON.stringify(list) !== JSON.stringify(stored)) await prisma.watchSyncSetting.update({ where: { userId }, data: { missed: list.length ? JSON.stringify(list) : null } })
       }
+    }
+    for (const x of misread) {
+      const said = (m) => x.names.includes(m.title) && String(m.what).startsWith(`S${x.season} E`)
+      if (info.moves.some(said)) await prisma.watchSyncMove.deleteMany({ where: { userId, title: { in: x.names }, what: { startsWith: `S${x.season} E` } } })
     }
   } catch (e) {
     console.warn(`[keepInStep] ${userId} could not save what was missed:`, e?.message)
