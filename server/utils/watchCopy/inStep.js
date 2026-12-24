@@ -242,7 +242,8 @@ async function saveRows(prisma, deps, accountId, rows, now = Date.now()) {
   let found = await placesFor(prisma, deps, accountId)
   let byKey = new Map(found.places.map((p) => [p.key, p]))
   // One that is on already stays on, also while it can't be read.
-  const already = new Set((await currentRows(prisma, accountId, found)).flatMap((r) => r.places))
+  const rowsNow = await currentRows(prisma, accountId, found)
+  const already = new Set(rowsNow.flatMap((r) => r.places))
   const used = new Set()
   const wanted = []
   for (const row of rows) {
@@ -261,13 +262,19 @@ async function saveRows(prisma, deps, accountId, rows, now = Date.now()) {
   const on = new Set(settings.filter((s) => s.enabled).map((s) => s.userId))
   const holders = new Set()
   const plan = []
+  // Whose own sign-in is on one of the rows: that row is the one they can keep.
+  const placed = new Set(wanted.flat().map((k) => byKey.get(k)).filter((p) => p.main).map((p) => p.personId))
+  // The one a row belongs to now, while a profile of theirs is on it and their
+  // own sign-in is on no row (a profile's person was merged back into them).
+  const keeper = (keys) => rowsNow.find((r) => !placed.has(r.id) && !holders.has(r.id)
+    && keys.some((k) => byKey.get(k).personId === r.id) && r.places.some((k) => keys.includes(k)))?.id || null
   // Who keeps a row's setting: someone it already belonged to, else the first
   // person on it, else a profile that becomes a person for it.
   for (const keys of wanted) {
     const people = keys.map((k) => byKey.get(k)).filter((p) => p.main && !holders.has(p.personId))
-    const holder = people.find((p) => on.has(p.personId)) || people[0] || null
-    if (holder) holders.add(holder.personId)
-    plan.push({ keys, holderId: holder?.personId || null })
+    const holder = people.find((p) => on.has(p.personId))?.personId || keeper(keys) || people[0]?.personId || null
+    if (holder) holders.add(holder)
+    plan.push({ keys, holderId: holder })
   }
   for (const row of plan) {
     if (row.holderId) continue

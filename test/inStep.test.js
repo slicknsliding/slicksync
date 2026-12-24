@@ -549,9 +549,81 @@ test('a profile’s person merged back: the main profile stays out of what they 
   assert.deepEqual(w.nuvioData[2].watched.map((i) => i.content_id), ['tt9'], 'Alex’s film was not sent to Mia’s Nuvio')
   assert.deepEqual(w.prisma.watchSyncMove.rows.map((m) => [m.userId, m.title, m.toLabels]), [['J', 'Mia Film', '["AIOMetadata · Mia"]']])
 
-  // Saved again from the page as it stands: still left out.
-  await inStep.saveRows(db, w.deps, ACC, page.rows.map((r) => r.places), T + 180000)
+  // Saved again from the page as it stands: the row is still Alex's and runs on from where it was, nobody
+  // becomes a person for it, and Alex's own profile is still left out.
+  const was = { ...settingOf(w, 'J') }
+  const saved = await inStep.saveRows(db, w.deps, ACC, page.rows.map((r) => r.places), T + 180000)
+  assert.deepEqual(w.made, [], 'Mia stays merged: no profile is made a person')
+  assert.deepEqual(saved.rows.map((r) => [r.id, r.places]), [['J', ['N|nuvio:2', 'J|jellyfin:Mia']]])
+  assert.equal(settingOf(w, 'J').enabled, true)
+  assert.deepEqual([+settingOf(w, 'J').enabledAt, +settingOf(w, 'J').lastPassAt], [+was.enabledAt, +was.lastPassAt])
+  assert.deepEqual(modes('J').filter((m) => !m.endsWith(' off')), ['jellyfin:Mia both', 'N|nuvio:2 both'])
   assert.equal(JSON.parse(settingOf(w, 'J').members).find((m) => m.side === 'jellyfin').mode, 'off')
+})
+
+test('a row stays with the one who holds it while a profile of theirs is on it', async () => {
+  const merged = async () => {
+    const x = await miaOnHerOwn()
+    await inStep.saveRows(x.db, x.w.deps, ACC, [['M|jellyfin', 'N|nuvio:2']], T)
+    await x.mergeBack()
+    fresh()
+    return x
+  }
+  const held = (w) => w.prisma.watchSyncSetting.rows.filter((s) => s.enabled).map((s) => s.userId).sort()
+
+  // Another profile is put on the row: still Alex's, nobody is made a person.
+  let { w, db, modes } = await merged()
+  await inStep.saveRows(db, w.deps, ACC, [['N|nuvio:2', 'J|jellyfin:Mia', 'S|stremio:2']], T + 180000)
+  assert.deepEqual([w.made, held(w)], [[], ['J']])
+  assert.deepEqual(modes('J').filter((m) => !m.endsWith(' off')), ['jellyfin:Mia both', 'N|nuvio:2 both', 'S|stremio:2 both'])
+
+  // Somebody's own sign-in is put on it: the row is still Alex's, as it was, not theirs from now on.
+  ;({ w, db, modes } = await merged())
+  const since = +settingOf(w, 'J').enabledAt
+  await inStep.saveRows(db, w.deps, ACC, [['N|nuvio:2', 'J|jellyfin:Mia', 'S|stremio']], T + 180000)
+  assert.deepEqual([w.made, held(w)], [[], ['J']])
+  assert.equal(+settingOf(w, 'J').enabledAt, since)
+  assert.deepEqual(modes('J').filter((m) => !m.endsWith(' off')), ['jellyfin:Mia both', 'N|nuvio:2 both', 'S|stremio both'])
+
+  // Alex's own profile gets a row too: that one is Alex's, and the row of profiles gets a person, as any does.
+  ;({ w, db } = await merged())
+  await inStep.saveRows(db, w.deps, ACC, [['N|nuvio:2', 'J|jellyfin:Mia'], ['J|jellyfin', 'S|stremio']], T + 180000)
+  assert.deepEqual([w.made.map((m) => m.side), held(w)], [['nuvio:2'], ['J', 'N2']])
+  assert.deepEqual(JSON.parse(settingOf(w, 'J').members).filter((m) => m.mode !== 'off').map((m) => m.side), ['jellyfin', 'S|stremio'])
+
+  // Mia's profile is taken off the row: nothing of Alex's is on it, so it gets a person, as any row of profiles does.
+  ;({ w, db } = await merged())
+  await inStep.saveRows(db, w.deps, ACC, [['N|nuvio:2', 'S|stremio:2']], T + 180000)
+  assert.deepEqual([w.made.map((m) => m.side), held(w)], [['nuvio:2'], ['N2']])
+
+  // Their row is split in two, a profile of theirs on each: one setting each, so the first stays theirs and the
+  // second gets a person.
+  ;({ w, db } = await merged())
+  Object.assign(w.prisma.jellyfinProfile.rows.find((r) => r.name === 'Kids'), { token: 't3', needsPin: false })
+  fresh()
+  await inStep.saveRows(db, w.deps, ACC, [['N|nuvio:2', 'J|jellyfin:Mia', 'N|nuvio:3', 'J|jellyfin:Kids']], T + 180000)
+  assert.deepEqual([w.made, held(w)], [[], ['J']])
+  await inStep.saveRows(db, w.deps, ACC, [['N|nuvio:2', 'J|jellyfin:Mia'], ['N|nuvio:3', 'J|jellyfin:Kids']], T + 240000)
+  assert.deepEqual([w.made.map((m) => m.side), held(w)], [['nuvio:3'], ['J', 'N3']])
+  assert.deepEqual(JSON.parse(settingOf(w, 'J').members).filter((m) => m.mode !== 'off').map((m) => m.side), ['jellyfin:Mia', 'N|nuvio:2'])
+  assert.deepEqual(JSON.parse(settingOf(w, 'N3').members).filter((m) => m.mode !== 'off').map((m) => m.side), ['nuvio:3', 'J|jellyfin:Kids'])
+
+  // Someone takes their own sign-in off their row by hand: the same. The row stays theirs, their sign-in left out.
+  fresh()
+  w = house({ kidsPin: false })
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio', 'S|stremio:2', 'N|nuvio:3']], T)
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio:2', 'N|nuvio:3']], T + 180000)
+  assert.deepEqual([w.made, held(w)], [[], ['S']])
+  assert.equal(+settingOf(w, 'S').enabledAt, T)
+  assert.deepEqual(JSON.parse(settingOf(w, 'S').members).map((m) => `${m.side} ${m.mode}`).filter((m) => !m.includes('|jellyfin')), ['stremio off', 'S|stremio:2 both', 'N|nuvio:3 both'])
+
+  // Someone's own row is taken away and a row of profiles made instead: a new row, so it gets a person, as before.
+  fresh()
+  w = house({ kidsPin: false })
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio', 'N|nuvio:1']], T)
+  assert.deepEqual([w.made, held(w)], [[], ['S']])
+  await inStep.saveRows(w.prisma, w.deps, ACC, [['S|stremio:2', 'N|nuvio:3']], T + 180000)
+  assert.deepEqual([w.made.map((m) => m.side), held(w)], [['stremio:2'], ['S2']])
 })
 
 test('a profile’s person merged back: a setting the main person already had is kept as it was', async () => {
@@ -672,6 +744,13 @@ test('a Stremio profile’s person merged back: the profile is still kept in ste
   assert.ok(w.libraries['stremio:Kids'].some((i) => i._id === 'tt5'), 'on the Kids profile')
   assert.deepEqual(w.libraries.stremio, [], 'never on the main one')
   assert.deepEqual(w.prisma.watchSyncMove.rows.map((m) => [m.userId, m.title, m.toLabels]), [['S', 'Cartoon', '["Stremio · Kids"]']])
+
+  // Saved from the page as it stands: the row is still Alex's, and the Kids profile is not made a person again.
+  fresh()
+  const saved = await inStep.saveRows(w.prisma, w.deps, ACC, page.rows.map((r) => r.places), T + 180000)
+  assert.deepEqual(w.made, [])
+  assert.deepEqual(saved.rows.map((r) => [r.id, r.places]), [['S', ['S|stremio:2', 'N|nuvio:3']]])
+  assert.deepEqual(JSON.parse(settingOf(w, 'S').members).map((m) => `${m.side} ${m.mode}`).filter((m) => !m.includes('|jellyfin')), ['stremio off', 'S|stremio:2 both', 'N|nuvio:3 both'])
 })
 
 test('a merge elsewhere in the household: a second Stremio profile is still kept in step', async () => {
