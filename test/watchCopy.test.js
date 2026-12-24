@@ -223,6 +223,26 @@ test('Jellyfin write: played on the real date per episode, a profile kept, undo 
   assert.ok(calls.some((c) => c[0] === 'unplayed' && c[1] === 'e2' && c[2] === false && c[3] === 'Sam'))
 })
 
+test('Jellyfin write: a special the server has finished, or is as far into, is left as it is', async () => {
+  const calls = []
+  const provider = {
+    titleIndex: async () => null,
+    findItem: async () => 'series5',
+    episodesOf: async () => [...[1, 2, 3, 4].map((e) => ({ itemId: `s${e}`, season: 0, episode: e })), { itemId: 'e1', season: 1, episode: 1 }],
+    setPosition: async (id, pos) => calls.push([id, pos]),
+  }
+  // What the server held before the copy: 0 is finished, above 0 a position.
+  const read = { profile: null, positions: new Map([['s1', 0], ['s2', 900], ['s3', 500], ['s4', 100], ['e1', 900]]) }
+  const stop = (key, season, episode) => ({ key, id: 'tt5', type: 'series', changes: { resume: { season, episode, position: 500, at: 1 } } })
+  const r = await ADAPTERS.jellyfin.write(provider, read, [stop('finished', 0, 1), stop('further', 0, 2), stop('same', 0, 3), stop('behind', 0, 4), stop('new', 0, 5), stop('regular', 1, 1)])
+  // The plan decides for an episode of a season, as ever: only a special is looked up here.
+  assert.deepEqual(calls.sort(), [['e1', 500], ['s4', 500]])
+  assert.deepEqual(r.skipped.sort(), ['finished', 'further', 'same'])
+  assert.deepEqual(r.missed, [{ key: 'new', season: 0, episode: 5 }])
+  assert.deepEqual(r.failed, [])
+  assert.deepEqual(r.undo.positions.map((p) => [p.itemId, p.before, p.set]).sort(), [['e1', 900, 500], ['s4', 100, 500]])
+})
+
 test('another person can be either side: "<id>|<side>", scoped to the account', async () => {
   watchCopy.forgetForTests()
   const people = {

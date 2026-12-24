@@ -1871,3 +1871,71 @@ test('Stremio: a whole-show mark that is already there is nothing to write, and 
   const film = await ADAPTERS.stremio.write({ addLibraryItem: async () => {} }, { raw: new Map([['tt1', { ...held('tt1', { timesWatched: 1, flaggedWatched: 1 }), type: 'movie' }]]) }, [{ key: 'tt1', id: 'tt1', type: 'movie', name: 'Film', changes: { markWatched: { at: AT } } }], { now: NOW })
   assert.equal(film.written, 1)
 })
+
+// ------------------------------------- specials on a Jellyfin-type place
+
+// A server that lists a special (season 0) beside the show's first episode.
+function withSpecial(kind) {
+  const sam = server(kind, { tt5: [1] })
+  const eps = sam.provider.episodesOf
+  sam.provider.episodesOf = async (id) => [{ itemId: `${id}/s0e1`, season: 0, episode: 1, aired: ON }, ...(await eps(id))]
+  const state = sam.provider.watchState
+  sam.provider.watchState = async () => (await state()).map((r) => (r.itemId.endsWith('/s0e1') ? { ...r, season: 0, episode: 1 } : r))
+  sam.special = async () => (await sam.provider.watchState()).find((r) => r.itemId === 'tt5/s0e1')
+  return sam
+}
+const special = (position, at = AT) => ({ ...stopped(1, position, at), season: 0, progress_key: 'tt5_s0e1' })
+
+test('a special stopped partway is written to a Jellyfin-type place once, not on every pass', async () => {
+  for (const kind of ['jellyfin', 'aiostreams', 'aiometadata']) {
+    const sam = withSpecial(kind)
+    const w = world({ Sam: sam })
+    w.nuvioData.progress.push(special(10))
+    for (let i = 0; i < 5; i++) await w.pass()
+    assert.deepEqual(sam.calls, ['tt5/s0e1'], kind)
+    assert.equal((await sam.special()).positionMs, 10 * MIN, kind)
+    assert.equal(w.moves.length, 1, `${kind}: listed once`)
+    assert.deepEqual(w.stored(), [], kind)
+    assert.equal(w.setting.lastError, null)
+    // Carried on with elsewhere: it follows.
+    w.nuvioData.progress[0] = special(20, NOW + 17 * MIN)
+    await w.pass()
+    assert.deepEqual([sam.calls.length, (await sam.special()).positionMs, w.moves.length], [2, 20 * MIN, 2], kind)
+  }
+})
+
+test('a special finished or further along on a Jellyfin-type place is never put back', async () => {
+  for (const kind of ['jellyfin', 'aiostreams', 'aiometadata']) {
+    for (const [what, there] of [['finished', { played: true, positionMs: 0 }], ['further along', { played: false, positionMs: 25 * MIN }]]) {
+      const sam = withSpecial(kind)
+      const w = world({ Sam: sam })
+      w.nuvioData.progress.push(special(10))
+      await w.pass()
+      // Then they go on with it on the place itself.
+      if (there.played) await sam.provider.setPlayedAt('tt5/s0e1', NOW + MIN)
+      else await sam.provider.setPosition('tt5/s0e1', there.positionMs, null, NOW + MIN)
+      const calls = sam.calls.length
+      for (let i = 0; i < 4; i++) await w.pass()
+      const now = await sam.special()
+      assert.deepEqual([now.played, now.positionMs, sam.calls.length - calls], [there.played, there.positionMs, 0], `${kind}, ${what}`)
+      assert.equal(w.moves.length, 1, `${kind}, ${what}`)
+    }
+  }
+})
+
+test('a special that keeps failing after it arrived on a Jellyfin-type place leaves no line', async () => {
+  for (const kind of ['jellyfin', 'aiostreams', 'aiometadata']) {
+    for (const answer of [status(500), status(404)]) {
+      const sam = withSpecial(kind)
+      const w = world({ Sam: sam })
+      w.nuvioData.progress.push(special(10))
+      await w.pass()
+      sam.write = answer
+      sam.find = answer
+      for (let i = 0; i < 6; i++) await w.pass()
+      assert.deepEqual(w.stored(), [], `${kind} ${answer.status}`)
+      assert.deepEqual((await w.list()).filter((m) => m.missed || m.refused), [], `${kind} ${answer.status}`)
+      assert.equal((await sam.special()).positionMs, 10 * MIN)
+    }
+  }
+})

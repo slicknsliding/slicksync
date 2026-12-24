@@ -694,7 +694,14 @@ const jellyfin = {
         }
         if (c.resume) {
           const id = byKey.get(epKey(c.resume.season, c.resume.episode))
-          if (id) { await provider.setPosition(id, c.resume.position, profile, c.resume.at); undo.positions.push({ itemId: id, before: before(id), set: c.resume.position }); wanted.set(id, c.resume.position) }
+          // A special is not among what read() keeps of a show, so the plan
+          // can't tell what this server has of it and asks for it on every
+          // pass that looks back to it. Never backwards here either: one the
+          // server held finished (0), or as far along, stays as it is.
+          const was = id && c.resume.season <= 0 ? read.positions?.get(id) : null
+          if (was != null && (was === 0 || was >= c.resume.position)) {
+            if (!c.addEpisodes?.length) { skipped.push(item.key); return }
+          } else if (id) { await provider.setPosition(id, c.resume.position, profile, c.resume.at); undo.positions.push({ itemId: id, before: before(id), set: c.resume.position }); wanted.set(id, c.resume.position) }
         } else if (deps.upNext && c.addEpisodes?.length) {
           // Never fails the title: what they finished is already marked.
           const next = await startNext(provider, read, item, eps, { profile, timeZone: deps.timeZone, now: deps.now || Date.now(), fetchImpl: deps.fetch }).catch(() => null)
