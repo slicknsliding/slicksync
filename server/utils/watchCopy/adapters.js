@@ -796,12 +796,27 @@ function newestMissed(changes, there) {
 // for a special it holds nothing of.
 const specialHeld = (read, id, r) => (id && r.season <= 0 ? read.positions?.get(id) ?? null : null)
 
+// Where a stopping point goes on an item `length` long (0: not known): as far
+// in as it is, or just short of the last tenth when that item is shorter there
+// (another cut, or the usual runtime AIOStreams and AIOMetadata list). In the
+// last tenth it would be read back as finished, and marked so on their other
+// apps. Null when the item is held as far in as that already, give or take what
+// write() reads back by; that also leaves one only seconds long alone.
+const NEAR_MS = 5000
+function stopWithin(length, position, held) {
+  if (!(length > 0) || position < length * FINISHED) return position
+  const short = Math.floor(length * FINISHED) - 1000
+  return short - held < NEAR_MS ? null : short
+}
+
 const jellyfin = {
   async read(provider, profile) {
     const rows = await provider.watchState(profile || null)
     const state = new Map()
     // Each item's resume position before a copy, for its undo.
     const positions = new Map(rows.filter((r) => r.itemId).map((r) => [r.itemId, r.played ? 0 : (r.positionMs || 0)]))
+    // How long each of those is, to place a longer one's stopping point.
+    const lengths = new Map(rows.filter((r) => r.itemId).map((r) => [r.itemId, r.durationMs || 0]))
     // A special stays out of `state`. What the server has of one is noted
     // beside it: finished (`specials`, as on Stremio and Nuvio) or partway
     // (`started`: title key -> [{ season, episode, at }], see specialStops).
@@ -836,7 +851,7 @@ const jellyfin = {
       } else if (r.played) t.watchedAt = r.playedAt || 0
       else if (inProgress) t.resume = { position: r.positionMs, duration: r.durationMs, at: r.playedAt || 0 }
     }
-    return { state, profile: profile || null, positions, specials, started }
+    return { state, profile: profile || null, positions, lengths, specials, started }
   },
 
   /**
@@ -853,22 +868,27 @@ const jellyfin = {
 
   // A title write() would leave exactly as it is, for the Copy page (see
   // stremio.kept): a whole show marked watched, which no such server can
-  // hold, and a special it has finished or is as far into. Only that special
-  // is looked up; when the server can't say, the copy itself decides.
+  // hold, a special it has finished or is as far into, and a stopping point it
+  // has as far in as its own length allows (stopWithin). Only that special is
+  // looked up; when the server can't say, the copy itself decides.
   async kept(provider, read, item, deps = {}) {
     const c = item.changes
-    if (item.type !== 'series') return null
-    if (!c.addEpisodes?.length && !c.resume) return { outcome: 'none' }
     const r = c.resume
+    const there = read.state?.get(item.id)
+    const own = there?.resume
+    if (r && own && !c.addEpisodes?.length && own.season === r.season && own.episode === r.episode && stopWithin(own.duration, r.position, own.position) == null) return { outcome: 'there', has: there }
+    if (item.type !== 'series') return null
+    if (!c.addEpisodes?.length && !r) return { outcome: 'none' }
     if (!r || r.season > 0 || c.addEpisodes?.length) return null
     try {
       const showId = deps.index ? deps.index.get(item.id)?.itemId : await provider.findItem(item.id, item.type, { strict: true })
       if (!showId) return null
       const id = (await provider.episodesOf(showId)).find((e) => e.season === r.season && e.episode === r.episode)?.itemId
       const was = specialHeld(read, id, r)
-      if (was == null || (was !== 0 && was < r.position)) return null
-      const has = { type: 'series', episodes: new Map(was === 0 ? [[epKey(r.season, r.episode), 0]] : []), resume: was === 0 ? null : { ...r, position: was } }
-      return { outcome: was === r.position ? 'there' : 'further', has }
+      const length = read.lengths?.get(id)
+      if (was == null || (was !== 0 && was < r.position && stopWithin(length, r.position, was) != null)) return null
+      const has = { type: 'series', episodes: new Map(was === 0 ? [[epKey(r.season, r.episode), 0]] : []), resume: was === 0 ? null : { ...r, position: was, duration: length || r.duration } }
+      return { outcome: was !== 0 && was <= r.position ? 'there' : 'further', has }
     } catch { return null }
   },
 
@@ -891,6 +911,17 @@ const jellyfin = {
     const aio = provider.serverKind === 'aiostreams' || provider.serverKind === 'aiometadata'
     const markPlayed = (itemId, at) => markPlayedOn(provider, itemId, at, profile)
     const wanted = new Map() // itemId -> position to resume at (0 = finished)
+    // Puts a stopping point on an item, fitted to its own length: as read, or
+    // asked for when the server held nothing of it. False when it is there already.
+    const setStop = async (itemId, r) => {
+      const length = read.lengths?.get(itemId) ?? (typeof provider.runtimeMs === 'function' ? await provider.runtimeMs(itemId, profile).catch(() => 0) : 0)
+      const position = stopWithin(length, r.position, before(itemId))
+      if (position == null) return false
+      await provider.setPosition(itemId, position, profile, r.at)
+      undo.positions.push({ itemId, before: before(itemId), set: position })
+      wanted.set(itemId, position)
+      return true
+    }
     await mapLimit(items, 4, async (item) => {
       const c = item.changes
       let stage = 'find'
@@ -904,9 +935,9 @@ const jellyfin = {
         }
         if (item.type === 'movie') {
           stage = 'write'
-          if (!c.markWatched && !c.resume) skipped.push(item.key)
           if (c.markWatched) { await markPlayed(titleId, c.markWatched.at); undo.played.push(titleId); wanted.set(titleId, 0) }
-          if (c.resume) { await provider.setPosition(titleId, c.resume.position, profile, c.resume.at); undo.positions.push({ itemId: titleId, before: before(titleId), set: c.resume.position }); wanted.set(titleId, c.resume.position) }
+          const stopped = !!c.resume && await setStop(titleId, c.resume)
+          if (!c.markWatched && !stopped) skipped.push(item.key)
           return
         }
         if (!c.addEpisodes?.length && !c.resume) { skipped.push(item.key); return } // a whole-show mark: Jellyfin has no such thing
@@ -923,12 +954,14 @@ const jellyfin = {
           return
         }
         stage = 'write'
+        let wrote = false
         for (const e of c.addEpisodes || []) {
           const id = byKey.get(epKey(e.season, e.episode))
           if (!id) { unlisted.push({ key: item.key, ep: epKey(e.season, e.episode) }); continue }
           await markPlayed(id, e.at)
           undo.played.push(id)
           wanted.set(id, 0)
+          wrote = true
         }
         if (c.resume) {
           const id = byKey.get(epKey(c.resume.season, c.resume.episode))
@@ -937,9 +970,8 @@ const jellyfin = {
           // pass that looks back to it. Never backwards here either: one the
           // server held finished (0), or as far along, stays as it is.
           const was = specialHeld(read, id, c.resume)
-          if (was != null && (was === 0 || was >= c.resume.position)) {
-            if (!c.addEpisodes?.length) { skipped.push(item.key); return }
-          } else if (id) { await provider.setPosition(id, c.resume.position, profile, c.resume.at); undo.positions.push({ itemId: id, before: before(id), set: c.resume.position }); wanted.set(id, c.resume.position) }
+          const held = was != null && (was === 0 || was >= c.resume.position)
+          if (id && (held || !(await setStop(id, c.resume))) && !wrote) { skipped.push(item.key); return }
         } else if (deps.upNext && c.addEpisodes?.length) {
           // Never fails the title: what they finished is already marked.
           const next = await startNext(provider, read, item, eps, { profile, timeZone: deps.timeZone, now: deps.now || Date.now(), fetchImpl: deps.fetch }).catch(() => null)
