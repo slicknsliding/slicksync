@@ -29,7 +29,7 @@ import { createPortal } from 'react-dom';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 import { usePopEffect } from '@/lib/effects';
 
-export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 'start', label, caret = false, closeButton = true, initialFocusRef, remote = false, children }: {
+export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 'start', label, caret = false, closeButton = true, initialFocusRef, remote = false, rows = false, children }: {
   /** The thing it opens from. */
   anchorRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
@@ -48,6 +48,8 @@ export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 
   initialFocusRef?: React.RefObject<HTMLElement | null>;
   /** On a TV, the remote moves between its controls (see the top). */
   remote?: boolean;
+  /** A list to pick from: on a TV the row the remote is on tints, like a menu's. */
+  rows?: boolean;
   children: React.ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -155,6 +157,7 @@ export function AnchoredPopup({ anchorRef, onClose, title, width = 340, align = 
       aria-label={label || (typeof title === 'string' ? title : undefined)}
       tabIndex={-1}
       data-anchored-popup
+      data-tv-rows={isTV && remote && rows ? '' : undefined}
       className="popup-panel fixed z-[10000] rounded-2xl outline-none overflow-y-auto"
       style={{
         left: place?.left ?? -9999,

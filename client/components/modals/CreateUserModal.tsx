@@ -9,6 +9,7 @@ import { toast } from '@/components/ui/Toast';
 import { api, type InStepApp } from '@/lib/api';
 import { APPS } from '@/lib/appNames';
 import { useIsTV } from '@/lib/hooks/useIsTV';
+import { TVModalContext, useTVModal } from '@/components/tv/useTVModal';
 import { usePageDesign } from '@/lib/arrange';
 import { useIsMobile } from '@/lib/hooks/useIsMobile';
 import { AddPersonHead, AppTiles, MethodTile, SignInQuestion, type AddPersonApp } from '@/components/v2/AddPersonV2';
@@ -112,6 +113,11 @@ export function CreateUserModal({
   const need = useFieldNeed<'email' | 'password' | 'authKey' | 'nuvioEmail' | 'nuvioPassword'>();
   // Pages and cards → Back closes the open window.
   useBackCloses(isOpen, onClose);
+  // TV: the remote stays inside while it is open, as in every other window
+  // (see useTVModal). Without it the arrows moved around the page behind, OK
+  // pressed nothing in here and the remote's Back left the page.
+  const tvPanel = useRef<HTMLDivElement | null>(null);
+  useTVModal(isTV && isOpen, tvPanel, onClose);
   const [nuvioPassword, setNuvioPassword] = useState('');
   const [nuvioPasswordVisible, setNuvioPasswordVisible] = useState(false);
   const [nuvioOauthStatus, setNuvioOauthStatus] = useState<'idle' | 'connecting' | 'waiting' | 'completed' | 'error'>('idle');
@@ -543,6 +549,8 @@ export function CreateUserModal({
   };
 
   return (
+    // On a TV what is inside is moved through as ordinary controls (useTVModal).
+    <TVModalContext.Provider value={isTV}>
     <AnimatePresence>
       {isOpen && (
         <Dialog open={isOpen} onClose={onClose} className="relative z-50">
@@ -567,6 +575,8 @@ export function CreateUserModal({
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
             >
             <DialogPanel
+              ref={tvPanel}
+              data-tv-modal={isTV ? '' : undefined}
               className="relative w-full overflow-hidden flex flex-col max-h-[85vh]"
               style={{
                 background: 'var(--color-surface)',
@@ -672,7 +682,9 @@ export function CreateUserModal({
                         />
                       )}
                       {v2 && !app && <SignInQuestion app={provider === 'jellyfin' && aioPicked ? 'aiostreams' : provider} />}
-                      {!isReconnect && !v2 && (
+                      {/* Opened for one app (on a TV, where this look is kept), the row had
+                          nothing to choose: its buttons did nothing. */}
+                      {!isReconnect && !v2 && !app && (
                         <div className="flex gap-2 mb-5 p-1 rounded-xl" style={{ background: 'var(--color-subtle)' }}>
                           <button
                             type="button"
@@ -700,7 +712,7 @@ export function CreateUserModal({
                           </button>
                         </div>
                       )}
-                      {!isReconnect && !v2 && <p className="text-xs text-center -mt-3 mb-4" style={{ color: 'var(--color-text-subtle)' }}>Also for AIOStreams and AIOMetadata</p>}
+                      {!isReconnect && !v2 && !app && <p className="text-xs text-center -mt-3 mb-4" style={{ color: 'var(--color-text-subtle)' }}>Also for AIOStreams and AIOMetadata</p>}
 
                       {(provider === 'jellyfin' || isJellyfinReconnect) && (
                         <div className="space-y-4">
@@ -1481,5 +1493,6 @@ export function CreateUserModal({
         </Dialog>
       )}
     </AnimatePresence>
+    </TVModalContext.Provider>
   );
 }
