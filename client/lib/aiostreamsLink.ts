@@ -1,4 +1,4 @@
-// "Open in AIOStreams": AIOStreams' apps (2.37+, desktop and Android) open
+// "Open in AIOStreams": AIOStreams' apps (2.37+; desktop, Android, iPhone and iPad) open
 // aiostreams://item/<id>?server=<address> links to a title's page. The id is
 // AIOStreams' own item id, which it builds from the title's id rather than
 // storing (the same layout as server/providers/jellyfin.js encodePackedId):

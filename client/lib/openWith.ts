@@ -35,7 +35,7 @@ export interface OpenWithApp {
 }
 
 export const OPEN_WITH_APPS: OpenWithApp[] = [
-  { id: 'aiostreams', name: 'AIOStreams', platforms: 'Android, desktop · AIOStreams servers', color: '#7c6ff0', letter: 'A' },
+  { id: 'aiostreams', name: 'AIOStreams', platforms: 'iPhone, iPad, Android, desktop', color: '#7c6ff0', letter: 'A' },
   { id: 'swiftfin', name: 'Swiftfin', platforms: 'iPhone, iPad, Apple TV', color: '#2a6df4', letter: 'S' },
   { id: 'streamyfin', name: 'Streamyfin', platforms: 'iPhone, Android', color: '#9b3fd1', letter: 'S' },
   { id: 'infuse', name: 'Infuse', platforms: 'iPhone, Apple TV, Mac · titles in its own library', color: '#e46a2a', letter: 'I' },
