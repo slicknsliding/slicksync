@@ -934,3 +934,35 @@ test('a sign-in that came from a merge is not offered when SlickSync cannot tell
   assert.equal(await apps.putBack(w.prisma, 'a', GONE, w.deps), 0, 'and the Trash puts nothing back through their Nuvio sign-in')
   assert.equal(w.made.length, 0)
 })
+
+// Gran, a household user separated into a person of her own, merged into
+// Sam, who is on Stremio, as a merge leaves it: her row is gone, her sign-in
+// is one of Sam's, and her profile is his.
+function granIntoSam(w) {
+  const gran = w.t.users.find((u) => u.id === 'u2')
+  w.t.users = w.t.users.filter((u) => u.id !== 'u2')
+  w.t.credentials.push({
+    id: 'c2', userId: 'u3', providerType: 'jellyfin', jellyfinServerKind: 'aiometadata', jellyfinServerUrl: gran.jellyfinServerUrl, jellyfinServerId: null,
+    jellyfinUserId: gran.jellyfinUserId, jellyfinUserName: 'Gran', jellyfinToken: gran.jellyfinToken, donorId: 'u2', mergeArchivePath: 'u2-1766500000001.json', origin: null,
+  })
+  for (const p of w.t.jellyfinProfile) if (p.ownUserId === 'u2') p.ownUserId = 'u3'
+  return w
+}
+
+test('a separated household user’s sign-in that came from a merge: offered, with the main profile’s password', async () => {
+  apps.forgetForTests()
+  const w = granIntoSam(world())
+  assert.deepEqual(await apps.appsFor(w.prisma, 'a', 'u3', w.deps), OFFERED)
+})
+
+test('a separated household user’s sign-in that came from a merge: a viewing of theirs is taken out of their own history', async () => {
+  apps.forgetForTests()
+  const at = Date.parse('2026-12-13T21:35:00Z')
+  const w = granIntoSam(world({ viewings: { '': [at], gran: [at] } }))
+  w.t.movieWatchHistory.push({ id: 'm2', accountId: 'a', userId: 'u3', itemId: 'tt0133093', itemName: 'The Matrix', watchedAt: new Date('2026-12-13T21:30:00Z') })
+  w.t.watchActivity.push({ id: 'w2', accountId: 'a', userId: 'u3', itemId: 'tt0133093', date: new Date('2026-12-13T00:00:00Z'), watchTimeSeconds: 8160 })
+  const r = await removeViewing(w.prisma, 'a', 'u3', { itemId: 'tt0133093', ...DAY, apps: ['aiometadata'] }, w.deps)
+  assert.deepEqual(r.apps.map((a) => a.outcome), ['unwatched'])
+  assert.deepEqual(w.sent.filter((s) => s.remove).map((s) => s.remove.profile), ['gran'], 'Gran alone is asked')
+  assert.deepEqual([w.history.gran, w.history['']], [[], [at]], 'the main profile keeps its own')
+})

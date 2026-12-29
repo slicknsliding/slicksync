@@ -57,7 +57,7 @@ async function pauseAccess(prisma, accountId, person) {
     const own = (p) => !!cfg.screenTime?.[require('./screenSubjects').householdSubject(p.id)]
     return { owner: me, users: [...new Set([me.jellyfinUserId, ...merged.filter((p) => !own(p)).map((p) => p.jellyfinUserId)].filter(Boolean).map(plainId))] }
   }
-  const profile = await prisma.jellyfinProfile.findFirst({ where: { ownUserId: me.id }, select: { ownerUserId: true, jellyfinUserId: true } })
+  const profile = await require('./jellyfinProfiles').profileOfPerson(prisma, me)
   if (!profile) return null
   const owner = await prisma.user.findFirst({ where: { id: profile.ownerUserId, accountId }, select: OWNER_SELECT })
   if (!owner?.aioConfigId || !owner.aioConfigPassword || !configOf(owner.jellyfinServerUrl)) return null

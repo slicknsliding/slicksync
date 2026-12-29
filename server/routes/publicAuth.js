@@ -1724,6 +1724,7 @@ const GENERIC_FAILURE = 'Something went wrong - please try again';
       // collections in the account settings (sync.aioCollections).
       const profileRows = await prisma.jellyfinProfile.findMany({ where: whereScope }).catch(() => [])
       const usernameById = new Map(users.map(u => [u.id, u.username]))
+      const brought = await require('../utils/jellyfinProfiles').broughtByMerge(prisma, profileRows).catch(() => new Set())
       const householdOf = (user) => {
         const profiles = profileRows.filter(p => p.ownerUserId === user.id).map(p => {
           let token = null
@@ -1738,7 +1739,7 @@ const GENERIC_FAILURE = 'Something went wrong - please try again';
             token,
             needsPin: p.needsPin,
             skip: p.skip,
-            ownUsername: p.ownUserId ? (usernameById.get(p.ownUserId) || null) : null,
+            ownUsername: p.ownUserId && !brought.has(p.id) ? (usernameById.get(p.ownUserId) || null) : null,
           }
         })
         return { ref: user.id, profiles }

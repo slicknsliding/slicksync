@@ -16,7 +16,7 @@
 
 const fs = require('fs')
 const path = require('path')
-const { forRecord, fromRecord, keyHistory } = require('./profileKeys')
+const { forRecord, fromRecord, keyHistory, sideOf, plainId } = require('./profileKeys')
 
 // Merging moves a person's whole history row by row, and Prisma closes an
 // interactive transaction after five seconds by default - a person with a
@@ -155,17 +155,83 @@ function configOfMerged(credential, accountId, { dataDir = path.join(process.cwd
   return { aioConfigId: held.aioConfigId, aioConfigPassword: held.aioConfigPassword }
 }
 
+/** The configuration a user row's sign-in was to; null when it doesn't say (an alias, or Quick Connect). */
+function configOf({ jellyfinServerUrl: url, aioConfigId }) {
+  const id = plainId(require('./aiometadataHousehold').configOf(url)?.uuid || require('./aiostreamsConfig').configAccountFrom(url, aioConfigId))
+  return /^[0-9a-f]{32}$/.test(id) ? id : null
+}
+
+/** Was this person, as a row of theirs has it, ever on a server? */
+const onceOnServer = (row) => Object.keys(row).some((k) => k.startsWith('jellyfin') && row[k])
+
+/**
+ * The separated household profiles a merge brought to the survivor, for one
+ * made before its record listed them (a donor without a Jellyfin sign-in left
+ * them behind, and the next start put them on the survivor). Only the ones
+ * that are surely the donor's: they, or someone merged into them earlier
+ * (`given`, sign-ins that go back with them), were that very server user, and
+ * the survivor can't have had the profile first. Whoever has one was signed
+ * in to the server, and that stays on their row when they connect another
+ * app, so neither the survivor nor anyone else merged into them may have been.
+ * A survivor with rows newer than the merge signed in since: a profile older
+ * than the merge isn't theirs by that. It is the donor's where their own
+ * household, still under their id, was there before that server user was on
+ * any list: they were put on the later one by their sign-in. Otherwise they
+ * were added again, and so may the survivor have been. Older rows, which a
+ * start handed on or which are from a household elsewhere, leave it open: then
+ * one of the newer ones has to be for someone on the profile's list too, as
+ * nobody who is on a list keeps rows that repeat it.
+ */
+async function unlistedSeparated(tx, dataDir, { survivorId, donorId, donor, credential, given }) {
+  const survivor = await tx.user.findUnique({ where: { id: survivorId } })
+  const kept = await tx.userProviderCredential.findMany({ where: { userId: survivorId, origin: null, NOT: { id: credential.id } } })
+  const donorOf = (c) => readArchive(dataDir, c.mergeArchivePath)?.donor
+  const before = (p) => new Date(p.createdAt) < new Date(credential.createdAt)
+  const rows = await tx.jellyfinProfile.findMany({ where: { accountId: donor.accountId }, select: { ownerUserId: true, jellyfinUserId: true, createdAt: true } })
+  const list = rows.filter((p) => p.ownerUserId === survivorId)
+  const since = !list.every(before)
+  if ([...(since ? [] : [survivor]), ...kept.map(donorOf)].some((row) => !row || onceOnServer(row))) return []
+  const sidesOf = (rows) => new Set(rows.map((r) => sideOf(r?.jellyfinUserId)))
+  const theirs = sidesOf([donor, ...given.map(donorOf)])
+  // Someone else here who was that server user too: it could be theirs.
+  const others = sidesOf(await tx.user.findMany({ where: { accountId: donor.accountId, NOT: { id: { in: [donorId, survivorId] } } }, select: { jellyfinUserId: true } }))
+  const held = await tx.jellyfinProfile.findMany({ where: { ownUserId: survivorId }, select: { id: true, ownerUserId: true, jellyfinUserId: true, createdAt: true } })
+  const same = (a, b) => sideOf(a.jellyfinUserId) === sideOf(b.jellyfinUserId)
+  const first = rows.filter((p) => p.ownerUserId === donorId)
+  const again = (p) => rows.some((r) => same(r, p) && first.every((q) => new Date(r.createdAt) <= new Date(q.createdAt)))
+  const repeats = (p) => list.some((q) => !before(q) && rows.some((r) => r.ownerUserId === p.ownerUserId && same(r, q)))
+  return held.filter((p) => (!since || (before(p) && !again(p) && (!list.some(before) || repeats(p)))) && theirs.has(sideOf(p.jellyfinUserId)) && !others.has(sideOf(p.jellyfinUserId))).map((p) => p.id)
+}
+
+/**
+ * Was a merge into one of these people, of someone other than this donor,
+ * undone? Until records listed a household, the undo left it where the merge
+ * and a restart had put it, so what they hold may be from that. Someone who
+ * was never on a server left nothing, unless a merge into them was undone
+ * too. A record that can't be read counts, and so does a folder that can't.
+ */
+function leftByAnUndo(dataDir, into, donorId) {
+  let files
+  try { files = fs.readdirSync(path.join(dataDir, 'backup', 'merges')) } catch { return true }
+  const undone = files.filter((f) => f.endsWith('.undone')).map((f) => readArchive(dataDir, f))
+  if (undone.includes(null)) return true
+  const hadOne = (a) => onceOnServer(a.donor) || undone.some((b) => b.survivorId === a.donorId)
+  return undone.some((a) => into.includes(a.survivorId) && a.donorId !== donorId && hadOne(a))
+}
+
 /**
  * Merges made before Dec 16 2026 left the donor's own merged-in sign-ins,
  * and its AIOStreams/AIOMetadata household, under the donor's id - which no
  * longer exists, so nothing read them again: merging a Stremio+Nuvio person
  * into their Jellyfin person lost the Stremio sign-in. Each goes to the
  * person the donor was merged into (following merges of merges), unless that
- * person already has a sign-in for that app. Safe to run at every start.
+ * person already has a sign-in for that app. A household list that only
+ * repeats another household stays where it is for the undo. Safe to run at
+ * every start.
  */
 async function rehomeLeftSignIns(prisma) {
   const credentials = await prisma.userProviderCredential.findMany()
-  const profiles = prisma.jellyfinProfile ? await prisma.jellyfinProfile.findMany({ select: { id: true, ownerUserId: true, ownUserId: true, jellyfinUserId: true } }) : []
+  const profiles = prisma.jellyfinProfile ? await prisma.jellyfinProfile.findMany({ select: { id: true, accountId: true, ownerUserId: true, ownUserId: true, jellyfinUserId: true, createdAt: true } }) : []
   const ids = new Set([...credentials.map((c) => c.userId), ...profiles.flatMap((p) => [p.ownerUserId, p.ownUserId].filter(Boolean))])
   const people = new Map((await prisma.user.findMany({ where: { id: { in: [...ids] } }, select: { id: true, providerType: true } })).map((u) => [u.id, u]))
   // Who absorbed whom: a merge's credential names its donor.
@@ -194,8 +260,24 @@ async function rehomeLeftSignIns(prisma) {
     c.userId = to
     moved += 1
   }
+  // The same server user as a profile on an older household list here, added
+  // again as a person, has a list that repeats that household. All of it stays
+  // where it is for the undo: whoever they were merged into is not to read it.
+  // Any sign-in that names them says who they were. Where none does, as after
+  // an import that kept no server sign-in for them, a list that shares someone
+  // with an older one repeats it, and so does one with the person on it whose
+  // household the older one is, as in a household of two.
+  const repeats = (id) => {
+    const mine = profiles.filter((p) => p.ownerUserId === id)
+    const was = credentials.filter((c) => c.donorId === id && c.jellyfinUserId)
+    const them = (was.length ? was : mine).map((c) => sideOf(c.jellyfinUserId))
+    const theirs = was.length ? [] : mine.map((p) => resolve(p.ownUserId) || p.ownUserId)
+    const since = Math.min(...mine.map((p) => new Date(p.createdAt)))
+    return profiles.some((q) => q.accountId === mine[0].accountId && (them.includes(sideOf(q.jellyfinUserId)) || theirs.includes(resolve(q.ownerUserId) || q.ownerUserId)) && new Date(q.createdAt) < since)
+  }
+  const repeated = new Set([...new Set(profiles.map((p) => p.ownerUserId))].filter((id) => !people.has(id) && repeats(id)))
   for (const p of profiles) {
-    const owner = people.has(p.ownerUserId) ? null : resolve(p.ownerUserId)
+    const owner = people.has(p.ownerUserId) || repeated.has(p.ownerUserId) ? null : resolve(p.ownerUserId)
     const own = p.ownUserId && !people.has(p.ownUserId) ? resolve(p.ownUserId) : null
     if (owner && profiles.some((q) => q.ownerUserId === owner && q.jellyfinUserId === p.jellyfinUserId)) continue
     if (!owner && !own) continue
@@ -327,7 +409,7 @@ async function mergeUsers(prisma, survivorId, donorId, accountId, { dataDir = pa
   // Filled in by migrateTable/the dismissed/activity passes below as they
   // run, then written to disk once the transaction has actually committed -
   // this IS the recovery data undoMerge() reads back, not just a debug log.
-  const archive = { donorRows: {}, overwrittenSurvivorRows: {}, donorGroupIds: [], movedCredentialIds: [], droppedDonorCredentials: [], movedProfileIds: [], separatedProfileIds: [] }
+  const archive = { donorRows: {}, overwrittenSurvivorRows: {}, donorGroupIds: [], movedCredentialIds: [], droppedDonorCredentials: [], movedProfileIds: [], separatedProfileIds: [], separatedProfilesListed: true }
 
   await runMembershipTransaction(prisma, donorFull.accountId, async (tx) => {
     // What the donor was kept in step with goes along with their sign-in.
@@ -380,16 +462,27 @@ async function mergeUsers(prisma, survivorId, donorId, accountId, { dataDir = pa
     }
 
     // 1c. The household on the donor's AIOStreams/AIOMetadata sign-in
-    // follows that sign-in, and a household profile that was separated into
-    // the donor is now the survivor's.
+    // follows that sign-in. A household profile that was separated into the
+    // donor is now the survivor's, whatever app the donor uses by now.
     const donorHoldsJellyfin = donorFull.providerType === 'jellyfin' || donorCredentials.some((c) => c.providerType === 'jellyfin' && !c.origin)
     if (donorHoldsJellyfin && tx.jellyfinProfile) {
       const taken = new Set((await tx.jellyfinProfile.findMany({ where: { ownerUserId: survivorId }, select: { jellyfinUserId: true } })).map((r) => r.jellyfinUserId))
       const owned = (await tx.jellyfinProfile.findMany({ where: { ownerUserId: donorId }, select: { id: true, jellyfinUserId: true } })).filter((r) => !taken.has(r.jellyfinUserId))
-      const separated = await tx.jellyfinProfile.findMany({ where: { ownUserId: donorId }, select: { id: true } })
       archive.movedProfileIds = owned.map((r) => r.id)
-      archive.separatedProfileIds = separated.map((r) => r.id)
       if (owned.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.movedProfileIds } }, data: { ownerUserId: survivorId } })
+    }
+    if (tx.jellyfinProfile) {
+      // What is still under the donor's id, all of their household without a
+      // server sign-in, goes to the survivor at the next start
+      // (rehomeLeftSignIns): the undo brings it back from there.
+      const left = await tx.jellyfinProfile.findMany({ where: { ownerUserId: donorId }, select: { id: true, ownUserId: true, skip: true } })
+      archive.leftProfileIds = left.map((r) => r.id)
+      archive.leftTrackedIds = left.filter((r) => !r.skip && !r.ownUserId).map((r) => r.id)
+      archive.leftSeparated = left.filter((r) => r.ownUserId).map((r) => ({ id: r.id, ownUserId: r.ownUserId }))
+      const separated = await tx.jellyfinProfile.findMany({ where: { ownUserId: donorId }, select: { id: true } })
+      archive.separatedProfileIds = separated.map((r) => r.id)
+      // Who the survivor was on a server by then (jellyfinProfiles.membersOf).
+      archive.survivorServerUser = (await tx.user.findUnique({ where: { id: survivorId }, select: { jellyfinUserId: true } }))?.jellyfinUserId || null
       if (separated.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.separatedProfileIds } }, data: { ownUserId: survivorId } })
     }
 
@@ -500,10 +593,15 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
   // behind, and put back on the survivor later): a sign-in whose own merge
   // was into the donor is the donor's.
   const giveBack = new Set(archive.movedCredentialIds || [])
-  for (const c of await prisma.userProviderCredential.findMany({ where: { userId: survivorId, origin: null } })) {
-    if (c.id !== credential.id && c.mergeArchivePath && readArchive(dataDir, c.mergeArchivePath)?.survivorId === donorId) giveBack.add(c.id)
+  const mergedIn = await prisma.userProviderCredential.findMany({ where: { userId: survivorId, origin: null } })
+  const older = [] // the records of the merges that go back to the donor
+  for (const c of mergedIn) {
+    const record = c.id !== credential.id && c.mergeArchivePath && readArchive(dataDir, c.mergeArchivePath)
+    if (record && record.survivorId === donorId) giveBack.add(c.id)
+    if (record && giveBack.has(c.id)) older.push({ file: c.mergeArchivePath, record })
   }
 
+  const remade = new Map() // a profile's row the survivor keeps -> the one made new for the donor
   await runMembershipTransaction(prisma, donor.accountId, async (tx) => {
     // 1. Recreate the donor's own User row exactly as it was.
     const { id: _donorId, ...donorFields } = donor
@@ -525,7 +623,6 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
     if (donorHoldsJellyfin && tx.jellyfinProfile) {
       if (archive.movedProfileIds) {
         if (archive.movedProfileIds.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.movedProfileIds }, ownerUserId: survivorId }, data: { ownerUserId: donorId } })
-        if (archive.separatedProfileIds?.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.separatedProfileIds }, ownUserId: survivorId }, data: { ownUserId: donorId } })
       } else {
         const survivorRow = await tx.user.findUnique({ where: { id: survivorId }, select: { providerType: true } })
         const keepsOne = survivorRow?.providerType === 'jellyfin' ||
@@ -535,6 +632,109 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
           await tx.jellyfinProfile.updateMany({ where: { ownUserId: survivorId }, data: { ownUserId: donorId } })
         }
       }
+    }
+    // The profiles separated into the donor are the donor's again.
+    if (tx.jellyfinProfile) {
+      const waits = new Map() // a row the donor has one like already -> whose undo it waits for, under their id
+      // Without a start between the two merges, a household on the donor's
+      // older merge went straight to the survivor: it goes back the same way.
+      for (const { record } of archive.leftProfileIds ? older : []) {
+        if (!record.leftProfileIds?.length) continue
+        // One whose server user the donor has a row for already waits under the id of whoever left it, for the undo of the older merge.
+        const has = new Set((await tx.jellyfinProfile.findMany({ where: { OR: [{ ownerUserId: donorId }, { id: { in: archive.leftProfileIds } }] }, select: { jellyfinUserId: true } })).map((p) => p.jellyfinUserId))
+        const went = (await tx.jellyfinProfile.findMany({ where: { id: { in: record.leftProfileIds }, ownerUserId: survivorId }, select: { id: true, jellyfinUserId: true } })).filter((p) => !archive.leftProfileIds.includes(p.id))
+        for (const p of went) if (has.has(p.jellyfinUserId)) waits.set(p.id, record.donorId)
+        const straight = new Set(went.map((p) => p.id))
+        archive.leftProfileIds = [...archive.leftProfileIds, ...straight]
+        archive.leftTrackedIds = [...archive.leftTrackedIds || [], ...(record.leftTrackedIds || []).filter((id) => straight.has(id))]
+        archive.leftSeparated = [...archive.leftSeparated || [], ...(record.leftSeparated || []).filter((r) => straight.has(r.id))]
+      }
+      if (archive.leftProfileIds?.length) {
+        // What the survivor turned off on their card meanwhile is on again for
+        // the donor. A survivor who signed in to that household since (as the
+        // donor, as someone on the list, or as someone new, whose list has the
+        // donor on it, or by their sign-in alone) keeps a list of their own of
+        // it, as they set it. What this merge handed them says nothing. A row
+        // they separated is theirs, and any merge of its person since lists it:
+        // the donor gets that profile made new, as it was. Any other row that
+        // names someone with a merge on them has the donor's row on that record.
+        const now = await tx.user.findUnique({ where: { id: survivorId }, select: { jellyfinUserId: true, jellyfinServerUrl: true, aioConfigId: true } })
+        const them = now.jellyfinUserId ? sideOf(now.jellyfinUserId) : null
+        const isThem = (x) => sideOf(x.jellyfinUserId) === them
+        const held = them ? await tx.jellyfinProfile.findMany({ where: { accountId, ownerUserId: survivorId } }) : []
+        const handed = held.filter((p) => archive.leftProfileIds.includes(p.id))
+        await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.leftProfileIds.filter((id) => !waits.has(id)) }, accountId }, data: { ownerUserId: donorId } })
+        for (const who of new Set(waits.values())) await tx.jellyfinProfile.updateMany({ where: { id: { in: [...waits.keys()].filter((id) => waits.get(id) === who) } }, data: { ownerUserId: who } })
+        await tx.jellyfinProfile.updateMany({ where: { id: { in: archive.leftTrackedIds || [] }, accountId }, data: { skip: false } })
+        // So is a profile that had a person, taken back by the survivor and then
+        // turned off. One whose person was deleted (they are in Recently
+        // deleted, or here again) stays off.
+        if (archive.leftSeparated?.length) {
+          // One merged into someone since is on that merge's record, and its undo gives them the profile.
+          const people = archive.leftSeparated.map((r) => r.ownUserId)
+          const here = [...(await tx.user.findMany({ where: { id: { in: people } }, select: { id: true } })).map((u) => u.id),
+            ...(await tx.userProviderCredential.findMany({ where: { donorId: { in: people } }, select: { donorId: true } })).map((c) => c.donorId)]
+          const trash = (await tx.trashItem.findMany({ where: { accountId, kind: 'user' }, select: { payload: true } })).map((t) => t.payload)
+          const gone = archive.leftSeparated.filter((r) => !here.includes(r.ownUserId) && !trash.some((t) => t.includes(r.ownUserId)))
+          await tx.jellyfinProfile.updateMany({ where: { id: { in: gone.map((r) => r.id) }, accountId }, data: { skip: false } })
+        }
+        // Each household by itself: the donor's own, and that of whoever was
+        // merged into them before. Someone who is who they were at the merge
+        // did not sign in anywhere since.
+        const whose = new Map(older.flatMap(({ record }) => (record.leftProfileIds || []).map((id) => [id, record.donor])))
+        // A record from before households were listed doesn't say: what is on none can be the donor's own or from that merge.
+        const either = [donor, ...older.filter(({ record }) => !record.leftProfileIds).map(({ record }) => record.donor)]
+        const from = (p) => (whose.has(p.id) ? [whose.get(p.id)] : either)
+        const since = them !== sideOf(archive.survivorServerUser)
+        const theirs = [donor, ...older.map(({ record }) => record.donor)].filter((who) => isThem(who) || handed.some((p) => isThem(p) && from(p).includes(who)) ||
+          (since && held.some((p) => sideOf(p.jellyfinUserId) === sideOf(who.jellyfinUserId))) || (configOf(who) && configOf(who) === configOf(now)))
+        if (theirs.length) {
+          const named = handed.map((p) => p.ownUserId).filter(Boolean)
+          const merged = new Set((await tx.userProviderCredential.findMany({ where: { userId: { in: named }, origin: null }, select: { userId: true } })).map((c) => c.userId))
+          for (const { id, createdAt, updatedAt, ...p } of handed) {
+            if (isThem(p) || !from({ id }).some((who) => theirs.includes(who))) continue
+            if (p.ownUserId && archive.leftSeparated && !archive.leftSeparated.some((r) => r.id === id)) {
+              await tx.jellyfinProfile.update({ where: { id }, data: { ownerUserId: survivorId } })
+              remade.set(id, (await tx.jellyfinProfile.create({ data: { ...p, createdAt, ownerUserId: waits.get(id) || donorId, ownUserId: null, skip: !archive.leftTrackedIds.includes(id) } })).id)
+              // As old as the one they had where they came since: a newer list with them on it would make it a repeat.
+            } else if (!merged.has(p.ownUserId)) await tx.jellyfinProfile.create({ data: { ...p, ...(since ? { createdAt } : {}) } })
+          }
+        }
+      }
+      const listed = donorHoldsJellyfin || archive.separatedProfilesListed
+      const separated = listed
+        ? archive.separatedProfileIds || []
+        : await unlistedSeparated(tx, dataDir, { survivorId, donorId, donor, credential, given })
+      if (separated.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: separated }, ownUserId: survivorId }, data: { ownUserId: donorId } })
+      // Older merges didn't list their household either. A survivor who can't
+      // have had the profile (unlistedSeparated) can't have had a household:
+      // the one they hold is the donor's, unless the donor is on it. Kept from
+      // the donor, it would leave the profile older than the list they get
+      // when they sign in again, and that list would count as a repeat of it.
+      // Where a merge undone before may have left a household there too, only
+      // who is on a list with the profile, and whose list that is: nobody
+      // else is surely of the donor's household. Such a record doesn't say
+      // what the donor read: it all comes back on, as on a list made new.
+      if (!listed && separated.length) {
+        const lists = await tx.jellyfinProfile.findMany({ where: { accountId }, select: { id: true, ownerUserId: true, jellyfinUserId: true } })
+        const held = lists.filter((p) => p.ownerUserId === survivorId)
+        const has = new Set(lists.filter((p) => p.ownerUserId === donorId).map((p) => p.jellyfinUserId))
+        const on = lists.filter((p) => separated.includes(p.id)).map((p) => p.ownerUserId)
+        // Whoever left a list, or has it from a merge, is that server user by the sign-in.
+        const signIns = await tx.userProviderCredential.findMany({ where: { origin: null, OR: [{ donorId: { in: on } }, { userId: { in: on } }] }, select: { jellyfinUserId: true } })
+        const same = leftByAnUndo(dataDir, [survivorId, ...mergedIn.filter((c) => c.id !== credential.id).map((c) => c.donorId)], donorId) &&
+          new Set([...lists.filter((p) => on.includes(p.ownerUserId) && !separated.includes(p.id)), ...await tx.user.findMany({ where: { id: { in: on } }, select: { jellyfinUserId: true } }), ...signIns].map((x) => sideOf(x.jellyfinUserId)))
+        // A survivor who signed in since has a list of their own: only a row for themselves is the donor's.
+        const now = await tx.user.findUnique({ where: { id: survivorId } })
+        const theirOwn = (p) => onceOnServer(now) && sideOf(p.jellyfinUserId) !== sideOf(now.jellyfinUserId)
+        const back = held.some((p) => separated.includes(p.id)) ? [] : held.filter((p) => !theirOwn(p) && !has.has(p.jellyfinUserId) && (!same || same.has(sideOf(p.jellyfinUserId))))
+        if (back.length) await tx.jellyfinProfile.updateMany({ where: { id: { in: back.map((p) => p.id) } }, data: { ownerUserId: donorId, skip: false } })
+      }
+      // Deleting the survivor let the profile go, untracked (forgetPersonHousehold),
+      // and restoring them from the Trash doesn't put it back.
+      // An import while merged makes the row again, with nobody's name on it.
+      const free = separated.length ? await tx.jellyfinProfile.findMany({ where: { id: { in: separated }, accountId, ownUserId: null } }) : []
+      for (const p of free) if (p.skip || new Date(p.createdAt) > new Date(credential.createdAt)) await tx.jellyfinProfile.update({ where: { id: p.id }, data: { ownUserId: donorId, skip: false } })
     }
 
     // 2. Every donor-owned row from the collision-prone tables + dismissed:
@@ -592,6 +792,20 @@ async function undoMerge(prisma, survivorId, accountId, { dataDir = path.join(pr
 
   // Rows put back from a record older than profile keys get theirs now.
   await keyHistory(prisma, { userIds: [survivorId, donorId] }).catch(() => {})
+
+  // The merges that went back to the donor list the rows by id: where the
+  // survivor kept one, the donor's new one stands in its place, or their undo
+  // would take the survivor's.
+  if (remade.size) {
+    const now = (id) => remade.get(id) || id
+    for (const { file, record } of older) {
+      if (!record.leftProfileIds) continue
+      record.leftProfileIds = record.leftProfileIds.map(now)
+      record.leftTrackedIds = record.leftTrackedIds?.map(now)
+      record.leftSeparated = record.leftSeparated?.map((r) => ({ ...r, id: now(r.id) }))
+      try { fs.writeFileSync(path.join(dataDir, 'backup', 'merges', file), JSON.stringify(record, null, 2)) } catch { /* non-fatal - undo already committed */ }
+    }
+  }
 
   // Mark the archive consumed so it can't accidentally be replayed against
   // a second, unrelated merge that happens to reuse this same file later.

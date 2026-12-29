@@ -99,7 +99,7 @@ async function accessOf(prisma, accountId, userId, decrypt, dataDir) {
   }
   // A household user separated into a person of their own: their own sign-in,
   // their owner's password.
-  const own = await prisma.jellyfinProfile.findFirst({ where: { ownUserId: me.id }, select: { ownerUserId: true, jellyfinUserId: true } })
+  const own = await require('./jellyfinProfiles').profileOfPerson(prisma, me)
   const owner = own && await signInOf(prisma, accountId, own.ownerUserId, dataDir)
   if (!owner || !canManage(owner) || !configOf(owner.jellyfinServerUrl)) return null
   return { me, where: accessFor(owner, decrypt), targets: [{ jellyfinUserId: own.jellyfinUserId || me.jellyfinUserId, profile: null }] }
