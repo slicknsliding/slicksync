@@ -34,6 +34,7 @@ import { HistoryImportFlow, type HistoryImportFlowHandle } from '@/components/us
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVPageProvider } from '@/components/tv/TVPageProvider';
 import { TVFocusable } from '@/components/tv/TVFocusable';
+import { setFocus, doesFocusableExist } from '@noriginmedia/norigin-spatial-navigation';
 import { TVLink } from '@/components/tv/TVLink';
 import { LimitsButton } from '@/components/user/LimitsButton';
 import { SignInNuvioTvButton } from '@/components/nuvio/SignInNuvioTvButton';
@@ -218,6 +219,7 @@ const CLASSIC_LABELS: Record<string, string> = {
 
 // TV: the remote starts on Sync (when they have one), not on the Active switch.
 const PERSON_SYNC_KEY = 'person-sync';
+const PERSON_UNDO_MERGE_KEY = 'person-undo-merge';
 function PersonTVPage({ children }: { children: React.ReactNode }) {
   return <TVPageProvider initialFocusKey={PERSON_SYNC_KEY}>{children}</TVPageProvider>;
 }
@@ -257,6 +259,43 @@ export default function UserDetailPage() {
   const [isMerging, setIsMerging] = useState(false);
   const [mergeInfo, setMergeInfo] = useState<MergeInfo | null>(null);
   const [isUndoModalOpen, setIsUndoModalOpen] = useState(false);
+  // TV: when the Undo merge question closes, the remote goes back to its button, or to the
+  // top of the page when the merge (and the button) is gone.
+  const undoWasOpen = useRef(false);
+  useEffect(() => {
+    if (isUndoModalOpen) { undoWasOpen.current = true; return; }
+    if (undoWasOpen.current && isTV) {
+      setTimeout(() => { try { setFocus(doesFocusableExist(PERSON_UNDO_MERGE_KEY) ? PERSON_UNDO_MERGE_KEY : PERSON_SYNC_KEY); } catch {} }, 0);
+    }
+    undoWasOpen.current = false;
+  }, [isUndoModalOpen, isTV]);
+  // TV: once the merge is undone its card leaves the page and takes the remote's stop with
+  // it. The remote moves to the stop that sat nearest, so the arrows keep working.
+  const undoStopY = useRef<number | null>(null);
+  const hasMerge = !!mergeInfo;
+  useEffect(() => {
+    if (!isTV) return;
+    const stops = () => Array.from(document.querySelectorAll<HTMLElement>('[data-tv-stop][data-tv-key]')).filter((el) => el.getClientRects().length > 0 && !el.closest('[inert]'));
+    if (hasMerge) {
+      const id = setInterval(() => {
+        const el = stops().find((x) => x.getAttribute('data-tv-key') === PERSON_UNDO_MERGE_KEY);
+        if (el) undoStopY.current = el.getBoundingClientRect().top + window.scrollY;
+      }, 1000);
+      return () => clearInterval(id);
+    }
+    const y = undoStopY.current;
+    undoStopY.current = null;
+    if (y == null) return;
+    // The page may still be redrawing: tried for a few seconds until a stop is there.
+    let tries = 0;
+    const t = setInterval(() => {
+      const near = stops().map((el) => ({ el, d: Math.abs(el.getBoundingClientRect().top + window.scrollY - y) })).sort((p, q) => p.d - q.d)[0];
+      const key = near?.el.getAttribute('data-tv-key');
+      if (key) { try { setFocus(key); } catch {} }
+      if (key || ++tries >= 20) clearInterval(t);
+    }, 200);
+    return () => clearInterval(t);
+  }, [hasMerge, isTV]);
   const [isUndoing, setIsUndoing] = useState(false);
   const [isMergePickerOpen, setIsMergePickerOpen] = useState(false);
   const [mergePickerUsers, setMergePickerUsers] = useState<User[] | null>(null);
@@ -2458,7 +2497,9 @@ export default function UserDetailPage() {
             {mergeInfo && (
               <PageSection className="mb-6">
                 <Card padding="lg">
-                  <div className="flex items-center justify-between gap-4 flex-wrap">
+                  {/* TV: a card of rows, so Down from the wide card above lands on the
+                      button at its far side and does not skip it. */}
+                  <div data-tv-rows={isTV ? '' : undefined} className="flex items-center justify-between gap-4 flex-wrap">
                     <div className="flex items-center gap-3">
                       <UserAvatar
                         userId={`${params.id}-merged-donor`}
@@ -2482,11 +2523,14 @@ export default function UserDetailPage() {
                       </div>
                     </div>
                     {mergeInfo.undoable ? (
-                      tvFocus(
+                      isTV ? (
+                        <TVFocusable focusKey={PERSON_UNDO_MERGE_KEY} onEnterPress={() => setIsUndoModalOpen(true)}>
+                          <Button variant="secondary" size="sm" onClick={() => setIsUndoModalOpen(true)}>Undo merge</Button>
+                        </TVFocusable>
+                      ) : (
                         <Button variant="secondary" size="sm" onClick={() => setIsUndoModalOpen(true)}>
                           Undo merge
-                        </Button>,
-                        () => setIsUndoModalOpen(true),
+                        </Button>
                       )
                     ) : (
                       <p className="text-xs text-muted max-w-xs text-right">Can't be undone automatically (no archive on file)</p>
