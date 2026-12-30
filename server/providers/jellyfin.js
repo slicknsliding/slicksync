@@ -15,10 +15,18 @@
  */
 
 const { jfRequest, deviceIdFor } = require('./jellyfinAuth')
+const profileKeys = require('../utils/profileKeys')
 
 const TICKS_PER_MS = 10000
 const PLAYED_LIMIT = 1000
 const FAVORITES_LIMIT = 500
+
+// These servers list a show in Continue Watching only while one of its
+// episodes is started. Keep in step's "Next episode in Continue Watching"
+// starts the next episode this far in (watchCopy/adapters.js startNext). An
+// unplayed item no further in than this is that mark: nobody played it, so it
+// is never read as a place they stopped or as something they watched.
+const UP_NEXT_MS = 1000
 
 function ticksToMs(ticks) {
   const n = Number(ticks)
@@ -280,8 +288,27 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
     return out
   }
 
+  // The one way a server user id is written (utils/profileKeys.js).
   function normId(id) {
-    return String(id || '').replace(/-/g, '').toLowerCase()
+    return profileKeys.plainId(id)
+  }
+
+  /**
+   * An item's length (ms). AIOMetadata lists the title's usual runtime, while
+   * the place someone stopped is in the file they played, which can be a longer
+   * cut: 165 minutes into a 235 minute one listed at 179 would read as the end.
+   * Its percentage is of the file, so together with the place it gives the
+   * file's length. Every other server's own runtime is used as it is.
+   */
+  function lengthMs(it) {
+    const listed = ticksToMs(it?.RunTimeTicks)
+    if (serverKind !== 'aiometadata') return listed
+    const percent = Number(it?.UserData?.PlayedPercentage)
+    const position = Number(it?.UserData?.PlaybackPositionTicks)
+    if (!(percent > 0 && percent < 100) || !(position > 0)) return listed
+    const real = ticksToMs((position / percent) * 100)
+    // Within a second is the same length, rounded.
+    return Math.abs(real - listed) > 1000 ? real : listed
   }
 
   function movieIdOf(item) {
@@ -290,19 +317,31 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
 
   // The person's household profiles, read once per provider.
   let profilesPromise = null
+  let profilesFailed = false
   function profileViewers() {
     if (typeof resolveProfiles !== 'function') return Promise.resolve([])
     if (!profilesPromise) {
       profilesPromise = Promise.resolve()
         .then(() => resolveProfiles())
         .then((rows) => (Array.isArray(rows) ? rows : []).map((p) => ({ id: p.id, userId: normId(p.jellyfinUserId), token: p.token, label: p.name })))
-        .catch((e) => { console.warn('[JellyfinProvider] Could not load household profiles:', e?.message); return [] })
+        .catch((e) => { profilesFailed = true; console.warn('[JellyfinProvider] Could not load household profiles:', e?.message); return [] })
     }
     return profilesPromise
   }
+  // A named profile is that profile or nobody: one that is no longer signed
+  // in (or tracked) is never read or written as the main sign-in instead.
+  // It is named by its name, or by its user id here ("id:<user id>",
+  // utils/profileKeys.js), which a rename doesn't change. The sign-in's own
+  // user id is the sign-in itself.
   async function viewerFor(label) {
     if (!label) return self
-    return (await profileViewers()).find((v) => v.label === label) || self
+    const id = profileKeys.userIdOf(label)
+    if (id && id === normId(self.userId)) return self
+    const viewers = await profileViewers()
+    const viewer = (id && viewers.find((v) => v.userId === id)) || viewers.find((v) => v.label === label)
+    if (viewer) return viewer
+    if (profilesFailed) throw new Error('Could not load the household profiles')
+    throw Object.assign(new Error(`${id ? 'That profile' : label} is not signed in on this server`), { code: 'PROFILE_NOT_SIGNED_IN', status: 409 })
   }
 
   /**
@@ -355,12 +394,15 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
     const useServerPosters = sample ? await imagesOpen(serverKey, sample) : false
     const serverPoster = (it) => (useServerPosters ? serverPosterUrl(base, it) : null)
 
+    // What is playing carries no percentage; its saved place does.
+    const savedLength = new Map(resume.map((it) => [normId(it.Id), lengthMs(it)]))
+
     // Candidates are ranked by when they were last touched; a live one is "now".
     const entries = new Map()
     function consider(it, { livePos = null, liveAt = null, paused = false, device = null } = {}) {
       if (!it || (it.Type !== 'Movie' && it.Type !== 'Episode')) return
       const ud = it.UserData || {}
-      const durationMs = ticksToMs(it.RunTimeTicks)
+      const durationMs = (livePos != null && savedLength.get(normId(it.Id))) || lengthMs(it)
       let id, type, name, videoId = null, season = null, episode = null
       if (it.Type === 'Movie') {
         id = movieIdOf(it)
@@ -383,6 +425,8 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
       if (!id) return
 
       let positionMs = livePos != null ? livePos : ticksToMs(ud.PlaybackPositionTicks)
+      // Only put in Continue Watching as the next episode (UP_NEXT_MS).
+      if (livePos == null && ud.Played !== true && positionMs > 0 && positionMs <= UP_NEXT_MS) return
       // Played with no position left is how a server records "finished":
       // it clears the resume point. Reported as at the end, the way the
       // other providers report a finished title.
@@ -407,7 +451,9 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
           flaggedWatched: ud.Played === true ? 1 : 0,
           // Which household profile it was watched on, if not the person's
           // own sign-in - history and watch time carry it, like a Nuvio profile.
-          ...(viewer.label ? { profileLabel: viewer.label } : {}),
+          // The key beside the name is the profile's id here, which a rename
+          // doesn't change (utils/profileKeys.js).
+          ...(viewer.label ? { profileLabel: viewer.label, profileKey: profileKeys.sideOf(viewer.userId) } : {}),
           // Positions here are where playback is, not time spent: a seek
           // jumps them. Metrics caps what such a jump can add by the real
           // time that passed (see metricsProcessor's wall-clock cap).
@@ -436,7 +482,7 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
         name: it.Name || '',
         type: it.Type === 'Series' ? 'series' : 'movie',
         poster: posterFor(id, serverPoster(it)),
-        state: viewer.label ? { profileLabel: viewer.label } : {},
+        state: viewer.label ? { profileLabel: viewer.label, profileKey: profileKeys.sideOf(viewer.userId) } : {},
         _mtime: now,
         _ctime: now,
         removed: false,
@@ -600,22 +646,25 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
      * The server's item for a title SlickSync knows by its own id
      * (tt123 / tt123:1:2). AIOStreams and AIOMetadata build their ids from
      * the title's id, so they are computed and checked; a real Jellyfin is
-     * searched through its movies and shows.
+     * searched through its movies and shows. With `strict`, an AIOStreams or
+     * AIOMetadata that could not answer throws instead of reading as "not there".
      */
-    async findItem(stremioId, type) {
+    async findItem(stremioId, type, { strict = false } = {}) {
       const { base: baseId, season: s, episode: e } = splitStremioId(stremioId)
       const season = s != null && s !== '' ? Number(s) : null
       const episode = e != null && e !== '' ? Number(e) : null
       const wantEpisode = type === 'series' && Number.isInteger(season) && Number.isInteger(episode)
       if (isAio) {
+        let failure = null
         for (const version of [0, 1]) {
           const id = encodePackedId({ kind: wantEpisode ? 'episode' : type === 'series' ? 'series' : 'movie', base: baseId, season: wantEpisode ? season : null, episode: wantEpisode ? episode : null, version })
           if (!id) break
           try {
             const item = await call(`/Items/${id}?userId=${userId}`)
             if (item?.Id) return normId(item.Id)
-          } catch { /* try the next layout */ }
+          } catch (e) { if (e.status !== 400 && e.status !== 404) failure = e /* try the next layout */ }
         }
+        if (strict && failure) throw failure
         return null
       }
       const kind = type === 'series' ? 'Series' : 'Movie'
@@ -712,7 +761,7 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
           played: ud.Played === true,
           playedAt: dateMs(ud.LastPlayedDate) || null,
           positionMs: ticksToMs(ud.PlaybackPositionTicks),
-          durationMs: ticksToMs(it.RunTimeTicks),
+          durationMs: lengthMs(it),
           name: it.Name || null,
         }
         if (it.Type === 'Movie') {
@@ -789,12 +838,22 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
       return true
     },
 
-    /** A show's episodes by the show's item id: [{ itemId, season, episode }]. */
+    /**
+     * A show's episodes by the show's item id: [{ itemId, season, episode, aired, missing }].
+     * `aired`: when it came out as the server has it (ms), or null. `missing`:
+     * a real Jellyfin lists it but has no file for it.
+     */
     async episodesOf(seriesItemId) {
       const data = await call(`/Shows/${seriesItemId}/Episodes?${new URLSearchParams({ userId })}`)
       return (Array.isArray(data?.Items) ? data.Items : [])
         .filter((it) => Number.isInteger(it.ParentIndexNumber) && Number.isInteger(it.IndexNumber))
-        .map((it) => ({ itemId: normId(it.Id), season: it.ParentIndexNumber, episode: it.IndexNumber }))
+        .map((it) => ({
+          itemId: normId(it.Id),
+          season: it.ParentIndexNumber,
+          episode: it.IndexNumber,
+          aired: dateMs(it.PremiereDate) || null,
+          missing: serverKind === 'jellyfin' && it.LocationType === 'Virtual',
+        }))
     },
 
     /** Mark played on the date it was really watched (Jellyfin keeps it as the last-played date). */
@@ -895,4 +954,4 @@ function createJellyfinProvider({ serverUrl, token, userId, serverKind = 'jellyf
   }
 }
 
-module.exports = { createJellyfinProvider, stremioIdFromProviderIds, decodePackedId, encodePackedId, ticksToMs, splitStremioId, takesRemoteControl, aiomAtLeast }
+module.exports = { createJellyfinProvider, stremioIdFromProviderIds, decodePackedId, encodePackedId, ticksToMs, splitStremioId, takesRemoteControl, aiomAtLeast, UP_NEXT_MS }

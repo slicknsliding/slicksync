@@ -28,7 +28,7 @@ import { useCoarsePointer } from '@/lib/hooks/useCoarsePointer';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { usePageDesign } from '@/lib/arrange';
 import { V2DetailHead } from '@/components/v2/V2Detail';
-import { TVFocusable } from '@/components/tv/TVFocusable';
+import { Tv } from '@/components/tv/Tv';
 import {
   api, type WatchCopySide, type WatchCopyPerson, type WatchCopyPreview, type WatchCopyItem, type WatchCopyOutcome, type WatchCopyRun, type WatchCopyHas,
 } from '@/lib/api';
@@ -73,12 +73,6 @@ const SINCE = [
   { days: 90, label: 'the last 3 months' },
   { days: 365, label: 'the last year' },
 ];
-
-// On TV the wrapped control becomes D-pad reachable (OK = the same handler as
-// its click); everywhere else it renders exactly as it did.
-function Tv({ on, onEnter, focusKey, children }: { on: boolean; onEnter: () => void; focusKey?: string; children: React.ReactNode }) {
-  return on ? <TVFocusable onEnterPress={onEnter} focusKey={focusKey}>{children}</TVFocusable> : <>{children}</>;
-}
 
 function Logo({ kind, size = 40 }: { kind: string; size?: number }) {
   const look = PROVIDER_LOOK[kind] || PROVIDER_LOOK.jellyfin;

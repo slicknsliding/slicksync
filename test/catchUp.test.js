@@ -291,3 +291,35 @@ test('Undo that fails on the server keeps the record so it can be retried', asyn
   assert.equal(second.state, 'undone')
   assert.deepEqual(calls, [['e3', false]], 'only the failed one is retried')
 })
+
+// A date with no time is a day: out when it starts where the account is.
+async function catchUpTo(timeZone, now, { playedUpTo = false } = {}) {
+  catchUp.forgetForTests()
+  const w = world()
+  // The account's time zone is remembered for a minute, so an account per zone.
+  const accountId = `acc-${timeZone}`
+  w.prisma.appAccount = { findFirst: async () => ({ sync: { accountTimezone: timeZone } }) }
+  const p = fakeProvider({ playedUpTo })
+  const job = await catchUp.start(w.prisma, () => 'tok', accountId, 'mia', { showId: 'tt1', season: 1, episode: 4 }, { fetchMeta: meta, createProvider: p.createProvider, now: Date.parse(now), wait: true })
+  return { job, marked: w.episodes.map((e) => e.videoId), calls: p.calls }
+}
+
+test('an episode with only a date is left alone until that day starts where the account is', async () => {
+  // S1E4 is dated October 12. 8 PM on October 11 in New York is already October 12 in UTC.
+  const before = await catchUpTo('America/New_York', '2026-10-12T00:00:30Z')
+  assert.deepEqual(before.marked, ['tt1:1:1', 'tt1:1:2', 'tt1:1:3'])
+  assert.deepEqual(before.calls.setPlayed.sort(), ['e2', 'e3'], 'not on their server either')
+  const after = await catchUpTo('America/New_York', '2026-10-12T04:00:30Z')
+  assert.equal(after.job.total, 4)
+  assert.deepEqual(after.calls.setPlayed.sort(), ['e2', 'e3', 'e4'])
+  // East of UTC the day starts sooner.
+  const sydney = await catchUpTo('Australia/Sydney', '2026-10-11T13:00:30Z')
+  assert.equal(sydney.job.total, 4)
+})
+
+test('the one call for the lot names the newest episode that is out, not a later one that was picked', async () => {
+  const early = await catchUpTo('America/New_York', '2026-10-12T00:00:30Z', { playedUpTo: true })
+  assert.deepEqual(early.calls.playedUpTo, ['e3'])
+  const out = await catchUpTo('America/New_York', '2026-10-12T04:00:30Z', { playedUpTo: true })
+  assert.deepEqual(out.calls.playedUpTo, ['e4'])
+})

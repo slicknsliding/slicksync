@@ -703,10 +703,13 @@ function createNuvioProvider({ refreshToken: initialRefreshToken, userId, profil
     // comment above) - this was previously only ever used internally for
     // the library merge fan-out. Exposed as its own method now that an
     // admin-facing profile picker needs the raw list.
+    // A new account has no profile record until one is saved, so the backend
+    // lists none; Nuvio's own apps show "Profile 1" then, and so does this.
     async getProfiles() {
       const accessToken = await ensureAuth()
       const rows = await supabaseRpc('sync_pull_profiles', {}, accessToken, await getServerConfig())
-      return Array.isArray(rows) ? rows : []
+      if (!Array.isArray(rows)) return []
+      return rows.length ? rows : [{ profile_index: 1, name: 'Profile 1' }]
     },
 
     // Each profile's picture: the avatar it picked from Nuvio's catalogue (a

@@ -1207,7 +1207,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       const id = String(req.params.id)
       const person = await prisma.user.findFirst({ where: { id, accountId: getAccountId(req) }, select: { id: true } })
       if (!person) return res.status(404).json({ message: 'User not found' })
-      res.json(await require('../utils/watchCopy/keepInStep').save(prisma, watchCopyDeps(req), getAccountId(req), id, { enabled: req.body?.enabled, members: req.body?.members }))
+      res.json(await require('../utils/watchCopy/keepInStep').save(prisma, watchCopyDeps(req), getAccountId(req), id, { enabled: req.body?.enabled, members: req.body?.members, nextUp: req.body?.nextUp }))
     } catch (error) {
       watchCopyError(res, error, 'Could not change Keep in step')
     }

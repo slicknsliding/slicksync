@@ -13,9 +13,12 @@
 // A real Jellyfin server has no such thing: its users are separate accounts
 // with their own passwords, each added as their own person.
 
+const fs = require('fs')
+const path = require('path')
 const jfAuth = require('../providers/jellyfinAuth')
-const { migrateTable, runMembershipTransaction } = require('./userMerge')
+const { migrateTable, runLongTransaction, runMembershipTransaction } = require('./userMerge')
 const { moveProfileHistory } = require('./nuvioProfiles')
+const profileKeys = require('./profileKeys')
 
 const HOUSEHOLD_KINDS = new Set(['aiostreams', 'aiometadata'])
 
@@ -154,9 +157,245 @@ function echoRows(rows, memberRows) {
   }).map((r) => ({ row: r, trueOwnerId: since.get(r.ownerUserId).ownerUserId }))
 }
 
+/** Whether a profile is that server user, however the two ids are written; someone without one on file may be. */
+const isServerUser = (profile, jellyfinUserId) => !jellyfinUserId || profileKeys.plainId(jellyfinUserId) === profileKeys.plainId(profile.jellyfinUserId)
+
+// What each merge's record says about household profiles. It never changes,
+// and it holds a whole history, so it is read once.
+const mergeRecords = new Map()
+function mergeRecord(file) {
+  if (file && !mergeRecords.has(file)) {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data', 'backup', 'merges', file), 'utf8'))
+      mergeRecords.set(file, { listed: 'survivorServerUser' in r, survivorId: r.survivorId, separated: r.separatedProfileIds, left: r.leftProfileIds, signIns: r.movedCredentialIds, survivorWas: r.survivorServerUser })
+    } catch { return null }
+  }
+  return mergeRecords.get(file) || null
+}
+
+/**
+ * Of these separated profiles, the ones that make their person part of the
+ * household they are from. That is every one of them, except those a merge
+ * brought to someone who is another server user: their sign-in and their
+ * household are their own, and the household's own person is no part of that
+ * one for being listed there. `ownOnly` asks which of them their person is
+ * by a sign-in instead: one of their own household counts, and none a merge
+ * with a record brought alone does, whoever they are, as an undo takes it
+ * away again; one an older merge brought alone is theirs only as that server
+ * user by their own sign-in.
+ */
+async function membersOf(prisma, all, ownOnly) {
+  const profiles = await withoutLeftLists(prisma, all)
+  const separated = ownOnly ? profiles : await withoutTheirOwn(prisma, profiles)
+  if (!separated.length) return separated
+  const held = await prisma.jellyfinProfile.findMany({ where: { ownUserId: { in: separated.map((p) => p.ownerUserId) }, ownerUserId: { in: separated.map((p) => p.ownUserId) } } })
+  const ids = [...new Set([...separated, ...held].map((p) => p.ownUserId))]
+  const people = new Map((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, jellyfinUserId: true, jellyfinServerUrl: true, aioConfigId: true } })).map((u) => [u.id, u]))
+  const mergedIn = await prisma.userProviderCredential?.findMany({ where: { userId: { in: ids }, origin: null } }) || []
+  const apart = []
+  for (const p of [...separated, ...held]) if (await onlyHeld(prisma, p, people.get(p.ownUserId), mergedIn.filter((c) => c.userId === p.ownUserId), ownOnly)) apart.push(p)
+  // Someone whose household waits for the undo, merged into them, has that one: a list of that household made after it doesn't make them part of it.
+  // It is of that household where the merge brought the profile on it, or where anyone on it, or whoever has it, is on the one that waits. Someone
+  // who was on it as this server user before the merge is still part of it.
+  const donors = ownOnly ? [] : mergedIn.map((c) => c.donorId).filter(Boolean)
+  const back = donors.length ? (await prisma.user.findMany({ where: { id: { in: donors } }, select: { id: true } })).map((u) => u.id) : []
+  const waiting = donors.length ? await prisma.jellyfinProfile.findMany({ where: { ownerUserId: { in: donors.filter((id) => !back.includes(id)) } }, select: { ownerUserId: true, jellyfinUserId: true, createdAt: true } }) : []
+  const owners = waiting.length ? separated.map((p) => p.ownerUserId) : []
+  const on = owners.length ? [...await prisma.jellyfinProfile.findMany({ where: { ownerUserId: { in: owners } }, select: { ownerUserId: true, jellyfinUserId: true } }),
+    ...(await prisma.user.findMany({ where: { id: { in: owners } }, select: { id: true, jellyfinUserId: true } })).map((u) => ({ ...u, ownerUserId: u.id }))].filter((x) => x.jellyfinUserId) : []
+  const byOwner = (rows) => { const m = new Map(); for (const r of rows) m.set(r.ownerUserId, m.get(r.ownerUserId) || []).get(r.ownerUserId).push(r); return m }
+  const left = byOwner(waiting)
+  const theirs = byOwner(on)
+  const holds = (p) => left.size > 0 && mergedIn.some((c) => {
+    const older = c.userId === p.ownUserId && c.donorId !== p.ownerUserId ? (left.get(c.donorId) || []).filter((q) => new Date(q.createdAt) < new Date(p.createdAt)) : []
+    if (!older.length) return false
+    const record = mergeRecord(c.mergeArchivePath)
+    if (record?.separated?.includes(p.id)) return true
+    if (record?.survivorWas && isServerUser({ jellyfinUserId: record.survivorWas }, people.get(p.ownUserId)?.jellyfinUserId)) return false
+    return (theirs.get(p.ownerUserId) || []).some((x) => older.some((q) => isServerUser(q, x.jellyfinUserId)))
+  })
+  return separated.filter((p) => !apart.includes(p) && !holds(p) && (ownOnly || !apart.some((h) => h.ownUserId === p.ownerUserId && h.ownerUserId === p.ownUserId && new Date(h.createdAt) < new Date(p.createdAt))))
+}
+
+/**
+ * These profiles without the ones on a household list that waits for an undo
+ * (userMerge.rehomeLeftSignIns) and lists someone whose own household was
+ * there first: nobody has that list, so it makes them part of nothing. A
+ * household that doesn't have whoever left the list on it is another one, and
+ * they stay part of the one they are listed in. Any sign-in that names them
+ * says who they were; where none does, anyone on the list they left may be,
+ * and a list with nobody but the main user on it is that household's of two.
+ */
+async function withoutLeftLists(prisma, profiles) {
+  if (!profiles.length) return profiles
+  const owners = [...new Set(profiles.map((p) => p.ownerUserId))]
+  const here = new Set((await prisma.user.findMany({ where: { id: { in: owners } }, select: { id: true } })).map((u) => u.id))
+  const left = profiles.filter((p) => !here.has(p.ownerUserId))
+  if (!left.length) return profiles
+  const own = await prisma.jellyfinProfile.findMany({ where: { ownerUserId: { in: left.map((p) => p.ownUserId) } }, select: { ownerUserId: true, jellyfinUserId: true, createdAt: true } })
+  const gone = left.map((p) => p.ownerUserId)
+  const were = (await prisma.userProviderCredential?.findMany({ where: { donorId: { in: gone } }, select: { donorId: true, jellyfinUserId: true } }) || []).filter((c) => c.jellyfinUserId)
+  const unnamed = gone.filter((id) => !were.some((c) => c.donorId === id))
+  const lists = unnamed.length ? await prisma.jellyfinProfile.findMany({ where: { ownerUserId: { in: unnamed } }, select: { ownerUserId: true, jellyfinUserId: true } }) : []
+  const has = (q, id) => [...were.filter((c) => c.donorId === id), ...lists.filter((l) => l.ownerUserId === id)].some((c) => isServerUser(q, c.jellyfinUserId))
+  const alone = left.filter((p) => lists.filter((l) => l.ownerUserId === p.ownerUserId).length === 1)
+  const mains = (alone.length ? await prisma.user.findMany({ where: { id: { in: alone.map((p) => p.ownUserId) } }, select: { id: true, jellyfinUserId: true, jellyfinServerUrl: true, aioConfigId: true } }) : []).filter(isMainUser)
+  const ofTwo = alone.filter((p) => mains.some((u) => u.id === p.ownUserId && isServerUser(p, u.jellyfinUserId)))
+  return profiles.filter((p) => here.has(p.ownerUserId) || !own.some((q) => q.ownerUserId === p.ownUserId && (has(q, p.ownerUserId) || ofTwo.includes(p)) && new Date(q.createdAt) < new Date(p.createdAt)))
+}
+
+/**
+ * These profiles without the ones that are part of their person's own
+ * household: a merge brought the profile to the person the household is with,
+ * and they are not that server user. Someone who holds the household their
+ * own profile is from any other way had its main person merged into them, and
+ * is part of it like anyone separated from it.
+ */
+async function withoutTheirOwn(prisma, profiles) {
+  const theirs = profiles.filter((p) => p.ownUserId === p.ownerUserId)
+  if (!theirs.length) return profiles
+  const ids = [...new Set(theirs.map((p) => p.ownUserId))]
+  const people = new Map((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, jellyfinUserId: true } })).map((u) => [u.id, u.jellyfinUserId]))
+  const mergedIn = await prisma.userProviderCredential?.findMany({ where: { userId: { in: ids }, origin: null } }) || []
+  const own = theirs.filter((p) => {
+    const id = people.get(p.ownUserId)
+    const merged = mergedIn.filter((c) => c.userId === p.ownUserId)
+    // Without a server user of their own on file, a merge that brought the sign-in along makes them that server user.
+    return id ? !isServerUser(p, id) && broughtBy(p, mergesOf(merged)) : broughtAlone(p, merged)
+  })
+  return profiles.filter((p) => !own.includes(p))
+}
+
+/** Each merged-in sign-in with its merge's record. An older record lists only the profiles that came with a server sign-in, so it counts as none; what it does list is in `any`, and the sign-ins it lists did come along. */
+const mergesOf = (mergedIn) => mergedIn.map((c) => { const r = mergeRecord(c.mergeArchivePath); return { c, record: r?.listed ? r : null, any: r, signIns: r?.signIns || [] } })
+/**
+ * The merge that brought this profile to its person, if one did: its record
+ * says which profiles it brought. Where two list it, the profile left them in
+ * between: it is the one with the server sign-in, else the newer one. An
+ * older record lists a profile too when a server sign-in came along; without
+ * any list, it is the profile that whoever was merged in was, and of two such
+ * merges the one that brought their own sign-in back. Where a record lists
+ * the profile and an older merge could have brought it too, it was the older
+ * one when that merge brought the server sign-in itself, or when its sign-in
+ * came along in the listed merge: whoever was merged then had the profile
+ * from the older one. `byList` asks for the merge whose record lists the
+ * profile instead, whichever brought it, and of two for the one that brought
+ * it without a server sign-in since the profile's row was last made. The
+ * answer is the same whichever sign-in is read first.
+ */
+function broughtBy(p, merges, byList) {
+  const was = ({ c }) => c.jellyfinUserId && isServerUser(p, c.jellyfinUserId)
+  const lists = (r) => r?.survivorId === p.ownUserId && r.separated?.includes(p.id)
+  const listing = merges.filter((m) => lists(m.record)).sort((x, y) => new Date(y.c.createdAt) - new Date(x.c.createdAt))
+  const listed = listing.find((m) => m.c.providerType === 'jellyfin') || listing[0] || merges.find((m) => lists(m.any))
+  // One from before the row was made again (an import) says nothing about who has it since.
+  if (byList && listed) return listing.find((m) => m.c.providerType !== 'jellyfin' && new Date(m.c.createdAt) > new Date(p.createdAt)) || listed
+  const older = merges.filter((m) => !m.record && was(m) && (!listed || m.c.providerType === 'jellyfin' || listed.signIns.includes(m.c.id)))
+  // Of two older ones, the one that is their own sign-in back with them, as after an import that put them back.
+  return older.find((m) => m.c.donorId === p.ownUserId) || older[0] || listed
+}
+
+/**
+ * The merge that brought this profile to its person without a server sign-in
+ * for it, if one did. A merge that brought a server sign-in along makes them
+ * the server user whoever was merged in was, so that one brought nothing
+ * alone. Merged on from someone who had the profile with a merge themselves,
+ * it is the first of those merges that says: a server sign-in the one in
+ * between has is their own. `byList` starts from the merge whose record
+ * lists the profile.
+ */
+function broughtAlone(p, mergedIn, byList) {
+  const merges = mergesOf(mergedIn)
+  const merge = broughtBy(p, merges, byList)
+  if (!merge) return null
+  const chain = [merge]
+  // Never more steps than there are merges: records that point round in a circle end too.
+  for (let i = 1; i < merges.length; i++) {
+    const earlier = merges.find((m) => m.record?.survivorId === chain.at(-1).c.donorId && m.record.separated.includes(p.id))
+    if (!earlier) break
+    chain.push(earlier)
+  }
+  // Back with someone it was merged away from, as an import can put a person back: it is theirs.
+  if (chain.some((m) => m.c.donorId === p.ownUserId)) return null
+  const first = chain.at(-1)
+  // The merge's own list says what came along. An older merge's list can miss one: a server sign-in that may be this profile's came too.
+  const came = (c) => c === first.c || first.signIns.includes(c.id) || (!first.record && isServerUser(p, c.jellyfinUserId))
+  return mergedIn.some((c) => c.providerType === 'jellyfin' && came(c)) ? null : merge
+}
+
+/**
+ * Whether a merge brought this profile to someone who is another server user.
+ * Someone who signed in since the merge keeps a household of their own as the
+ * main user of a configuration; as one of its other users, or as anyone that
+ * household lists, they are part of the household like anyone separated from
+ * it. Where the sign-in doesn't say, it is whether they had one before.
+ */
+async function onlyHeld(prisma, p, person, mergedIn, ownOnly) {
+  const id = person?.jellyfinUserId
+  const merge = broughtAlone(p, mergedIn)
+  if (!merge) return false
+  // The record that lists the profile, also where an older merge brought it first: who they were at the merge is in it.
+  const listed = broughtBy(p, mergesOf(mergedIn), true).record
+  // Where none does, someone who is that server user by their own sign-in has the profile by that.
+  if (ownOnly) return !!listed || !id || !isServerUser(p, id)
+  const signIns = mergedIn.filter((c) => c.providerType === 'jellyfin')
+  // `id` is their own sign-in, or the one they had before another app. A
+  // household can also be from a server sign-in merged in, so that counts too.
+  if (isServerUser(p, id) && signIns.every((c) => isServerUser(p, c.jellyfinUserId))) return false
+  const was = listed?.survivorWas
+  // Nobody signed in since: the sign-in they have was there first.
+  if (isServerUser({ jellyfinUserId: was }, id)) return true
+  return (isMainUser(person) ?? !(merge.record && !was)) && !await lists(prisma, p.ownerUserId, id)
+}
+
+/**
+ * Whether someone is the main user of the configuration they signed in to:
+ * their id there is the configuration's own. Null when the sign-in doesn't
+ * say which configuration it is (an alias, or Quick Connect).
+ */
+function isMainUser({ jellyfinUserId, jellyfinServerUrl, aioConfigId }) {
+  const config = profileKeys.plainId(require('./aiometadataHousehold').configOf(jellyfinServerUrl)?.uuid || require('./aiostreamsConfig').configAccountFrom(jellyfinServerUrl, aioConfigId))
+  return /^[0-9a-f]{32}$/.test(config) ? profileKeys.plainId(jellyfinUserId) === config : null
+}
+
+/** Whether that server user is one of this person's household, or this person. */
+async function lists(prisma, ownerId, jellyfinUserId) {
+  const users = [...await prisma.jellyfinProfile.findMany({ where: { ownerUserId: ownerId }, select: { jellyfinUserId: true } }), ...await prisma.user.findMany({ where: { id: ownerId }, select: { jellyfinUserId: true } })]
+  return users.some((u) => isServerUser(u, jellyfinUserId))
+}
+
+/** The household profile this person is, by a sign-in of theirs: not one a merge brought alone. */
+async function profileOfPerson(prisma, person) {
+  const where = { ownUserId: person.id }
+  const first = await prisma.jellyfinProfile.findFirst({ where })
+  const merged = await prisma.userProviderCredential?.findFirst({ where: { userId: person.id, origin: null } })
+  if (!first || (!merged && isServerUser(first, person.jellyfinUserId))) return first
+  return (await membersOf(prisma, await prisma.jellyfinProfile.findMany({ where }), true))[0] || null
+}
+
+/**
+ * Of these profiles, the ids of those a merge with a record brought alone to
+ * someone who isn't that server user. An export leaves their person out, as
+ * it has no record of the merge that an undo or Merge back could go by, and
+ * the household's fresh sign-in isn't theirs. A record that lists the profile
+ * is enough where an older merge brought it first, or brought that server
+ * user's sign-in: the profile is still someone else's.
+ */
+async function broughtByMerge(prisma, profiles) {
+  const ids = [...new Set(profiles.map((p) => p.ownUserId).filter(Boolean))]
+  if (!ids.length) return new Set()
+  const people = new Map((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, jellyfinUserId: true } })).map((u) => [u.id, u]))
+  const mergedIn = await prisma.userProviderCredential?.findMany({ where: { userId: { in: ids }, origin: null } }) || []
+  return new Set(profiles.filter((p) => {
+    const id = people.get(p.ownUserId)?.jellyfinUserId
+    const theirs = mergedIn.filter((c) => c.userId === p.ownUserId)
+    return !(id && isServerUser(p, id)) && broughtBy(p, mergesOf(theirs), true)?.record && (broughtAlone(p, theirs) || broughtAlone(p, theirs, true))
+  }).map((p) => p.id))
+}
+
 async function memberRowsOf(prisma, ownerIds) {
   if (!ownerIds.length) return []
-  return prisma.jellyfinProfile.findMany({ where: { ownUserId: { in: ownerIds } }, select: { ownUserId: true, ownerUserId: true, createdAt: true } })
+  return membersOf(prisma, await prisma.jellyfinProfile.findMany({ where: { ownUserId: { in: ownerIds } }, select: { id: true, ownUserId: true, ownerUserId: true, jellyfinUserId: true, createdAt: true } }))
 }
 
 /** The rows that really belong to these owners' households. */
@@ -168,7 +407,7 @@ async function withoutEchoes(prisma, rows) {
 
 /** True when this person is a separated profile of someone else's household. */
 async function isSeparatedMember(prisma, userId) {
-  const mine = await prisma.jellyfinProfile.findMany({ where: { ownUserId: userId } })
+  const mine = await membersOf(prisma, await prisma.jellyfinProfile.findMany({ where: { ownUserId: userId } }))
   if (!mine.length) return false
   return (await withoutEchoes(prisma, mine)).length > 0
 }
@@ -180,16 +419,42 @@ async function isSeparatedMember(prisma, userId) {
  * many went.
  */
 async function repairEchoedHouseholds(prisma, accountId) {
-  const members = await prisma.jellyfinProfile.findMany({ where: { accountId, ownUserId: { not: null } } })
+  const members = await membersOf(prisma, await prisma.jellyfinProfile.findMany({ where: { accountId, ownUserId: { not: null } } }))
   if (!members.length) return 0
   const echoes = echoRows(await prisma.jellyfinProfile.findMany({ where: { accountId, ownerUserId: { in: [...new Set(members.map((m) => m.ownUserId))] } } }), members)
   if (!echoes.length) return 0
   const trueRows = await prisma.jellyfinProfile.findMany({ where: { accountId, ownerUserId: { in: [...new Set(echoes.map((e) => e.trueOwnerId))] } }, select: { ownerUserId: true, jellyfinUserId: true } })
   const have = new Set(trueRows.map((t) => `${t.ownerUserId}:${t.jellyfinUserId}`))
-  const redundant = echoes.filter((e) => e.row.ownUserId === e.trueOwnerId || have.has(`${e.trueOwnerId}:${e.row.jellyfinUserId}`)).map((e) => e.row.id)
+  const repeats = (e) => have.has(`${e.trueOwnerId}:${e.row.jellyfinUserId}`)
+  // What a merge handed on is a household by itself: a list its holder got by signing in says nothing about it.
+  const mergedIn = await prisma.userProviderCredential?.findMany({ where: { userId: { in: echoes.map((e) => e.row.ownerUserId) }, origin: null } }) || []
+  const list = ({ row }) => [row.ownerUserId, ...mergedIn.filter((c) => mergeRecord(c.mergeArchivePath)?.left?.includes(row.id)).map((c) => c.id)].join()
+  const again = new Set(echoes.filter(repeats).map(list))
+  // A profile a merge brought alone names whoever it was merged into, and isn't them. On a list that repeats nobody of theirs it waits for the undo.
+  const brought = await broughtByMerge(prisma, echoes.map((e) => e.row))
+  const redundant = echoes.filter((e) => repeats(e) || (e.row.ownUserId === e.trueOwnerId && (!brought.has(e.row.id) || again.has(list(e))))).map((e) => e.row.id)
   if (!redundant.length) return 0
   const { count } = await prisma.jellyfinProfile.deleteMany({ where: { id: { in: redundant } } })
   return count
+}
+
+// Where someone kept in a merge signed in since, on that merge's record: the
+// undo leaves them the household they set up there, wherever they are by then.
+async function noteSignIn(prisma, owner) {
+  if (!owner.jellyfinUserId) return
+  const mergedIn = await prisma.userProviderCredential?.findMany({ where: { userId: owner.id, origin: null, NOT: { mergeArchivePath: null } }, select: { mergeArchivePath: true } }) || []
+  for (const { mergeArchivePath } of mergedIn) {
+    const file = path.join(process.cwd(), 'data', 'backup', 'merges', mergeArchivePath)
+    try {
+      const record = JSON.parse(fs.readFileSync(file, 'utf8'))
+      const same = (s) => profileKeys.plainId(s.jellyfinUserId) === profileKeys.plainId(owner.jellyfinUserId)
+      if (record.survivorId !== owner.id || (record.survivorSignIns || []).some(same) || same({ jellyfinUserId: record.survivorServerUser })) continue
+      record.survivorSignIns = [...record.survivorSignIns || [], { jellyfinUserId: owner.jellyfinUserId, jellyfinServerUrl: owner.jellyfinServerUrl, aioConfigId: owner.aioConfigId }]
+      // Never half a record: the undo needs all of it.
+      fs.writeFileSync(`${file}.tmp`, JSON.stringify(record, null, 2))
+      fs.renameSync(`${file}.tmp`, file)
+    } catch { /* the undo goes by where they are then */ }
+  }
 }
 
 /**
@@ -199,6 +464,8 @@ async function repairEchoedHouseholds(prisma, accountId) {
  */
 async function saveHousehold(prisma, encrypt, owner, household) {
   const accountId = owner.accountId || 'default'
+  await noteSignIn(prisma, owner)
+  await takeNames(prisma, accountId, owner, household)
   for (const p of household) {
     const token = p.token ? encrypt(p.token, { appAccountId: accountId }) : null
     const existing = await prisma.jellyfinProfile.findUnique({
@@ -207,11 +474,13 @@ async function saveHousehold(prisma, encrypt, owner, household) {
     if (existing) {
       await prisma.jellyfinProfile.update({
         where: { id: existing.id },
-        data: { name: p.name, loginName: p.loginName || existing.loginName, needsPin: p.token ? false : p.needsPin, ...(token ? { token } : {}) },
+        data: { loginName: p.loginName || existing.loginName, needsPin: p.token ? false : p.needsPin, ...(token ? { token } : {}) },
       })
-      // A separated profile's person reads with its own sign-in; keep it fresh too.
+      // A separated profile's person reads with its own sign-in; keep it fresh
+      // too. Someone signed in as another server user keeps theirs.
       if (existing.ownUserId && token) {
-        await prisma.user.updateMany({ where: { id: existing.ownUserId, providerType: 'jellyfin' }, data: { jellyfinToken: token, providerConnectionError: null, providerConnectionErrorAt: null } })
+        const person = await prisma.user.findUnique({ where: { id: existing.ownUserId }, select: { jellyfinUserId: true } })
+        if (isServerUser(existing, person?.jellyfinUserId) && !(await broughtByMerge(prisma, [existing])).size) await prisma.user.updateMany({ where: { id: existing.ownUserId, providerType: 'jellyfin' }, data: { jellyfinToken: token, providerConnectionError: null, providerConnectionErrorAt: null } })
       }
     } else {
       // Someone already here as their own person (added on their own before)
@@ -225,6 +494,30 @@ async function saveHousehold(prisma, encrypt, owner, household) {
       })
     }
   }
+}
+
+// The names the server has now, for the profiles already kept. Keep in step's
+// places go by a profile's name, so two profiles of one person never share
+// one: a rename onto a name another profile still holds here (one this save
+// doesn't list, or a user gone from the server) waits until that name is
+// free. The names and the places that go by them change together (two that
+// traded names each keep their own place), or not at all.
+async function takeNames(prisma, accountId, owner, household) {
+  const rows = await prisma.jellyfinProfile.findMany({ where: { ownerUserId: owner.id }, select: { id: true, jellyfinUserId: true, name: true } })
+  const names = new Map(household.map((p) => [p.jellyfinUserId, p.name]))
+  const after = (r) => names.get(r.jellyfinUserId) || r.name
+  for (let held; (held = rows.find((r) => after(r) !== r.name && rows.some((o) => o !== r && after(o) === after(r))));) names.set(held.jellyfinUserId, held.name)
+  const renamed = rows.filter((r) => after(r) !== r.name).map((r) => ({ id: r.id, from: r.name, to: after(r) }))
+  if (!renamed.length) return
+  try {
+    await runLongTransaction(prisma, async (tx) => {
+      for (const r of renamed) await tx.jellyfinProfile.update({ where: { id: r.id }, data: { name: r.to } })
+      await require('./watchCopy/keepInStep').renameProfiles(tx, accountId, owner.id, new Map(renamed.map((r) => [r.from, r.to])))
+    })
+  } catch (e) {
+    console.warn('[JellyfinProfiles] Profile names kept as they were:', e?.message)
+  }
+  require('./watchCopy/inStep').forget(accountId)
 }
 
 /**
@@ -401,6 +694,22 @@ async function signInProfile(prisma, encrypt, { profile, owner, password, pin })
 }
 
 /**
+ * Someone signed in on their own with a household user's account: on each of
+ * `ownerIds` that lists that user, the profile is this person from now on.
+ */
+async function claimForPerson(prisma, person, ownerIds, jellyfinUserId) {
+  const where = { ownerUserId: { in: ownerIds }, jellyfinUserId, ownUserId: null }
+  const claimed = await prisma.jellyfinProfile.findMany({ where, select: { ownerUserId: true, name: true } })
+  await prisma.jellyfinProfile.updateMany({ where, data: { ownUserId: person.id } })
+  // Whoever was kept in step with the profile is kept in step with the person.
+  if (claimed.length) {
+    await require('./watchCopy/keepInStep').profileBecamePerson(prisma, person.accountId || 'default', claimed.map((r) => ({ ownerId: r.ownerUserId, name: r.name })), person.id)
+      .catch((e) => console.warn('[JellyfinProfiles] Keep in step did not follow the profile:', e?.message))
+    require('./watchCopy/inStep').forget(person.accountId || 'default')
+  }
+}
+
+/**
  * Separate a profile into its own person: they get the profile's sign-in, the
  * owner's groups, and everything watched on that profile so far.
  */
@@ -432,11 +741,13 @@ async function separateProfile(prisma, { profile, owner }) {
         colorIndex: ((owner.colorIndex || 0) + 1) % 10,
       },
     })
-    moved = await moveProfileHistory(tx, { accountId, fromUserId: owner.id, toUserId: created.id, profileLabel: profile.name })
+    moved = await moveProfileHistory(tx, { accountId, fromUserId: owner.id, toUserId: created.id, profileLabel: profile.name, profileKey: profileKeys.sideOf(profile.jellyfinUserId) })
     // The new person joins the owner's group.
     const ownerGroup = await tx.group.findFirst({ where: { accountId, userIds: { contains: owner.id } }, select: { id: true } })
     if (ownerGroup) await require('./helpers/database').moveIntoGroup(tx, accountId, created.id, ownerGroup.id)
     await tx.jellyfinProfile.update({ where: { id: profile.id }, data: { ownUserId: created.id, skip: false } })
+    // Whoever was kept in step with the profile is kept in step with the person.
+    await require('./watchCopy/keepInStep').profileBecamePerson(tx, accountId, [{ ownerId: owner.id, name: profile.name }], created.id)
   })
   return { person: { id: created.id, username }, moved }
 }
@@ -445,17 +756,33 @@ async function separateProfile(prisma, { profile, owner }) {
  * Merge a separated profile's person back into the person whose household it
  * is: everything they recorded moves across, labelled with the profile so a
  * later Separate takes it with them again, and the person leaves the Users
- * list. Their sign-in goes back to the profile.
+ * list. Their sign-in goes back to the profile. Refused while a merge of two
+ * people is part of that person: that merge is undone first.
  */
 async function mergeProfileBack(prisma, { profile, owner }) {
   const accountId = owner.accountId || 'default'
-  const person = profile.ownUserId ? await prisma.user.findFirst({ where: { id: profile.ownUserId, accountId } }) : null
-  if (!person) throw Object.assign(new Error('That profile has no person of its own'), { status: 400 })
+  let person = null
   await runMembershipTransaction(prisma, accountId, async (tx) => {
-    // Label first, so the profile can take its viewing with it again later.
-    await tx.watchActivity.updateMany({ where: { userId: person.id, profileLabel: null }, data: { profileLabel: profile.name } })
-    await tx.movieWatchHistory.updateMany({ where: { userId: person.id, profileLabel: null }, data: { profileLabel: profile.name } })
-    await tx.episodeWatchHistory.updateMany({ where: { userId: person.id, profileLabel: null }, data: { profileLabel: profile.name } })
+    // Whose the profile is, read in here: a merge of two people, or its undo,
+    // changes that, and neither can run while this does.
+    const linked = await tx.jellyfinProfile.findFirst({ where: { id: profile.id }, select: { ownUserId: true } })
+    person = linked?.ownUserId ? await tx.user.findFirst({ where: { id: linked.ownUserId, accountId } }) : null
+    if (!person) throw Object.assign(new Error('That profile has no person of its own'), { status: 400 })
+    // Someone who holds a merged-in sign-in is more than this profile:
+    // deleting them would take the other person's sign-in and viewing too.
+    if (await tx.userProviderCredential.findFirst({ where: { userId: person.id, origin: null }, select: { id: true } })) {
+      const itsOwnSignIn = person.providerType === 'jellyfin' && profileKeys.sideOf(person.jellyfinUserId) === profileKeys.sideOf(profile.jellyfinUserId)
+      const sameName = profile.name.toLowerCase() === person.username.toLowerCase()
+      throw Object.assign(new Error(itsOwnSignIn || sameName
+        ? `${person.username} has another sign-in merged in. Undo that merge first.`
+        : `${profile.name} is merged with ${person.username}. Undo that merge first.`), { status: 400 })
+    }
+    // Label first, so the profile can take its viewing with it again later:
+    // its name, and its id on the server beside it (utils/profileKeys.js).
+    const label = { profileLabel: profile.name, profileKey: profileKeys.sideOf(profile.jellyfinUserId) }
+    await tx.watchActivity.updateMany({ where: { userId: person.id, profileLabel: null }, data: label })
+    await tx.movieWatchHistory.updateMany({ where: { userId: person.id, profileLabel: null }, data: label })
+    await tx.episodeWatchHistory.updateMany({ where: { userId: person.id, profileLabel: null }, data: label })
     await tx.watchActivity.updateMany({ where: { userId: person.id }, data: { userId: owner.id } })
     // migrateTable records what it moved for an undo; a merge back is undone by separating again.
     const archive = { donorRows: {}, overwrittenSurvivorRows: {} }
@@ -470,9 +797,12 @@ async function mergeProfileBack(prisma, { profile, owner }) {
     if (tx.watchedMark) await migrateTable(tx, 'watchedMark', owner.id, person.id, 'at', (row) => ({ userId: owner.id, accountId: row.accountId, videoId: row.videoId }), { archive })
     await require('./helpers/database').dropFromAllGroups(tx, accountId, person.id)
     await require('./watchCopy/keepInStep').rehome(tx, accountId, person.id, owner.id, (side) => (side === 'jellyfin' ? `jellyfin:${encodeURIComponent(profile.name)}` : side))
-    await tx.jellyfinProfile.update({
-      where: { id: profile.id },
-      data: { ownUserId: null, skip: false, ...(person.jellyfinToken ? { token: person.jellyfinToken, needsPin: false } : {}) },
+    // Someone signed in as another server user by now has no sign-in for it:
+    // the profile's own, kept fresh by its household, stays.
+    // Another list may name them for it too: it is a profile there again as well.
+    await tx.jellyfinProfile.updateMany({
+      where: { ownUserId: person.id, jellyfinUserId: profile.jellyfinUserId },
+      data: { ownUserId: null, skip: false, ...(person.jellyfinToken && isServerUser(profile, person.jellyfinUserId) ? { token: person.jellyfinToken, needsPin: false } : {}) },
     })
     await tx.user.delete({ where: { id: person.id } })
   })
@@ -483,6 +813,8 @@ async function mergeProfileBack(prisma, { profile, owner }) {
 module.exports = { describeMain,
   echoRows,
   isSeparatedMember,
+  profileOfPerson,
+  broughtByMerge,
   repairEchoedHouseholds, refreshHousehold, scheduleHouseholdRefresh,
   forgetPersonHousehold,
   forgetProfileSignIn,
@@ -492,6 +824,7 @@ module.exports = { describeMain,
   handToHolders,
   signInHousehold,
   saveHousehold,
+  claimForPerson,
   trackedProfiles,
   describeHousehold,
   setTracked,

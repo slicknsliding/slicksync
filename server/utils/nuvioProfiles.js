@@ -17,6 +17,7 @@
 const fs = require('fs')
 const path = require('path')
 const { migrateTable, runLongTransaction, runMembershipTransaction, NATURAL_KEY } = require('./userMerge')
+const { fromRecord } = require('./profileKeys')
 
 const PERSON_SELECT = {
   id: true, username: true, email: true, nuvioProfileId: true, isActive: true,
@@ -117,13 +118,18 @@ function combineHistory(kept, incoming, isMovie) {
  * for left the person entirely with this move, which means it can only have
  * come from that profile.
  */
-async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profileLabel, since = null, moveActivity = true }) {
+async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profileLabel, profileKey = null, since = null, moveActivity = true }) {
   const counts = { movies: 0, episodes: 0, activity: 0 }
   if (!profileLabel || !fromUserId || !toUserId || fromUserId === toUserId) return counts
   const watchedSince = since ? { watchedAt: { gte: since } } : {}
+  // A household profile's rows are found by its key (utils/profileKeys.js):
+  // what it recorded under an earlier name moves too, and another profile's
+  // rows under the same name stay. A row without a key goes by the name, as
+  // a Nuvio or Stremio profile's always do.
+  const theirs = profileKey ? { OR: [{ profileKey }, { profileKey: null, profileLabel }] } : { profileLabel }
 
   const movedMovieIds = []
-  const movies = await tx.movieWatchHistory.findMany({ where: { accountId, userId: fromUserId, profileLabel, ...watchedSince } })
+  const movies = await tx.movieWatchHistory.findMany({ where: { accountId, userId: fromUserId, ...theirs, ...watchedSince } })
   for (const row of movies) {
     const existing = await tx.movieWatchHistory.findFirst({ where: { accountId, userId: toUserId, itemId: row.itemId } })
     if (existing) {
@@ -137,7 +143,7 @@ async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profile
   }
 
   const movedVideoIds = []
-  const episodes = await tx.episodeWatchHistory.findMany({ where: { accountId, userId: fromUserId, profileLabel, ...watchedSince } })
+  const episodes = await tx.episodeWatchHistory.findMany({ where: { accountId, userId: fromUserId, ...theirs, ...watchedSince } })
   for (const row of episodes) {
     const existing = await tx.episodeWatchHistory.findFirst({ where: { accountId, userId: toUserId, videoId: row.videoId } })
     if (existing) {
@@ -154,7 +160,7 @@ async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profile
 
   const createdSince = since ? { createdAt: { gte: since } } : {}
   const labelled = await tx.watchActivity.updateMany({
-    where: { accountId, userId: fromUserId, profileLabel, ...createdSince },
+    where: { accountId, userId: fromUserId, ...theirs, ...createdSince },
     data: { userId: toUserId },
   })
   counts.activity += labelled.count
@@ -166,7 +172,7 @@ async function moveProfileHistory(tx, { accountId, fromUserId, toUserId, profile
     if (unlabelled.length) {
       const old = await tx.watchActivity.updateMany({
         where: { accountId, userId: fromUserId, profileLabel: null, OR: unlabelled },
-        data: { userId: toUserId, profileLabel },
+        data: { userId: toUserId, profileLabel, ...(profileKey ? { profileKey } : {}) },
       })
       counts.activity += old.count
     }
@@ -308,7 +314,7 @@ async function unmergeProfilePerson(prisma, { accountId, mergeId, dataDir = path
         }
         const restored = { ...row, userId: donorId }
         if (await tx[modelName].findFirst({ where: NATURAL_KEY[modelName](restored) })) continue
-        await tx[modelName].create({ data: restored })
+        await tx[modelName].create({ data: fromRecord(restored, archive.profileKeys) })
       }
     }
     for (const modelName of Object.keys(overwrittenSurvivorRows)) {
@@ -317,7 +323,7 @@ async function unmergeProfilePerson(prisma, { accountId, mergeId, dataDir = path
         if (await tx[modelName].findUnique({ where: { id: row.id } })) continue
         // The survivor may have watched the same title since; theirs stays.
         if (await tx[modelName].findFirst({ where: NATURAL_KEY[modelName](row) })) continue
-        await tx[modelName].create({ data: row })
+        await tx[modelName].create({ data: fromRecord(row, archive.profileKeys) })
       }
     }
     for (const row of donorRows.watchActivity || []) {

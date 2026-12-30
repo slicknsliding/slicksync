@@ -259,7 +259,7 @@ const PUSH_SELECT = {
 /** Who holds the configuration password for this AIOStreams or AIOMetadata person. */
 async function configOwner(prisma, accountId, person) {
   if (person.aioConfigId && person.aioConfigPassword) return person
-  const profile = await prisma.jellyfinProfile.findFirst({ where: { ownUserId: person.id }, select: { ownerUserId: true } })
+  const profile = await require('./jellyfinProfiles').profileOfPerson(prisma, person)
   if (!profile) return null
   const owner = await prisma.user.findFirst({ where: { id: profile.ownerUserId, accountId }, select: PUSH_SELECT })
   return owner?.aioConfigId && owner.aioConfigPassword ? owner : null

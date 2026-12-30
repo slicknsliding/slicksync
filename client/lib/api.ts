@@ -2822,7 +2822,7 @@ class ApiClient {
     return this.fetch<KeepInStep>(`/users/${encodeURIComponent(userId)}/keep-in-step`);
   }
 
-  async saveKeepInStep(userId: string, body: { enabled?: boolean; members?: { side: string; mode: KeepInStepMode }[] }) {
+  async saveKeepInStep(userId: string, body: { enabled?: boolean; nextUp?: boolean; members?: { side: string; mode: KeepInStepMode }[] }) {
     return this.fetch<KeepInStep>(`/users/${encodeURIComponent(userId)}/keep-in-step`, { method: 'PUT', body: JSON.stringify(body) });
   }
 
@@ -4402,11 +4402,14 @@ export type KeepInStepMode = 'both' | 'receive' | 'off';
 /** Keep in step for one person: the switch, each place's mode, and what moved. */
 export interface KeepInStep {
   enabled: boolean;
+  /** "Next episode in Continue Watching" on their Jellyfin, AIOStreams and AIOMetadata sign-ins. */
+  nextUp: boolean;
   since: string | null;
   lastPass: string | null;
   lastError: string | null;
   places: { side: string; provider: string; kind: string; name: string; profile: string | null; first: boolean; mode: KeepInStepMode }[];
-  moves: { at: string; title: string; what: string; from: string; to: string[] }[];
+  /** missed: places that could not find the title; refused: places that could not be updated with it. With no `to`, it reached nobody. */
+  moves: { at: string; title: string; what: string; from: string; to: string[]; missed?: string[]; refused?: string[] }[];
 }
 
 export type InStepApp = 'stremio' | 'nuvio' | 'jellyfin' | 'aiostreams' | 'aiometadata';
@@ -4432,7 +4435,7 @@ export interface InStepRow {
   since: string | null;
   lastPass: string | null;
   error: string | null;
-  last: { at: string; title: string; what: string; from: string; to: string[] } | null;
+  last: { at: string; title: string; what: string; from: string; to: string[]; missed?: string[]; refused?: string[] } | null;
 }
 
 export interface InStepState {

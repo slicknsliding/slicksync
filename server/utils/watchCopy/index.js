@@ -10,12 +10,15 @@
 //   "nuvio:2"            Nuvio profile 2
 //   "jellyfin"           the Jellyfin / AIOStreams / AIOMetadata sign-in
 //   "jellyfin:Sam"       Sam, a household profile on that AIOStreams/AIOMetadata
+//   "jellyfin:id:<id>"   the same profile by its user id there, which a
+//                        rename doesn't change (utils/profileKeys.js)
 //
 // Library (watchlist) copies only between Stremio and Nuvio: a Jellyfin
 // server's favourites are not a watchlist.
 
-const { plan } = require('./plan')
-const { ADAPTERS } = require('./adapters')
+const { plan, planTitle, totalsOf, describe } = require('./plan')
+const { ADAPTERS, misreadBy, asPutRight } = require('./adapters')
+const { mapLimit } = require('../mapLimit')
 const locks = require('./locks')
 
 const UNDO_DAYS = 7
@@ -170,9 +173,12 @@ async function readSide(prisma, deps, accountId, userId, side) {
   try {
     read = await ADAPTERS[kind].read(provider, profile, deps)
   } catch (e) {
-    // A sign-in that stopped working says which one, in plain words.
-    if (e?.code === 'PROVIDER_AUTH_EXPIRED' || e?.status === 401 || /authenticat|unauthori[sz]ed|invalid auth|session does not exist/i.test(e?.message || '')) {
-      const who = rows[kind].username || 'Their'
+    // A sign-in that stopped working says which one, in plain words: the
+    // household profile's, when the place is one. So does a household profile
+    // that is no longer signed in: it is never read as the main one.
+    const gone = e?.code === 'PROFILE_NOT_SIGNED_IN'
+    if (gone || e?.code === 'PROVIDER_AUTH_EXPIRED' || e?.status === 401 || /authenticat|unauthori[sz]ed|invalid auth|session does not exist/i.test(e?.message || '')) {
+      const who = (kind === 'jellyfin' && profile && (await require('../profileKeys').nameOf(prisma, personId, profile) || 'That profile')) || rows[kind].username || 'Their'
       const label = kind === 'jellyfin' ? (KIND_LABEL[rows[kind].jellyfinServerKind || 'jellyfin'] || 'Jellyfin') : kind === 'nuvio' ? 'Nuvio' : 'Stremio'
       throw fail(`${who}’s ${label} sign-in needs reconnecting - reconnect it from their page, then try again`, 409)
     }
@@ -202,18 +208,41 @@ function options(body = {}, fromKind, toKind) {
   }
 }
 
-/** Read both sides and say what a copy would do, title by title. */
-async function preview(prisma, deps, accountId, userId, body = {}) {
+// A copy on 1.117.0 or older left an anime's stopping point at a season the
+// show does not have (adapters.js misread): further along than any real
+// episode where it went, so that show never copied there again, and copied
+// back it went into Stremio as that season. `place` with that put right,
+// going by what the other place of the copy says of the show. The destination
+// of a running copy (`held`: run() has its lock) is written to and read
+// again. Anything else is only read, and given as it would read then.
+async function putRight(prisma, deps, accountId, userId, side, place, other, held) {
+  const shows = misreadBy([other])
+  const found = shows.length ? ADAPTERS[place.kind].misread?.(place.read, shows) || [] : []
+  if (!found.length) return place
+  if (!held) { asPutRight(place, shows); return place }
+  const w = await ADAPTERS[place.kind].reseason(place.provider, place.read, found, deps)
+  require('../ownWrites').note(place.signInId, w.own)
+  return readSide(prisma, deps, accountId, userId, side)
+}
+
+/**
+ * Read both sides and say what a copy would do, title by title. `held`: the
+ * copy is running, so the destination can be written to (putRight).
+ */
+async function preview(prisma, deps, accountId, userId, body = {}, { held = false } = {}) {
   if (!body.from || !body.to || body.from === body.to) throw fail('Pick two different sign-ins')
-  const [from, to] = await Promise.all([
+  const [source, dest] = await Promise.all([
     readSide(prisma, deps, accountId, userId, body.from),
     readSide(prisma, deps, accountId, userId, body.to),
   ])
+  const to = await putRight(prisma, deps, accountId, userId, body.to, dest, source, held)
+  const from = await putRight(prisma, deps, accountId, userId, body.from, source, to, false)
   const presence = to.kind === 'jellyfin' ? await ADAPTERS.jellyfin.presence(to.provider).catch(() => null) : null
   const toServerKind = to.kind === 'jellyfin' ? (to.provider.serverKind || 'jellyfin') : to.kind
   const keepsDates = to.kind === 'jellyfin' && typeof to.provider.keepsPlayedDates === 'function' ? await to.provider.keepsPlayedDates().catch(() => false) : true
   const opts = options(body, from.kind, to.kind)
   const result = plan(from.read.state, to.read.state, opts, { isPresent: presence?.isPresent || null })
+  await settle(result, to, presence, deps)
   await fillNames(result.items, deps.fetch)
   return {
     ...result,
@@ -222,6 +251,32 @@ async function preview(prisma, deps, accountId, userId, body = {}) {
     limits: limitsOf(toServerKind, { keepsDates }),
     _ctx: { from, to, presence },
   }
+}
+
+// What the place's own writer would leave as it is (its kept()): asked before
+// a title is listed as one that will copy. When that can't be told, the copy
+// itself decides, as it always has.
+async function keptBy(to, presence, deps, item) {
+  try {
+    return (await ADAPTERS[to.kind].kept?.(to.provider, to.read, item, { ...deps, index: presence?.index || null })) || null
+  } catch { return null }
+}
+
+// The plan compares what was read of both sides, and a place's writer knows
+// more than its reader can say. A title the writer would leave as it is goes
+// with the ones already there or further along, said as what the place has
+// of it; one the place has no way to hold isn't listed.
+async function settle(result, to, presence, deps) {
+  if (!ADAPTERS[to.kind].kept) return
+  const out = new Set()
+  await mapLimit(result.items.filter((i) => i.outcome === 'copy'), 4, async (i) => {
+    const k = await keptBy(to, presence, deps, i)
+    if (!k) return
+    if (k.outcome === 'none') out.add(i)
+    else Object.assign(i, { outcome: k.outcome, to: describe(k.has), changes: null, detail: null })
+  })
+  result.items = result.items.filter((i) => !out.has(i))
+  result.totals = totalsOf(result.items)
 }
 
 // Resume points carry no title on some providers (Nuvio): Cinemeta names them.
@@ -280,7 +335,7 @@ async function run(prisma, deps, accountId, userId, body = {}) {
     if (!locks.take(key, 'copy')) throw fail('Keep in step is updating that sign-in right now - try again in a minute', 429)
     lockKey = key
   } catch (e) { giveUp(e) }
-  const pv = await preview(prisma, deps, accountId, userId, body).catch(giveUp)
+  const pv = await preview(prisma, deps, accountId, userId, body, { held: true }).catch(giveUp)
   const { from, to, presence } = pv._ctx
   const wanted = Array.isArray(body.keys) ? new Set(body.keys.map(String)) : null
   const items = pv.items.filter((i) => i.outcome === 'copy' && (!wanted || wanted.has(i.key)))
@@ -289,9 +344,10 @@ async function run(prisma, deps, accountId, userId, body = {}) {
     const src = from.read.state.get(key)
     if (!src || src.id || !/^(tt\d+|tmdb:\d+|tvdb:\d+|kitsu:\d+)$/.test(String(id))) continue
     const fixed = { ...src, id: String(id) }
-    const { planTitle } = require('./plan')
     const p = planTitle(fixed, to.read.state.get(fixed.id) || null, pv.options)
-    if (p.outcome === 'copy') items.push({ key, id: fixed.id, type: fixed.type, name: fixed.name, poster: fixed.poster, changes: p.changes })
+    if (p.outcome !== 'copy') continue
+    const one = { key, id: fixed.id, type: fixed.type, name: fixed.name, poster: fixed.poster, changes: p.changes }
+    if (!(await keptBy(to, presence, deps, one))) items.push(one)
   }
   if (!items.length) giveUp(fail('Nothing to copy'))
 
@@ -343,6 +399,12 @@ async function undo(prisma, deps, accountId, userId, runId, now = Date.now()) {
   const { provider: kind, personId } = parseSide(row.toSide, userId)
   const { rows } = await personWithSignIns(prisma, accountId, personId)
   if (!rows[kind]) throw fail('They no longer have that sign-in', 409)
+  // Into a household profile that is no longer signed in: said, and nothing
+  // is taken back on the main one instead. Any other trouble reading it is
+  // left to the undo itself.
+  if (record.kind === 'jellyfin' && record.profile) {
+    await readSide(prisma, deps, accountId, userId, row.toSide).catch((e) => { if (e?.status === 409) throw e })
+  }
   const result = await ADAPTERS[record.kind].undo(makeProvider(deps, rows[kind]), record, deps)
   if (result?.failed) {
     // Not undone: keep the run and only what is left, so Undo can be tried again.

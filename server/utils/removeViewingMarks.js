@@ -21,6 +21,7 @@
 
 const { showVideos, nuvioId, markPlayedOn } = require('./watchCopy/adapters')
 const { readWatched, writeWatched } = require('./watchCopy/stremioWatched')
+const { plainId, userIdOf } = require('./profileKeys')
 
 const NAMES = { stremio: 'Stremio', nuvio: 'Nuvio', jellyfin: 'Jellyfin', aiostreams: 'AIOStreams' }
 const KEYS = Object.keys(NAMES)
@@ -99,21 +100,42 @@ async function otherDay(prisma, accountId, userId, { itemId, videoId = null, day
 
 // ---------------------------------------------------------------- per app
 
-async function nuvioProfileOf(provider, row, label) {
+// The Nuvio profile a viewing was watched on. Nuvio knows its profiles by name
+// alone, so it is looked up by the name the viewing carries, also when the
+// viewing names a household profile by its id (utils/profileKeys.js). A name
+// Nuvio doesn't have is their own profile.
+async function nuvioProfileOf(provider, row, name) {
   const own = Number(row.nuvioProfileId) > 0 ? Number(row.nuvioProfileId) : 1
-  if (!label) return own
+  if (!name) return own
   const list = await provider.getProfiles().catch(() => [])
-  const want = String(label).trim().toLowerCase()
+  const want = String(name).trim().toLowerCase()
   const hit = list.find((p) => String(p?.name || '').trim().toLowerCase() === want)
   const index = Number(hit?.profile_index ?? hit?.profileIndex)
   return Number.isInteger(index) && index > 0 ? index : own
 }
 
-// A household profile on an AIOStreams sign-in, by the name its viewings carry.
+// A household profile on an AIOStreams sign-in. A viewing that has the
+// profile's key names it by its id on the server ("id:<user id>",
+// utils/profileKeys.js): that user is asked, whatever it is called now, and
+// one that isn't signed in is refused by the server instead of the main
+// profile being marked. The sign-in's own user is the main profile.
+// A viewing without a key goes by the name it carries, as before: one of
+// theirs that isn't signed in keeps its name, so it is refused too, and any
+// other label (a source, a profile renamed before it had a key) is the main
+// sign-in.
 async function jellyfinProfileOf(prisma, row, userId, label, deps) {
   if (!label || (row.jellyfinServerKind || 'jellyfin') === 'jellyfin') return null
-  const tracked = await require('./jellyfinProfiles').trackedProfiles(prisma, (t, o) => deps.decrypt(t, o), userId).catch(() => [])
-  return tracked.find((p) => p.name === label)?.name || null
+  const id = userIdOf(label)
+  if (id) return id === plainId(row.jellyfinUserId) ? null : label
+  const tracked = await require('./jellyfinProfiles').trackedProfiles(prisma, (t, o) => deps.decrypt(t, o), userId).catch(() => null)
+  if (tracked?.some((p) => p.name === label)) return label
+  let theirs
+  try {
+    theirs = await prisma.jellyfinProfile.findFirst({ where: { ownerUserId: userId, name: label }, select: { id: true } })
+  } catch {
+    throw new Error('Could not load the household profiles')
+  }
+  return theirs ? label : null
 }
 
 const sameEpisode = (w, ep) => (ep
@@ -147,8 +169,8 @@ const TAKE = {
     return { id: itemId, videoId: videoId || null, before, mtime: next._mtime }
   },
 
-  async nuvio(provider, { row, itemId, ep, profileLabel }) {
-    const profileId = await nuvioProfileOf(provider, row, profileLabel)
+  async nuvio(provider, { row, itemId, ep, profileName }) {
+    const profileId = await nuvioProfileOf(provider, row, profileName)
     const state = await provider.getWatchState(profileId)
     const found = (state?.watched || []).filter((w) => nuvioId(w) === itemId && sameEpisode(w, ep))
     if (!found.length) return null
@@ -236,8 +258,12 @@ const handlerKey = (key) => (key === 'aiostreams' ? 'jellyfin' : key)
  * Returns { key, name, outcome, message?, record? } - outcome 'unwatched',
  * 'none' (it wasn't marked watched there), 'unavailable' or 'failed';
  * `record` is what the Trash needs to put it back.
+ *
+ * `profileLabel` is the profile the viewing was recorded under, a household
+ * profile by its id where the viewing has one; `profileName` is the name the
+ * viewing carries, for Nuvio (the label itself when only a name is known).
  */
-async function takeBack(prisma, accountId, userId, key, { itemId, videoId = null, profileLabel = null } = {}, deps = defaultDeps(accountId)) {
+async function takeBack(prisma, accountId, userId, key, { itemId, videoId = null, profileLabel = null, profileName = profileLabel } = {}, deps = defaultDeps(accountId)) {
   const name = NAMES[key]
   const out = (outcome, extra = {}) => ({ key, name, outcome, ...extra })
   try {
@@ -247,7 +273,7 @@ async function takeBack(prisma, accountId, userId, key, { itemId, videoId = null
     if (videoId && !ep) return out('none')
     const provider = deps.createProvider(row, { prisma })
     if (!provider) return out('failed', { message: 'that sign-in needs reconnecting' })
-    const done = await TAKE[handlerKey(key)](provider, { prisma, accountId, userId, row, itemId, videoId, ep, profileLabel, deps })
+    const done = await TAKE[handlerKey(key)](provider, { prisma, accountId, userId, row, itemId, videoId, ep, profileLabel, profileName, deps })
     if (!done) return out('none')
     if (done.failed) return out('failed', { message: done.failed })
     return out('unwatched', { record: { key, userId, ...done } })

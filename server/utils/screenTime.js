@@ -46,6 +46,7 @@
 // change. One alert per person per account day, keyed by that day.
 
 const { getAccountDateString, resolveAccountTimezone } = require('./dateUtils')
+const { sideOf } = require('./profileKeys')
 
 // Every minute, so a pause ends within a minute of its "back on at" time.
 // A check is a settings read and one grouped count per account with limits.
@@ -209,9 +210,14 @@ function minutesToBedtime(bedtime, timezone, now, within) {
 /** Seconds watched today (the account's day), per person - Watch Time's own numbers. */
 /**
  * Seconds watched today, by id. A merged profile or household user
- * (utils/screenSubjects.js) counts what its person recorded under its name;
- * `carveOut` (person id -> those names) leaves theirs out of the person's own
- * count when they have limits of their own.
+ * (utils/screenSubjects.js) counts what its person recorded as it;
+ * `carveOut` (person id -> those profiles) leaves theirs out of the person's
+ * own count when they have limits of their own.
+ *
+ * A household user's viewing carries its id on the server beside the name
+ * (utils/profileKeys.js) and counts by that, whatever it is called now. A row
+ * without one - a Nuvio or Stremio profile's, or a household user's from
+ * before - counts by the name.
  */
 async function secondsToday(prisma, accountId, userIds, timezone, now = new Date(), { subjects = null, carveOut = null } = {}) {
   const dayStart = new Date(getAccountDateString(now, timezone))
@@ -229,27 +235,30 @@ async function secondsToday(prisma, accountId, userIds, timezone, now = new Date
   const owners = new Set([...labelled.map((s) => s.subject.ownerId), ...(carveOut ? carveOut.keys() : [])])
   if (owners.size) {
     const rows = await prisma.watchActivity.groupBy({
-      by: ['userId', 'profileLabel'],
+      by: ['userId', 'profileLabel', 'profileKey'],
       where: { accountId, userId: { in: [...owners] }, date: { gte: dayStart }, profileLabel: { not: null } },
       _sum: { watchTimeSeconds: true },
     })
-    const sumOf = (ownerId, name) => rows
-      .filter((r) => r.userId === ownerId && name && r.profileLabel === name)
+    const isTheirs = (r, subject) => (r.profileKey
+      ? !!subject.jellyfinUserId && r.profileKey === sideOf(subject.jellyfinUserId)
+      : !!subject.name && r.profileLabel === subject.name)
+    const sumOf = (ownerId, subject) => rows
+      .filter((r) => r.userId === ownerId && isTheirs(r, subject))
       .reduce((n, r) => n + (Number(r._sum?.watchTimeSeconds) || 0), 0)
-    for (const s of labelled) out.set(s.id, s.subject.tracked === false ? 0 : sumOf(s.subject.ownerId, s.subject.name))
-    for (const [ownerId, names] of carveOut || []) {
-      if (out.has(ownerId)) out.set(ownerId, Math.max(0, out.get(ownerId) - names.reduce((n, name) => n + sumOf(ownerId, name), 0)))
+    for (const s of labelled) out.set(s.id, s.subject.tracked === false ? 0 : sumOf(s.subject.ownerId, s.subject))
+    for (const [ownerId, theirs] of carveOut || []) {
+      if (out.has(ownerId)) out.set(ownerId, Math.max(0, out.get(ownerId) - theirs.reduce((n, subject) => n + sumOf(ownerId, subject), 0)))
     }
   }
   return out
 }
 
-/** Person id -> the names of their merged profiles that have limits of their own. */
+/** Person id -> their merged profiles that have limits of their own (each one's `subject`). */
 function carveOutOf(subjects, limitIds) {
   const out = new Map()
   for (const s of subjects) {
-    if (!s?.subject || !limitIds.has(s.id) || !s.subject.name) continue
-    out.set(s.subject.ownerId, [...(out.get(s.subject.ownerId) || []), s.subject.name])
+    if (!s?.subject || !limitIds.has(s.id) || !(s.subject.name || s.subject.jellyfinUserId)) continue
+    out.set(s.subject.ownerId, [...(out.get(s.subject.ownerId) || []), s.subject])
   }
   return out
 }

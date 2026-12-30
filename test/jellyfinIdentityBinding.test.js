@@ -1064,3 +1064,30 @@ test('AIOStreams: a profile saved at a picker address signs in once the owner is
     assert.equal(db.jellyfinProfile.rows[0].token, 'sealed:acc1:sam-token', `${c.at} with ${c.saved}: tried ${tries.join(', ')}`)
   }
 })
+
+test('a household user added as a person of their own takes over the profile and its Keep in step place', async (t) => {
+  publicNames(t, ['jelly.example.com'])
+  const db = {
+    user: table([jfPerson('owner', 'acc1', { jellyfinUserId: 'main-user' })]), userProviderCredential: table([]), inviteRequest: table([]), group: table([]),
+    // The same name on somebody else's account is not theirs.
+    jellyfinProfile: table([
+      { id: 'prof1', accountId: 'acc1', ownerUserId: 'owner', jellyfinUserId: SERVER_USER_ID, name: 'Vic', token: 'x', ownUserId: null, skip: false },
+      { id: 'prof2', accountId: 'acc1', ownerUserId: 'owner', jellyfinUserId: 'someone-else', name: 'Lou', token: 'y', ownUserId: null, skip: false },
+    ]),
+    watchSyncSetting: table([{ userId: 'ana', accountId: 'acc1', members: JSON.stringify([{ side: 'owner|jellyfin:Vic', mode: 'both' }, { side: 'owner|jellyfin:Lou', mode: 'receive' }]) }]),
+  }
+  for (const tb of Object.values(db)) {
+    tb.updateMany = async ({ where, data }) => { const m = tb.rows.filter((r) => match(r, where)); m.forEach((r) => Object.assign(r, data)); return { count: m.length } }
+  }
+  const app = express(); app.use(express.json())
+  app.use('/jf', makeJellyfinRouter({ prisma: db, getAccountId: () => 'acc1', encrypt, decrypt: (v) => v }))
+  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+  t.after(() => server.close())
+  const base = `http://127.0.0.1:${server.address().port}`
+  fakeServers(t, { 'https://jelly.example.com': { id: 'server-1' } }, [base])
+  const res = await realFetch(`${base}/jf/connect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ serverUrl: 'https://jelly.example.com', jellyfinUsername: 'Vic', password: 'pw' }) })
+  const body = await res.json()
+  assert.equal(res.status, 200, JSON.stringify(body))
+  assert.deepEqual(db.jellyfinProfile.rows.map((r) => r.ownUserId), [body.user.id, null])
+  assert.deepEqual(JSON.parse(db.watchSyncSetting.rows[0].members), [{ side: `${body.user.id}|jellyfin`, mode: 'both' }, { side: 'owner|jellyfin:Lou', mode: 'receive' }])
+})

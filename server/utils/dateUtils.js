@@ -135,17 +135,7 @@ function dayNumberFormatterFor(timeZone) {
  * Built from formatToParts (order-independent) rather than trusting the
  * formatter's string output, same as getAccountMonthString above.
  *
- * Use this (not `releasedTs > Date.now()`) anywhere that decides whether a
- * metadata-provider air date has "arrived" - those dates are plain calendar
- * days (typically serialized as literal midnight UTC, not a real airtime),
- * so comparing them against an absolute epoch instant means an account
- * behind UTC (e.g. America/Los_Angeles, UTC-7 in summer) sees an episode
- * flip to "released" hours before its own calendar day actually starts -
- * confirmed real case: a July 30 (UTC) release date counted as released
- * starting 5pm PDT on July 29, firing episodeAlerts.js's "new episode" alert
- * a full evening early for Pacific-timezone accounts. Comparing calendar-day
- * numbers instead closes that gap for every account timezone and every show,
- * not just the one that happened to get reported.
+ * Whether an episode's air date has arrived is airedAt's question, below.
  * @param {Date} [date]
  * @param {string} [timeZone]
  * @returns {number}
@@ -170,26 +160,70 @@ function getAccountDayKey(date = new Date(), timeZone = DEFAULT_TIMEZONE) {
   return `${parts.year}-${parts.month}-${parts.day}`
 }
 
-/**
- * Converts a wall-clock date/time as experienced in `timeZone` into the
- * actual UTC instant it represents. Standard "guess, then correct by the
- * observed offset" double-conversion - there's no timezone-database library
- * in this project's server dependencies, and this needs no more precision
- * than "which side of midnight" for a monthly digest.
- */
-function zonedWallTimeToUtc(year, month, day, hour, minute, second, timeZone) {
-  const guess = Date.UTC(year, month - 1, day, hour, minute, second)
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone, hourCycle: 'h23',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-  })
-  const parts = dtf.formatToParts(new Date(guess)).reduce((acc, p) => { acc[p.type] = p.value; return acc }, {})
+const offsetFormatters = new Map()
+
+/** How far ahead of UTC `timeZone` is at the moment `ms`, in ms. Throws on an unknown zone. */
+function zoneOffsetAt(ms, timeZone) {
+  let formatter = offsetFormatters.get(timeZone)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone, hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    })
+    offsetFormatters.set(timeZone, formatter)
+  }
+  const parts = formatter.formatToParts(new Date(ms)).reduce((acc, p) => { acc[p.type] = p.value; return acc }, {})
   const asIfUtc = Date.UTC(
     Number(parts.year), Number(parts.month) - 1, Number(parts.day),
     parts.hour === '24' ? 0 : Number(parts.hour), Number(parts.minute), Number(parts.second)
   )
-  return new Date(guess + (guess - asIfUtc))
+  return asIfUtc - Math.floor(ms / 1000) * 1000
+}
+
+/**
+ * Converts a wall-clock date/time as experienced in `timeZone` into the
+ * actual UTC instant it represents: read it as UTC, then move it by the
+ * zone's offset. The offset is asked for again at the answer, because on a
+ * day the clocks change it is not always the one the first guess saw
+ * (midnight in Sydney on the day summer time starts came out an hour late).
+ * Where the clocks jump straight over the wall time (midnight to 1am in
+ * Havana or Santiago), the answer is the first moment after the jump; where
+ * a wall time comes round twice, the first of the two. There's no
+ * timezone-database library in this project's server dependencies.
+ */
+function zonedWallTimeToUtc(year, month, day, hour, minute, second, timeZone) {
+  const wall = Date.UTC(year, month - 1, day, hour, minute, second)
+  const guess = zoneOffsetAt(wall, timeZone)
+  const settled = zoneOffsetAt(wall - guess, timeZone)
+  if (settled === guess) return new Date(wall - guess)
+  const check = zoneOffsetAt(wall - settled, timeZone)
+  return new Date(wall - (check === settled ? settled : Math.min(settled, check)))
+}
+
+/**
+ * When an episode counts as out, in epoch ms; null when `released` can't be read.
+ *
+ * The episode lists this app reads (cinemeta-live) give a calendar day with
+ * no time, written as midnight UTC; episodes that came out together carry a
+ * few seconds on top to keep their order. Read as a moment, such a date lands
+ * on the evening before for anyone west of UTC (a July 30 date counted as out
+ * from 5pm on July 29 in Los Angeles), so it is out when that day starts where
+ * the account is. A date that does carry a time of day is that moment.
+ * client/lib/airDate.ts reads both kinds the same way for the countdown, so
+ * "Out now" there, an Up next card and "is out" in an alert agree.
+ * @param {string|Date} released
+ * @param {string} [timeZone]
+ * @returns {number|null}
+ */
+function airedAt(released, timeZone = DEFAULT_TIMEZONE) {
+  const at = released instanceof Date ? released.getTime() : Date.parse(released || '')
+  if (!Number.isFinite(at)) return null
+  const intoDay = ((at % 86400000) + 86400000) % 86400000
+  if (intoDay >= 60000) return at
+  const day = new Date(at - intoDay)
+  const startOfDay = (zone) => zonedWallTimeToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), 0, 0, 0, zone).getTime()
+  try { return startOfDay(timeZone) } catch { return startOfDay(DEFAULT_TIMEZONE) }
 }
 
 /**
@@ -268,6 +302,7 @@ module.exports = {
   getAccountMonthString,
   getAccountDayNumber,
   getAccountDayKey,
+  airedAt,
   monthBoundsInTimezone,
   previousMonthString,
   createdAtFromCuid,

@@ -20,15 +20,26 @@ const fail = (message, status = 400) => Object.assign(new Error(message), { stat
 const parse = (json) => { try { return JSON.parse(json) || [] } catch { return [] } }
 const ownIndex = (u) => (Number(u.nuvioProfileId) > 0 ? Number(u.nuvioProfileId) : 1)
 
-const cache = new Map() // account -> { at, value }
-function forget(accountId) { cache.delete(accountId) }
+const cache = new Map() // account -> { at, value, turn }
+// A list that was still being read when a place was renamed or handed on may
+// be from before that: it is used that once and not kept, and neither is an
+// older one it was read to replace.
+let forgotten = 0
+function forget(accountId) { forgotten++; cache.delete(accountId) }
+// Two lists being read at once can answer in either order: the one asked for
+// last is the one kept.
+let reads = 0
 
 async function placesFor(prisma, deps, accountId, { fresh = false, now = Date.now() } = {}) {
   const hit = cache.get(accountId)
   if (!fresh && hit && now - hit.at < PLACES_FOR_MS) return hit.value
+  const before = forgotten
+  const turn = ++reads
   const value = await readPlaces(prisma, deps, accountId)
+  if (before !== forgotten) { cache.delete(accountId); return value }
+  if (cache.get(accountId)?.turn > turn) return value
   if (cache.size > 2000) cache.delete(cache.keys().next().value)
-  cache.set(accountId, { at: now, value })
+  cache.set(accountId, { at: now, value, turn })
   return value
 }
 
@@ -177,7 +188,7 @@ async function currentRows(prisma, accountId, { places, sameAs }) {
   const settings = await prisma.watchSyncSetting.findMany({ where: { accountId, enabled: true } })
   if (!settings.length) return []
   const byKey = new Map(places.map((p) => [p.key, p]))
-  const moves = await Promise.all(settings.map((s) => prisma.watchSyncMove.findFirst({ where: { userId: s.userId }, orderBy: { at: 'desc' } }).catch(() => null)))
+  const moves = await Promise.all(settings.map((s) => prisma.watchSyncMove.findMany({ where: { userId: s.userId }, orderBy: { at: 'desc' }, take: 10 }).catch(() => [])))
   return settings.map((s, i) => {
     const members = parse(s.members)
     const mode = new Map(members.map((m) => [m.side.includes('|') ? m.side : `${s.userId}|${m.side}`, m.mode]))
@@ -185,12 +196,17 @@ async function currentRows(prisma, accountId, { places, sameAs }) {
     // ones chosen. (The same rule as keepInStep.describe.)
     const keys = new Set(places.filter((p) => p.main && p.personId === s.userId && (mode.get(p.key) || 'both') !== 'off').map((p) => p.key))
     const leftOut = new Set()
+    const picked = new Map()
     for (const [key, m] of mode) {
       const k = sameAs[key] || key
-      if (byKey.has(k)) (m === 'off' ? leftOut : keys).add(k)
+      if (byKey.has(k)) { (m === 'off' ? leftOut : keys).add(k); picked.set(k, m) }
     }
     const ordered = places.filter((p) => keys.has(p.key)).map((p) => p.key)
-    const last = moves[i]
+    // Nothing is said of a place while the row has nothing to move: fewer
+    // than two places, or none that sends (as keepInStep.describe). A household
+    // profile of their own that isn't signed in is no place meanwhile.
+    const moving = ordered.filter((k) => { const p = byKey.get(k); return !(p.locked && p.app !== 'stremio' && p.personId === s.userId) })
+    const sends = moving.length > 1 && moving.some((k) => (picked.get(k) || 'both') === 'both')
     return {
       id: s.userId,
       places: ordered,
@@ -198,18 +214,23 @@ async function currentRows(prisma, accountId, { places, sameAs }) {
       since: s.enabledAt,
       lastPass: s.lastPassAt,
       error: s.lastError || null,
-      last: last ? { at: last.at, title: last.title, what: last.what, from: last.fromLabel, to: parse(last.toLabels) } : null,
+      last: kis.movesWithMissed(moves[i], sends ? kis.readMissed(s.missed) : [])[0] || null,
     }
   })
+}
+
+/** The current rows as the page shows them: a place on the first one that has it, and none of fewer than two. */
+function onPage(rows) {
+  const seen = new Set()
+  return rows
+    .map((r) => ({ ...r, places: r.places.filter((k) => !seen.has(k) && seen.add(k)) }))
+    .filter((r) => r.places.length > 1)
 }
 
 /** What the page shows: every app's profiles, the rows that are on, and the rows it would make. */
 async function state(prisma, deps, accountId, { fresh = false } = {}) {
   const found = await placesFor(prisma, deps, accountId, { fresh })
-  const seen = new Set()
-  const rows = (await currentRows(prisma, accountId, found))
-    .map((r) => ({ ...r, places: r.places.filter((k) => !seen.has(k) && seen.add(k)) }))
-    .filter((r) => r.places.length > 1)
+  const rows = onPage(await currentRows(prisma, accountId, found))
   return {
     places: found.places.map(({ names, profileId, splits, ...p }) => p),
     rows: rows.map(({ leftOut, ...r }) => r),
@@ -226,7 +247,8 @@ async function saveRows(prisma, deps, accountId, rows, now = Date.now()) {
   let found = await placesFor(prisma, deps, accountId)
   let byKey = new Map(found.places.map((p) => [p.key, p]))
   // One that is on already stays on, also while it can't be read.
-  const already = new Set((await currentRows(prisma, accountId, found)).flatMap((r) => r.places))
+  const rowsNow = await currentRows(prisma, accountId, found)
+  const already = new Set(rowsNow.flatMap((r) => r.places))
   const used = new Set()
   const wanted = []
   for (const row of rows) {
@@ -244,15 +266,67 @@ async function saveRows(prisma, deps, accountId, rows, now = Date.now()) {
   const settings = await prisma.watchSyncSetting.findMany({ where: { accountId } })
   const on = new Set(settings.filter((s) => s.enabled).map((s) => s.userId))
   const holders = new Set()
-  const plan = []
+  // Whose own sign-in is on one of the rows: that row is the one they can keep.
+  const placed = new Set(wanted.flat().map((k) => byKey.get(k)).filter((p) => p.main).map((p) => p.personId))
+  // The one a row belongs to now, while a profile of theirs is on it and their
+  // own sign-in is on no row (a profile's person was merged back into them).
+  const keeper = (keys) => rowsNow.find((r) => !placed.has(r.id) && !holders.has(r.id)
+    && keys.some((k) => byKey.get(k).personId === r.id) && r.places.some((k) => keys.includes(k)))?.id || null
+  // Whoever holds a row while a sign-in of their own is not on it, or has one on
+  // somebody else's row (both after a merge), would take the other row or lose
+  // their own. Then everybody the page shows a row for is settled first.
+  const shown = onPage(rowsNow)
+  const settle = rowsNow.some(({ id }) => found.places.some((p) => p.main && p.personId === id
+    && shown.some((r) => (r.id === id) !== r.places.includes(p.key))))
+  const signedInOn = (r, keys) => keys.some((k) => byKey.get(k).main && byKey.get(k).personId === r.id)
+  const holds = (r, keys) => r.places.some((k) => keys.includes(k)) && keys.some((k) => byKey.get(k).personId === r.id)
+  const shared = (r, keys) => r.places.filter((k) => keys.includes(k)).length
+  // The one with more of their row on it goes first. With as much from each, it is
+  // the one whose sign-in, else whose profile, comes first on it, so that it
+  // never depends on the order the settings are read in.
+  const first = (keys, ids) => [...keys.filter((k) => byKey.get(k).main), ...keys].map((k) => byKey.get(k).personId).find((id) => ids.includes(id))
+  const ahead = (o, r, keys) => shared(o, keys) > shared(r, keys)
+    || (shared(o, keys) === shared(r, keys) && first(keys, [o.id, r.id]) === o.id)
+  const kept = new Map()
   // Who keeps a row's setting: someone it already belonged to, else the first
   // person on it, else a profile that becomes a person for it.
-  for (const keys of wanted) {
+  const choose = () => wanted.map((keys) => {
     const people = keys.map((k) => byKey.get(k)).filter((p) => p.main && !holders.has(p.personId))
-    const holder = people.find((p) => on.has(p.personId)) || people[0] || null
-    if (holder) holders.add(holder.personId)
-    plan.push({ keys, holderId: holder?.personId || null })
+    const holder = kept.get(keys)?.id || people.find((p) => on.has(p.personId))?.personId || keeper(keys) || people[0]?.personId || null
+    if (holder) holders.add(holder)
+    return { keys, holderId: holder }
+  })
+  // As it goes when nobody is settled first.
+  const other = choose()
+  holders.clear()
+  const waiting = shown.filter(() => settle)
+  for (const r of waiting) {
+    // A row with their own sign-in on it comes first, then any other. Of several, it
+    // is the one with the most of their row on it. With as much on each, it is the one
+    // that would be theirs anyway, so that what only receives there still does, else
+    // the one with the first of their places, whichever way the rows are listed.
+    const was = (keys) => other.some((x) => x.keys === keys && x.holderId === r.id)
+    const at = (keys) => r.places.findIndex((k) => keys.includes(k))
+    const byMost = (a, b) => shared(r, b) - shared(r, a) || was(b) - was(a) || at(a) - at(b)
+    const free = (keys) => !kept.has(keys) || ahead(r, kept.get(keys), keys)
+    // One with nothing of their row but a sign-in has to be theirs anyway, and
+    // nobody else's now: they don't leave their own row for it.
+    const own = wanted.filter((keys) => signedInOn(r, keys) && free(keys)
+      && (shared(r, keys) || (was(keys) && !shown.some((o) => holds(o, keys)))))
+    const row = own.sort(byMost)[0]
+      || wanted.filter((keys) => holds(r, keys)).sort(byMost).find(free)
+    if (!row) continue
+    // Whoever had it until now looks for another one.
+    if (kept.has(row)) waiting.push(kept.get(row))
+    kept.set(row, r)
   }
+  for (const r of kept.values()) holders.add(r.id)
+  let plan = choose()
+  // Settling them first can cost another row its holder. Without it is better
+  // when that starts fewer rows afresh, makes fewer persons, or is the only way
+  // for a row with no profile that could become one.
+  const cost = (p) => p.reduce((sum, r) => sum + (on.has(r.holderId) ? 0 : r.holderId ? 1 : r.keys.some((k) => byKey.get(k).splits) ? 2 : Infinity), 0)
+  if (cost(other) < cost(plan)) plan = other
   for (const row of plan) {
     if (row.holderId) continue
     const inside = row.keys.map((k) => byKey.get(k)).filter((x) => !x.main)
@@ -292,11 +366,11 @@ async function saveRows(prisma, deps, accountId, rows, now = Date.now()) {
       const p = byKey.get(k)
       if (p && !p.locked && !isOwn(p) && !row.keys.includes(k)) members.push({ side: k, mode: 'off', label: p.name })
     }
-    const data = { accountId, enabled: true, members: JSON.stringify(members), ...(current?.enabled ? {} : { enabledAt: new Date(now), lastPassAt: null, lastError: null }) }
+    const data = { accountId, enabled: true, members: JSON.stringify(members), ...(current?.enabled ? {} : { enabledAt: new Date(now), lastPassAt: null, lastError: null, missed: null }) }
     await prisma.watchSyncSetting.upsert({ where: { userId: row.holderId }, create: { userId: row.holderId, ...data }, update: data })
   }
   const off = settings.filter((s) => s.enabled && !plan.some((r) => r.holderId === s.userId)).map((s) => s.userId)
-  if (off.length) await prisma.watchSyncSetting.updateMany({ where: { accountId, userId: { in: off } }, data: { enabled: false } })
+  if (off.length) await prisma.watchSyncSetting.updateMany({ where: { accountId, userId: { in: off } }, data: { enabled: false, missed: null } })
   if (plan.length) kis.passNow()
   return state(prisma, deps, accountId)
 }

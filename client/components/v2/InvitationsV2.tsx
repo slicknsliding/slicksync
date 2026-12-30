@@ -101,7 +101,7 @@ export function InvitationsV2({ requests, invites, arrange, inviteArrange, view,
     </button>
   );
   const reqButtons = (r: V2Request) => r.status === 'pending' ? (
-    <span className="flex gap-2">
+    <span className="v2-foot-stack flex gap-2">
       <V2Button onClick={() => onReject(r)} disabled={busy.has(r.id)}>Reject</V2Button>
       <V2Button primary onClick={() => onApprove(r)} disabled={busy.has(r.id)}>Approve</V2Button>
     </span>
@@ -111,7 +111,7 @@ export function InvitationsV2({ requests, invites, arrange, inviteArrange, view,
   const reqTile = (r: V2Request) => (
     <Link key={r.id} href={`/invitations/${r.invitationId}`} className="v2-link">
       <V2Card footer="" action={reqButtons(r)}>
-        <div className="flex items-center gap-3.5 min-w-0">
+        <div className="v2-card-head flex items-center gap-3.5 min-w-0">
           <UserAvatar userId={r.id} name={r.name} email={r.email} size="lg" />
           <div className="flex-1 min-w-0">
             <div className="text-[17px] font-semibold text-default break-words min-w-0">{r.name}</div>
@@ -157,7 +157,7 @@ export function InvitationsV2({ requests, invites, arrange, inviteArrange, view,
   const invTile = (i: V2Invite) => (
     <V2Item key={i.id} view="card" href={`/invitations/${i.id}`} items={menu(i)} menuLabel={`${i.code} options`} arranging={arrange.arranging}>
       <V2Card action={inviteAction(i)}>
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="v2-card-head flex items-center gap-3 min-w-0">
           {bar(i, 'h-10')}
           <div className="flex-1 min-w-0">
             <div className="text-lg font-semibold text-default font-mono tracking-wider truncate">{i.code}</div>

@@ -1929,6 +1929,19 @@ html[data-motion="reduced"] .animate-spin {
 @media (max-width: 420px) { .menu-where { display: none; } }
 /* One-row bar, scrolled: the bell and palette dock at its right end, so the links stop short of them. */
 .nebula-inline-docked { padding-right: 96px; }
+/* Phones, scrolled: the logo stays centered between two spacers, and moves left only when the bell
+   and palette docked at the right end (TopbarActions) would touch it. A name that still doesn't fit
+   wraps onto a second line, which is clipped away, so the mark is left on its own. */
+@media (max-width: 767px) {
+  .nebula-logo-docked { gap: 0; }
+  .nebula-logo-docked::before, .nebula-logo-docked::after { content: ''; flex: 1 1 0; min-width: calc(2.5rem + 6px); }
+  .nebula-logo-docked-actions::after { min-width: calc(3.25rem + 17px); }
+  .nebula-logo-docked-account::after { min-width: calc(7.625rem + 14px); }
+  .nebula-logo-docked > a { flex: 0 1 auto; flex-wrap: wrap; row-gap: 4rem; height: 2.5rem; clip-path: inset(-3rem); }
+  .nebula-logo-docked-small > a { height: 2rem; }
+  /* The mark shrinks no further than the glyph in it: in less room than that (max-width turns negative) it goes. */
+  .nebula-logo-docked > a > [data-fx-logo] { flex-shrink: 1; min-width: 0; max-width: calc((100% - 1.75rem) * 999); height: auto; aspect-ratio: 1; overflow: hidden; }
+}
 
 /* Page design v2 (components/v2). */
 .v2-status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; }
@@ -2090,6 +2103,30 @@ select:not(.appearance-none) {
   .v2-grid[data-cards-phone="S"] .v2-card-foot { padding-top: 6px; justify-content: flex-end; }
   .v2-grid[data-cards-phone="S"] .v2-card-foot > span:first-child { display: none; }
   .v2-grid[data-cards-phone="S"] .text-\[17px\], .v2-grid[data-cards-phone="S"] .text-lg { font-size: 14.5px; }
+  /* Two per row on a phone is narrower than any card on a wider screen: the
+     picture takes a line of its own (the menu button stays in the corner) and
+     the name and pills under it get the card's whole width. A pill longer
+     than that is cut short instead of poking out of the card. */
+  .v2-grid[data-cards-phone="S"] .v2-card-head { flex-direction: column; align-items: flex-start; gap: 8px; padding-right: 0; }
+  .v2-grid[data-cards-phone="S"] .v2-card-head > .flex-1 { flex: none; width: 100%; }
+  .v2-grid[data-cards-phone="S"] .v2-card .v2-chip { max-width: 100%; min-width: 0; overflow: hidden; }
+  .v2-grid[data-cards-phone="S"] .v2-card .v2-chip:not(:has(*)) { display: inline-block; text-overflow: ellipsis; }
+  .v2-grid[data-cards-phone="S"] .v2-card .v2-chip > .v2-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* A group card's Limits and Sync, and a join request's Reject and Approve,
+     do not fit side by side at that width: one under the other, each as wide
+     as the card. */
+  .v2-grid[data-cards-phone="S"] .v2-foot-stack { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; align-items: stretch; gap: 6px; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-stack > span, .v2-grid[data-cards-phone="S"] .v2-foot-stack > span > span { display: flex; width: 100%; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-stack button { width: 100%; justify-content: center; }
+}
+/* The smallest phones: a group card's grip, two arrows and eye need more room
+   than the card has while arranging, so they sit closer together. Their wider
+   tap area is trimmed sideways to match, so no button takes its neighbor's taps. */
+@media (max-width: 374px) {
+  .v2-grid[data-cards-phone="S"] .v2-foot-tools { flex: 0 1 auto; min-width: 0; gap: 2px; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-tools > span { display: contents; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-tools .arrange-icon { flex: 0 1 30px; min-width: 0; }
+  .v2-grid[data-cards-phone="S"] .v2-foot-tools .arrange-icon::after { inset: -7px -1px !important; }
 }
 /* Continue Watching banner cards (components/dashboard/ContinueBanners.tsx):
    sized by their own width, so Arrange's stretch handle tightens or grows them. */

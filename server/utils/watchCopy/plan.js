@@ -171,11 +171,12 @@ function plan(source, dest, opts = {}, { isPresent = null } = {}) {
     items.push({ ...base, outcome: p.outcome, to: describe(dst), changes: p.changes, detail: detailOf(p.changes) })
   }
   items.sort((a, b) => (source.get(b.key)?.lastActivity || 0) - (source.get(a.key)?.lastActivity || 0))
-  const count = (o) => items.filter((i) => i.outcome === o).length
-  return {
-    items,
-    totals: { found: items.length, copy: count('copy'), there: count('there'), further: count('further'), match: count('match'), missing: count('missing') },
-  }
+  return { items, totals: totalsOf(items) }
 }
 
-module.exports = { plan, planTitle, describe, detailOf, furthest, epKey, FINISHED }
+function totalsOf(items) {
+  const count = (o) => items.filter((i) => i.outcome === o).length
+  return { found: items.length, copy: count('copy'), there: count('there'), further: count('further'), match: count('match'), missing: count('missing') }
+}
+
+module.exports = { plan, planTitle, totalsOf, describe, detailOf, furthest, epKey, FINISHED }

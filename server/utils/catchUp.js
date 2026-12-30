@@ -22,6 +22,7 @@
 
 const { recordDiscreteWatch } = require('./discreteWatch')
 const { mapLimit } = require('./mapLimit')
+const { airedAt, resolveAccountTimezone } = require('./dateUtils')
 
 const SERVER_CONCURRENCY = 4
 const PROFILE_LABEL = 'Caught up'
@@ -102,7 +103,11 @@ async function showsFor(prisma, accountId, userId, { fetchMeta } = {}) {
   return offered.slice(0, PICKER_SHOWS)
 }
 
-const aired = (released, now) => !released || Number.isNaN(Date.parse(released)) || Date.parse(released) <= now
+/** Out by the rule Up next goes by (dateUtils.airedAt). An episode with no date counts as out. */
+function aired(released, now, timeZone) {
+  const at = airedAt(released, timeZone)
+  return at === null || at <= now
+}
 
 /** Every episode of a show, oldest first, with which are already watched here. */
 async function episodesFor(prisma, decrypt, accountId, userId, showId, { createProvider, fetchMeta } = {}) {
@@ -170,10 +175,11 @@ async function start(prisma, decrypt, accountId, userId, { showId, season, episo
     startedAt: new Date(now).toISOString(),
   }
   jobs.set(userId, job)
-  let list, targets, provider
+  let list, targets, provider, timeZone
   try {
     list = await episodesFor(prisma, decrypt, accountId, userId, showId, deps)
-    targets = list.episodes.filter(upTo(s, ep)).filter((e) => aired(e.released, now))
+    timeZone = await resolveAccountTimezone(prisma, accountId)
+    targets = list.episodes.filter(upTo(s, ep)).filter((e) => aired(e.released, now, timeZone))
     if (!targets.length) throw fail('No aired episodes up to there')
     const person = await personFor(prisma, accountId, userId)
     provider = providerFor(person, decrypt, deps.createProvider)
@@ -216,8 +222,11 @@ async function start(prisma, decrypt, accountId, userId, { showId, season, episo
         if (!serverEpisodes) {
           job.server.state = 'not-there'
         } else {
-          const todo = serverEpisodes.filter(upTo(s, ep)).filter((e) => e.season > 0 && aired(e.premiere, now) && !e.played)
-          const last = serverEpisodes.find((e) => e.season === s && e.episode === ep)
+          const out = serverEpisodes.filter(upTo(s, ep)).filter((e) => e.season > 0 && aired(e.premiere, now, timeZone))
+          const todo = out.filter((e) => !e.played)
+          // The newest one that is out, not the one picked: the server marks
+          // everything up to the episode it is given.
+          const last = out.reduce((a, e) => (!a || !upTo(a.season, a.episode)(e) ? e : a), null)
           if (todo.length && last && await provider.playedUpTo(last.itemId).catch(() => false)) {
             job.server = { state: 'done', marked: todo.length, total: todo.length, how: 'played-up-to' }
             record.serverIds.push(...todo.map((e) => e.itemId))

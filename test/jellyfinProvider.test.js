@@ -172,6 +172,40 @@ test('household: each profile is read with its own sign-in and its viewing carri
   }
 })
 
+test('household: a named profile that is not signed in is never read or written as the main sign-in', async () => {
+  const original = global.fetch
+  const seen = []
+  global.fetch = async (url, opts) => {
+    const token = /Token="([^"]+)"/.exec(String(opts?.headers?.Authorization || ''))?.[1]
+    seen.push(`${token} ${opts?.method || 'GET'} ${new URL(url).pathname}`)
+    return { ok: true, status: 200, text: async () => JSON.stringify({ Items: [] }) }
+  }
+  const make = (resolveProfiles) => createJellyfinProvider({ serverUrl: 'https://aio.test/jellyfin', token: 'owner-token', userId: 'owner', serverKind: 'aiometadata', serverId: 'srv-gone', slicksyncUserId: 'person-g', resolveProfiles })
+  try {
+    // Kid is signed in; Sam's sign-in was dropped (or Sam is skipped, or a person of their own now).
+    const provider = make(async () => [{ jellyfinUserId: 'kid', name: 'Kid', token: 'kid-token' }])
+    const calls = [
+      () => provider.watchState('Sam'), () => provider.setPlayedAt('i1', Date.now(), 'Sam'), () => provider.setPlayed('i1', false, 'Sam'),
+      () => provider.setPosition('i1', 5000, 'Sam'), () => provider.playedState('i1', 'Sam'), () => provider.clearResume('i1', 'Sam'), () => provider.setFavorite('i1', true, 'Sam'),
+    ]
+    for (const call of calls) await assert.rejects(call, (e) => e.code === 'PROFILE_NOT_SIGNED_IN' && e.status === 409 && /^Sam is not signed in/.test(e.message))
+    assert.deepEqual(seen, [], 'nothing was asked of the server, least of all as the main sign-in')
+    // The one that is signed in is itself; no name is the main sign-in, as ever.
+    await provider.setPlayed('i1', true, 'Kid')
+    await provider.setPlayed('i1', true)
+    assert.deepEqual(seen, ['kid-token POST /jellyfin/UserPlayedItems/i1', 'owner-token POST /jellyfin/UserPlayedItems/i1'])
+    // A list that could not be loaded says so, and reads nothing either.
+    seen.length = 0
+    const down = make(async () => { throw new Error('database is away') })
+    await assert.rejects(() => down.watchState('Kid'), (e) => !e.code && /household profiles/.test(e.message))
+    // A sign-in with no household list at all (a merged person's): the same.
+    await assert.rejects(() => make(undefined).watchState('Kid'), (e) => e.code === 'PROFILE_NOT_SIGNED_IN')
+    assert.deepEqual(seen, [])
+  } finally {
+    global.fetch = original
+  }
+})
+
 test('ids split into title, season and episode - a prefixed id keeps its prefix', () => {
   const { splitStremioId } = require('../server/providers/jellyfin')
   assert.deepEqual(splitStremioId('tt0903747:1:2'), { base: 'tt0903747', season: '1', episode: '2' })
