@@ -91,6 +91,22 @@ const playsThroughAiostreams = (u) => u.providerType === 'jellyfin' && u.jellyfi
 // word is still playing, not paused.
 const APP_QUIET_STILL_PLAYING_MS = 3 * 60 * 1000
 
+// Nuvio saves a title's spot when its player is paused, stopped or left, and
+// says nothing while it plays. A save that lands while the stream is open is
+// therefore the pause. The stream reading on well after that save is the
+// resume; a save from the stream's first seconds is the app opening the title.
+const NUVIO_SAVE_AFTER_START_MS = 15 * 1000
+const NUVIO_READ_ON_MS = 90 * 1000
+
+/** When a Nuvio person paused this stream's title, from their own save, or null. */
+function nuvioPausedAt(existing, startMs, lastSeenMs, now = Date.now()) {
+  const saved = existing?.nuvioCheckpointAt
+  if (typeof saved !== 'number' || !Number.isFinite(saved) || saved > now) return null
+  if (saved < startMs + NUVIO_SAVE_AFTER_START_MS) return null
+  if (lastSeenMs > saved + NUVIO_READ_ON_MS) return null
+  return saved
+}
+
 // How far before the stream opened a native session may have started or
 // last been written and still be this viewing (the provider's own clock and
 // its checkpoint cadence run a little apart from the proxy's).
@@ -631,6 +647,7 @@ async function mergeProxyNowPlaying(prisma, accountId, users, watchSessionNowPla
       continue
     }
     const existingTitleMatches = !!existing
+    const nuvioPause = nuvioPausedAt(existing, earliestStartTime.getTime(), representative.lastSeenAt.getTime())
     // A matched show's episode, read from the stream's name: the card says
     // "Season 2, Episode 6" and gets the episode's name like any other
     // (nowPlayingEstimate.js), before the app itself reports the viewing.
@@ -669,7 +686,7 @@ async function mergeProxyNowPlaying(prisma, accountId, users, watchSessionNowPla
       // A live report that already moved its position on says when it stood
       // there (positionAt); counting from its report time as well would add
       // the time since twice. Paused: it stands still.
-      positionAt: existing?.paused === true || !existingTitleMatches || typeof existing.lastPosition !== 'number'
+      positionAt: existing?.paused === true || nuvioPause != null || !existingTitleMatches || typeof existing.lastPosition !== 'number'
         ? null
         : typeof existing.positionAt === 'number'
           ? existing.positionAt
@@ -678,6 +695,8 @@ async function mergeProxyNowPlaying(prisma, accountId, users, watchSessionNowPla
             : null,
       // Their app saved it at a pause and has said nothing since (pausedOnJellyfin).
       ...(pausedReport?.paused ? { paused: true } : {}),
+      // Their Nuvio app saved the spot during this stream and it has not read on since.
+      ...(nuvioPause != null ? { paused: true, pausedAtTimestamp: nuvioPause } : {}),
       // A guessed title's position is its last checkpoint plus the time played
       // since; so is one whose app went quiet while the stream played on.
       ...(existing?.item?.guessed || pausedReport?.stillPlaying ? { positionEstimated: true } : {}),
@@ -704,7 +723,7 @@ async function mergeProxyNowPlaying(prisma, accountId, users, watchSessionNowPla
       // found it still open) - what the "Live - updated 8 s ago" label on the
       // cards counts from. Display only; nothing here merges on it.
       // A paused card counts from the pause instead ("Paused · 3 min ago").
-      reportedAtTimestamp: pausedReport?.paused ? pausedReport.reportedAtTimestamp : mostRecentPollConfirmation.getTime(),
+      reportedAtTimestamp: pausedReport?.paused ? pausedReport.reportedAtTimestamp : nuvioPause != null ? nuvioPause : mostRecentPollConfirmation.getTime(),
       // Elapsed time we can actually stand behind, in seconds - real
       // wall-clock elapsed while the connection is confirmed live, but
       // frozen once we can no longer confirm that rather than continuing to

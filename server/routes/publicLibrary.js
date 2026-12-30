@@ -3097,6 +3097,13 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
         const at = Date.parse(item?.state?.lastWatched || '');
         return Number.isFinite(at) ? at : (s.updatedAt ? s.updatedAt.getTime() : null);
       };
+      // Nuvio's own save time for the title, when its library has one (a pause shows by it).
+      const nuvioCheckpoint = (s) => {
+        if (user.providerType !== 'nuvio') return null;
+        const item = libraryCache.find(i => baseOf(i?._id || i?.id) === baseOf(s.itemId));
+        const at = Date.parse(item?.state?.lastWatched || '');
+        return Number.isFinite(at) ? at : null;
+      };
       const { stremioSaveFields } = require('../utils/metricsBuilder');
       const nowPlaying = (user.providerType === 'jellyfin' ? [] : activeSessions)
         .filter(s => !hasReachedEnd(s.lastPosition, s.totalDuration))
@@ -3120,6 +3127,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
           stremioAppUrl: buildStremioLinks(s.itemId, s.itemType === 'series' ? 'series' : 'movie', s.season, s.episode).appUrl,
           nuvioAppUrl: buildNuvioAppUrl(s.itemType === 'series' ? 'series' : 'movie', s.itemId),
         } : {}),
+        ...(nuvioCheckpoint(s) != null ? { nuvioCheckpointAt: nuvioCheckpoint(s) } : {}),
         ...(nuvioSave(s) !== undefined ? { nuvioSavedAt: nuvioSave(s), ...(nuvioSave(s) != null ? { reportedAtTimestamp: nuvioSave(s) } : {}) }
           : s.updatedAt ? { reportedAtTimestamp: s.updatedAt.getTime() } : {}),
         ...(stremioSaveFields(user, s, Date.now()) || {})

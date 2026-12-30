@@ -542,7 +542,9 @@ async function buildNowPlaying(prisma, accountIdValue, activeUsers) {
     // by the library read's ~15-minute freshness window would leave a
     // finished viewing on screen long after it stopped.
     if (user.providerType === 'jellyfin') continue
-    const nuvioSavedAt = user.providerType === 'nuvio' ? (nuvioCheckpointAt(accountIdValue, user, session, libraries) ?? session.updatedAt?.getTime() ?? null) : null
+    // Nuvio's own save time for the title; the session row's time stands in for the label only.
+    const nuvioCheckpoint = user.providerType === 'nuvio' ? nuvioCheckpointAt(accountIdValue, user, session, libraries) : null
+    const nuvioSavedAt = user.providerType === 'nuvio' ? (nuvioCheckpoint ?? session.updatedAt?.getTime() ?? null) : null
     const fromSaves = stremioSaveFields(user, session, Date.now())
     if (fromSaves?.stremioEnded) continue
 
@@ -577,6 +579,7 @@ async function buildNowPlaying(prisma, accountIdValue, activeUsers) {
       // When the provider's checkpoint was last written, for the "Last seen"
       // label on the cards. For Nuvio that is Nuvio's own save time, which a
       // background refresh of the session row can't move forward.
+      ...(nuvioCheckpoint != null ? { nuvioCheckpointAt: nuvioCheckpoint } : {}),
       ...(nuvioSavedAt != null ? { reportedAtTimestamp: nuvioSavedAt, nuvioSavedAt }
         : session.updatedAt ? { reportedAtTimestamp: session.updatedAt.getTime() } : {}),
       ...(fromSaves || {}),
