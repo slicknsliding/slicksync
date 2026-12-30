@@ -1,5 +1,35 @@
 [
   {
+    "version": "1.118.0",
+    "date": "2026-12-29",
+    "title": "1.118.0 - Next episode in Continue Watching, clearer Keep in step, and safer merges",
+    "features": [
+      "Next episode in Continue Watching, a new switch per person, off by default. Open a person, then AIOSync (Copy watch history in the newer page design), scroll to Keep in step and switch it on. When Keep in step brings a finished episode to their Jellyfin, AIOStreams or AIOMetadata sign-in, the one after it is started one second in, so the show stays in Continue Watching as it does on Stremio and Nuvio. Only an episode that is out, never one already started or finished there, and one per show. It is not a resume point: it never goes to their other apps and doesn’t count as watch time.",
+      "Keep in step says when something didn’t arrive. A title that Stremio, AIOStreams or AIOMetadata can’t find is listed under Recently moved as “Couldn’t find it on” that app, and on the person’s row in Keep my apps in step while it’s the latest thing there. A title an app keeps refusing is listed as “Couldn’t update” once the retries stop. A Jellyfin library stays quiet about titles it doesn’t have.",
+      "Merge back waits until a merge is undone. Merging a separated profile back while its person is merged with someone else, or has another sign-in merged in, removed that other person too. Merge back now changes nothing and says which merge to undo first.",
+      "The “Open titles with” picker now says AIOStreams is on iPhone and iPad too."
+    ],
+    "bugFixes": [
+      "Undo merge gives a separated household profile back to its own person. It could stay with the other person after Undo merge, when its person had moved to Nuvio or Stremio first. Undo merge now hands it back, in chains of merges and for most merges made on older versions too.",
+      "A stopping point further in than a title runs no longer marks it watched. Where a title is shorter on one app (another cut on Jellyfin, or the usual runtime on AIOStreams and AIOMetadata), Keep in step and Copy watch history now place it just short of the end on that app.",
+      "A longer cut on AIOMetadata is no longer read as finished part-way. The file’s own length is used when AIOMetadata gives it.",
+      "A show marked watched stays cleared in Stremio. An older stopping point from another app no longer brings it back into Continue Watching, and a show marked watched as a whole is written to Stremio once, not on every pass.",
+      "An episode finished right after it airs reaches Stremio, and one finished in Stremio reaches the other apps.",
+      "A special started in one app and finished in another is now finished where it was started too. One finished on Stremio or Nuvio is no longer put back to partway, and one finished or further along on Jellyfin, AIOStreams or AIOMetadata is left as it is.",
+      "Anime with a Kitsu id that is new to Stremio opens at the episode they stopped in. A show Stremio lists by one id and plays by another keeps its real episode. Stopping points an older version saved in Nuvio or Stremio at a season that doesn’t exist are put right, by Keep in step and by Copy watch history.",
+      "A live channel in someone’s Stremio library is left as it is.",
+      "Copy watch history lists as “will copy” only what the copy writes.",
+      "Up next and “Caught up to here” wait for the episode’s own day. An episode with only an air date counted as out the evening before in the Americas. Episodes released together no longer show under the day before in Coming up.",
+      "A household profile that isn’t signed in is never read as the main one. On AIOStreams and AIOMetadata, Keep in step, Copy watch history and Remove from Activity used the main sign-in in its place. That profile is now left out, or named as needing reconnecting, and the main profile is left alone.",
+      "A renamed household profile keeps its viewing and its places. A rename, or two profiles trading names, no longer mixes up daily limits, Remove from Activity or Separate, and the profile keeps its places in Keep in step.",
+      "Keep in step after a merge: a person’s own sign-in is left out of a setting that arrives with a merge unless they chose it, a second Stremio profile stays on its row, and saving Keep my apps in step leaves each row with the person who holds it.",
+      "A new Nuvio account is no longer skipped. An account with no saved profile yet now has its Profile 1 here: collections are backed up, the Continue Watching row is placed on its Home, and limits can be set on it.",
+      "Remove from Activity on AIOMetadata looks in a profile added since the last sign-in, says when a profile is behind a PIN or needs reconnecting, leaves other profiles alone when the main one has a PIN, and is offered for a sign-in that came from a merge.",
+      "Keep my apps in step keeps the newest list of profiles, so a profile added a moment ago can be saved.",
+      "Phones: cards at two per row keep everything inside, a group card’s arrange buttons stay inside the card on narrow phones, and the logo in the top bar stays clear of the search button."
+    ]
+  },
+  {
     "version": "1.117.0",
     "date": "2026-12-22",
     "title": "1.117.0 - Lighter pages, and tabs that keep working after an update",
