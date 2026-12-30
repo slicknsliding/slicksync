@@ -149,6 +149,41 @@ test('people watching: each once, no unknown device, nobody paused', opts, () =>
   assert.equal(lib.watchingPeople(null, NOW), 0)
 })
 
+test('a person is watching if any row plays, else paused if any is, else nothing', opts, () => {
+  assert.deepEqual(lib.personPlaying([seen, paused, started, live], NOW), { state: 'watching', row: started })
+  assert.deepEqual(lib.personPlaying([seen, paused], NOW), { state: 'paused', row: paused })
+  for (const rows of [[seen], [], null, undefined]) assert.equal(lib.personPlaying(rows, NOW), null)
+})
+
+test('people playing: each once, no unknown device, nobody only last seen', opts, () => {
+  const by = (id, row, over) => ({ ...row, user: { id }, ...over })
+  const rows = [by('a', paused), by('a', live), by('b', seen), by('b', paused), by('c', seen), by('d', live, { unknownDevice: {} })]
+  assert.deepEqual([...lib.peoplePlaying(rows, NOW)], [
+    ['a', { state: 'watching', row: rows[1] }],
+    ['b', { state: 'paused', row: rows[3] }],
+  ])
+  assert.equal(lib.peoplePlaying(null, NOW).size, 0)
+})
+
+test('someone playing stops counting as time passes with no word from the app', opts, () => {
+  const rows = [{ ...live, user: { id: 'a' } }]
+  assert.equal(lib.peoplePlaying(rows, NOW).get('a').state, 'watching')
+  assert.equal(lib.peoplePlaying(rows, NOW + lib.LIVE_WINDOW_MS).size, 0)
+})
+
+test('the pause age is the tag without its word', opts, () => {
+  assert.equal(lib.pausedAge(paused, NOW), '3 min')
+  assert.equal(lib.pausedAge({ ...paused, pausedAtTimestamp: ago(70 * MIN) }, NOW), '1 h')
+  assert.equal(lib.pausedAge(paused, ago(3 * MIN)), 'just now')
+  assert.equal(lib.pausedAge(seen, NOW), null)
+})
+
+test('the paused line names the title and the age, without what is not known', opts, () => {
+  assert.equal(lib.pausedLine('Dune: Part Two', '3 min'), 'Paused Dune: Part Two · 3 min')
+  assert.equal(lib.pausedLine('', 'just now'), 'Paused · just now')
+  assert.equal(lib.pausedLine('', null), 'Paused')
+})
+
 test('the Paused tag says how long, and only for a pause the app reported', opts, () => {
   const tag = (ms) => lib.pausedTag({ paused: true, reportedAtTimestamp: ago(ms) }, NOW)
   assert.equal(tag(59_000), 'Paused · just now')

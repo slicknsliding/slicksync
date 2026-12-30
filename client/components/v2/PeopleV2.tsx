@@ -21,6 +21,8 @@ import { GroupPicture } from './GroupPicture';
 import { ArrangeSection } from '@/components/ui/Arrange';
 import type { PageArrange } from '@/lib/arrange';
 import { pinFirst } from '@/lib/arrange-core';
+import { pausedAge, pausedLine, type FreshnessRow } from '@/lib/playbackFreshness';
+import { useSharedNowText } from '@/lib/useSharedNow';
 import { V2AppPill, V2Button, V2Card, V2DragHint, V2Grid, V2Grip, V2Item, V2List, V2Status, type V2CardMenuItem, type V2Tone } from './V2Bits';
 import { syncWords, useV2Sync, type V2Sync } from './V2Sync';
 import { SyncHistoryPopup } from '@/components/user/SyncHistoryButton';
@@ -58,15 +60,19 @@ function watched(minutes: number) {
   return m ? `${h} h ${String(m).padStart(2, '0')} min` : `${h} h`;
 }
 
+/** What someone is playing or has paused. The title is empty when it isn't known. */
+export type V2Playing = { state: 'watching' | 'paused'; title: string; row: FreshnessRow };
+
 /** The one status a person shows, and the line under it. */
-function statusOf(p: V2Person, watching: string | undefined, sync: V2Sync): { tone: V2Tone; words: string; line: string; lineTitle?: string } {
+function statusOf(p: V2Person, playing: V2Playing | undefined, pausedFor: string, sync: V2Sync): { tone: V2Tone; words: string; line: string; lineTitle?: string } {
   const seen = p.lastSeen === 'Never' ? 'Never seen watching' : `Last seen ${p.lastSeen}`;
   if (p.connectionError) return { tone: 'warn', words: 'Needs a fix', line: `${p.appLabel} sign-in stopped working`, lineTitle: p.connectionError };
   if (p.status === 'expired') return { tone: 'off', words: 'Switched off', line: seen };
   const sw = p.hasAddons === false ? null : syncWords(sync);
-  // Only a sync that is off or running is worth saying beside "Watching now".
+  // Only a sync that is off or running is worth saying beside "Watching now" or "Paused".
   const trouble = sw && sync.kind !== 'synced' && sync.kind !== 'checking' ? sw.words : '';
-  if (watching !== undefined) return { tone: 'live', words: 'Watching now', line: [watching ? `Watching ${watching}` : 'Watching now', trouble].filter(Boolean).join(' · ') };
+  if (playing?.state === 'paused') return { tone: 'paused', words: 'Paused', line: [pausedLine(playing.title, pausedFor), trouble].filter(Boolean).join(' · ') };
+  if (playing) return { tone: 'live', words: 'Watching now', line: [playing.title ? `Watching ${playing.title}` : 'Watching now', trouble].filter(Boolean).join(' · ') };
   if (!sw) return { tone: 'ok', words: 'Connected', line: seen };
   return { ...sw, line: seen };
 }
@@ -79,8 +85,8 @@ type Props = {
   /** Hiding for single people. */
   peopleArrange: PageArrange;
   view: 'grid' | 'list';
-  /** Who is watching right now, and what (empty string when the title isn't known). */
-  watching: Map<string, string>;
+  /** Who is watching or paused right now, and what. */
+  playing: Map<string, V2Playing>;
   syncing: Set<string>;
   onSync: (p: V2Person) => void;
   onFix: (p: V2Person) => void;
@@ -122,7 +128,7 @@ function SignInPill({ p, onFix }: { p: V2Person; onFix: (p: V2Person) => void })
   );
 }
 
-export function PeopleV2({ people, groups, arrange, peopleArrange, view, watching, syncing, onSync, onFix, onReloadAddons, onImportAddons, onToggleActive, onDelete, selecting = false, selectedIds, onToggleSelect, pins, strategyFor }: Props) {
+export function PeopleV2({ people, groups, arrange, peopleArrange, view, playing, syncing, onSync, onFix, onReloadAddons, onImportAddons, onToggleActive, onDelete, selecting = false, selectedIds, onToggleSelect, pins, strategyFor }: Props) {
   const router = useRouter();
   // Sync history, opened from a card's ⋯ menu: it points at that ⋯.
   const [historyFor, setHistoryFor] = useState<V2Person | null>(null);
@@ -234,7 +240,7 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
                   <SortableContext items={members.map((p) => p.id)} strategy={strategyFor?.(members.map((p) => p.id)) ?? rectSortingStrategy}>
                     <V2Grid stretch={{ arrange: arrange, id: key }}>
                       {members.map((p) => (
-                        <PersonTile key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} onFix={onFix} onSync={onSync} />
+                        <PersonTile key={p.id} p={p} playing={playing.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} onFix={onFix} onSync={onSync} />
                       ))}
                     </V2Grid>
                   </SortableContext>
@@ -243,7 +249,7 @@ export function PeopleV2({ people, groups, arrange, peopleArrange, view, watchin
                   <SortableContext items={members.map((p) => p.id)} strategy={strategyFor?.(members.map((p) => p.id)) ?? verticalListSortingStrategy}>
                     <V2List>
                       {members.map((p) => (
-                        <PersonRow key={p.id} p={p} watching={watching.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} onFix={onFix} />
+                        <PersonRow key={p.id} p={p} playing={playing.get(p.id)} syncing={syncing.has(p.id)} itemProps={itemProps(p)} action={action(p)} pinMark={pinMark(p)} onFix={onFix} />
                       ))}
                     </V2List>
                   </SortableContext>
@@ -277,7 +283,7 @@ function menuButtonOf(id: string): DOMRect | null {
 
 type CardParts = {
   p: V2Person;
-  watching: string | undefined;
+  playing: V2Playing | undefined;
   syncing: boolean;
   itemProps: Omit<React.ComponentProps<typeof V2Item>, 'view' | 'children'>;
   action: React.ReactNode;
@@ -287,13 +293,14 @@ type CardParts = {
   onSync?: (p: V2Person) => void;
 };
 
-function usePersonStatus(p: V2Person, watching: string | undefined, syncing: boolean) {
+function usePersonStatus(p: V2Person, playing: V2Playing | undefined, syncing: boolean) {
+  const pausedFor = useSharedNowText((now) => pausedAge(playing?.row, now) ?? '');
   const sync = useV2Sync({ userId: p.id, syncing, enabled: p.hasAddons !== false && p.status !== 'expired' && !p.connectionError });
-  return statusOf(p, watching, sync);
+  return statusOf(p, playing, pausedFor, sync);
 }
 
-function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, onSync }: CardParts) {
-  const st = usePersonStatus(p, watching, syncing);
+function PersonTile({ p, playing, syncing, itemProps, action, pinMark, onFix, onSync }: CardParts) {
+  const st = usePersonStatus(p, playing, syncing);
   return (
     <V2Item view="card" {...itemProps} working={syncing} className={`h-full ${itemProps.className ?? ''}`}>
       {/* Phones: swipe the card to the left for Sync and Open. */}
@@ -331,8 +338,8 @@ function PersonTile({ p, watching, syncing, itemProps, action, pinMark, onFix, o
   );
 }
 
-function PersonRow({ p, watching, syncing, itemProps, action, pinMark, onFix }: CardParts) {
-  const st = usePersonStatus(p, watching, syncing);
+function PersonRow({ p, playing, syncing, itemProps, action, pinMark, onFix }: CardParts) {
+  const st = usePersonStatus(p, playing, syncing);
   return (
     <V2Item view="row" {...itemProps} working={syncing}>
       <UserAvatar userId={p.id} name={p.name} email={p.email} colorIndex={p.colorIndex} src={p.avatarUrl || undefined} useGravatar={p.useGravatar} size="md" />

@@ -47,6 +47,9 @@ import type { DragEndEvent } from '@dnd-kit/core';
 import { pinnedMove, pinnedStrategy, slotFill, type PinnedItem } from '@/lib/pinnedMove';
 import { useVaultDrag } from '@/components/providers/VaultDragContext';
 import { formatLastSync, formatRelativeTime } from '@/lib/relativeTime';
+import { nowPlayingCountText } from '@/lib/playbackFreshness';
+import { usePeoplePlaying } from '@/lib/useNowPlayingCounts';
+import { sameOr, useNowPlayingRefresh } from '@/lib/useNowPlayingRefresh';
 import { showPersonDeletedWithUndo } from '@/components/ui/undoToast';
 import { usePageArrangement, usePageDesign, usePinned, useSavedFilter, useSyncAllPreview } from '@/lib/arrange';
 import { useListRefresh } from '@/lib/listRefresh';
@@ -61,7 +64,7 @@ import { PEOPLE_SORTS, sortPeople, type PeopleSort } from '@/lib/peopleSort';
 import { useArriveOnce, useWarmOnRest } from '@/lib/hooks/useListTouches';
 import { V2SelectButton } from '@/components/v2/V2Bits';
 import { ArrangeBar, ArrangeButton, HiddenTray } from '@/components/ui/Arrange';
-import { PeopleV2, NO_GROUP_KEY, type V2Group, type V2Person } from '@/components/v2/PeopleV2';
+import { PeopleV2, NO_GROUP_KEY, type V2Group, type V2Person, type V2Playing } from '@/components/v2/PeopleV2';
 import { peopleInOrder, rememberPeopleOrder } from '@/lib/peopleOrder';
 import { PersonPeek, type PeekPerson, type PeekPlaying } from '@/components/user/PersonPeek';
 import { SwipeActions } from '@/components/ui/SwipeActions';
@@ -226,11 +229,13 @@ export default function UsersPage() {
   // users/groups fetch above so a metrics-endpoint hiccup can't block the
   // page's main data from loading. Only who is watching is asked for, not
   // the whole feed.
-  useEffect(() => {
+  const refreshNowPlaying = useCallback(() => {
     api.getNowPlaying('30d')
-      .then((data) => setNowPlaying(data.nowPlaying || []))
+      .then((data) => setNowPlaying((prev) => sameOr(prev, data.nowPlaying || [])))
       .catch(() => {});
   }, []);
+  useEffect(() => { refreshNowPlaying(); }, [refreshNowPlaying]);
+  useNowPlayingRefresh(refreshNowPlaying, nowPlaying.length > 0);
 
   // Transform users for display
   const usersDisplay = useMemo<UserDisplay[]>(() => {
@@ -304,14 +309,16 @@ export default function UsersPage() {
   }, [users, groups]);
 
   const dormantCount = usersDisplay.filter((u) => u.dormant).length;
+  // Who is playing something and who has it paused; someone only last seen is in neither.
+  const peopleNow = usePeoplePlaying(nowPlaying);
+  const watchingCount = [...peopleNow.values()].filter((p) => p.state === 'watching').length;
   // v2's filters: who is watching, who needs a fix, who is switched off.
-  const watchingIds = useMemo(() => new Set(nowPlaying.map((np) => np.user.id)), [nowPlaying]);
   const fixCount = usersDisplay.filter((u) => !!u.providerConnectionError).length;
   const offCount = usersDisplay.filter((u) => u.status === 'expired').length;
   const matchesFilter = (user: UserDisplay) => {
     switch (peopleFilter) {
       case 'dormant': return user.dormant;
-      case 'watching': return watchingIds.has(user.id);
+      case 'watching': return peopleNow.get(user.id)?.state === 'watching';
       case 'fix': return !!user.providerConnectionError;
       case 'off': return user.status === 'expired';
       default: return true;
@@ -451,14 +458,13 @@ export default function UsersPage() {
     return registerDragEndHandler(handleDragEnd);
   }, [pinnedItems, setPinOrder, users, filteredUsers, registerDragEndHandler, v2, v2Groups, v2GroupKeyOf, peopleSort]);
 
-  const watchingTitles = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const np of nowPlaying) if (!m.has(np.user.id)) m.set(np.user.id, np.item?.titlePending ? '' : (np.item?.name || ''));
-    return m;
-  }, [nowPlaying]);
+  const v2Playing = useMemo(() => new Map<string, V2Playing>(
+    [...peopleNow].map(([id, { state, row }]) => [id, { state, row, title: row.item?.titlePending ? '' : (row.item?.name || '') }]),
+  ), [peopleNow]);
   const v2Summary = (() => {
     const parts = [`${users.length} ${users.length === 1 ? 'person' : 'people'} in ${groups.length} group${groups.length === 1 ? '' : 's'}`];
-    if (activeCount) parts.push(`${activeCount} watching`);
+    const counts = nowPlayingCountText({ watching: watchingCount, paused: peopleNow.size - watchingCount });
+    if (counts) parts.push(counts);
     if (fixCount) parts.push(`${fixCount} need${fixCount === 1 ? 's' : ''} a fix`);
     return parts.join(' · ');
   })();
@@ -796,15 +802,14 @@ export default function UsersPage() {
   }, [filteredUsers]);
   const peekPlaying = useMemo(() => {
     const m = new Map<string, PeekPlaying>();
-    for (const np of nowPlaying) {
-      if (m.has(np.user.id)) continue;
+    for (const [id, { state, row: np }] of peopleNow) {
       const total = typeof np.totalDuration === 'number' && np.totalDuration > 0 ? np.totalDuration : null;
       const at = typeof np.lastPosition === 'number' ? np.lastPosition : null;
       const ep = np.item?.season && np.item?.episode ? `Season ${np.item.season}, Episode ${np.item.episode}` : null;
-      m.set(np.user.id, { title: np.item?.titlePending ? '' : (np.item?.name || ''), art: np.item?.poster || null, progress: total && at != null ? Math.min(100, (at / total) * 100) : null, line: [ep, total && at != null ? `${Math.round(at / 60000)} min in` : null].filter(Boolean).join(' · ') || null });
+      m.set(id, { paused: state === 'paused', row: np, title: np.item?.titlePending ? '' : (np.item?.name || ''), art: np.item?.poster || null, progress: total && at != null ? Math.min(100, (at / total) * 100) : null, line: [ep, total && at != null ? `${Math.round(at / 60000)} min in` : null].filter(Boolean).join(' · ') || null });
     }
     return m;
-  }, [nowPlaying]);
+  }, [peopleNow]);
   const peekSync = useCallback(async (id: string) => {
     const who = users.find((u) => u.id === id);
     handleSyncStart(id);
@@ -972,7 +977,7 @@ export default function UsersPage() {
           filterTabs={v2 ? {
             options: [
               { key: 'all', label: 'Everyone', count: usersDisplay.length },
-              { key: 'watching', label: 'Watching', count: activeCount },
+              { key: 'watching', label: 'Watching', count: watchingCount },
               { key: 'fix', label: 'Needs a fix', count: fixCount },
               { key: 'off', label: 'Off', count: offCount },
               { key: 'dormant', label: 'Dormant', count: dormantCount },
@@ -1035,7 +1040,7 @@ export default function UsersPage() {
                   selecting={selectMode}
                   selectedIds={selectedIds}
                   onToggleSelect={toggleSelect}
-                  watching={watchingTitles}
+                  playing={v2Playing}
                   syncing={syncingUserIds}
                   onSync={async (p) => {
                     handleSyncStart(p.id);

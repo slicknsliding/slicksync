@@ -6,9 +6,12 @@ import { useRouter } from 'next/navigation';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { usePeek } from '@/lib/arrange';
 import { cachedImageUrl } from '@/lib/posterUrl';
+import { pausedAge, pausedLine, type FreshnessRow } from '@/lib/playbackFreshness';
+import { useSharedNowText } from '@/lib/useSharedNow';
+import { V2Status } from '@/components/v2/V2Bits';
 
 export type PeekPerson = { id: string; name: string; app: string; lastSeen: string; watched: string; canSync: boolean };
-export type PeekPlaying = { title: string; art: string | null; progress: number | null; line: string | null };
+export type PeekPlaying = { title: string; art: string | null; progress: number | null; line: string | null; paused: boolean; row: FreshnessRow };
 
 const WIDTH = 264;
 const OPEN_MS = 500;
@@ -17,7 +20,7 @@ const CLOSE_MS = 180;
 /**
  * Peek at a person (Users page, a computer with a mouse): rest the pointer on
  * someone's card for a moment and a small card opens beside it - what they
- * are watching now, when they were last seen, how much they have watched,
+ * are watching now or have paused, when they were last seen, how much they have watched,
  * and Sync and Open. It reads the person from the card under the pointer
  * (data-peek-id), so it works on both page designs without the cards knowing
  * about it. Settings → Themes → Layout → Pages and cards switches it off.
@@ -32,6 +35,7 @@ export function PersonPeek({ people, playing, onSync }: {
   const router = useRouter();
   const [open, setOpen] = useState<{ id: string; left: number; top: number; fromRight: boolean } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const pausedFor = useSharedNowText((t) => (open ? pausedAge(playing.get(open.id)?.row, t) ?? '' : ''));
 
   useEffect(() => {
     if (isTV || !on || typeof window === 'undefined' || !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) return;
@@ -120,7 +124,9 @@ export function PersonPeek({ people, playing, onSync }: {
               {now.progress != null && <i style={{ width: `${now.progress}%` }} />}
             </div>
           )}
-          <p className="person-peek-line"><b><span className="person-peek-eq"><i /><i /><i /></span>{now.title || 'Watching now'}</b></p>
+          {now.paused
+            ? <p className="person-peek-line"><V2Status tone="paused">{pausedLine(now.title, pausedFor)}</V2Status></p>
+            : <p className="person-peek-line"><b><span className="person-peek-eq"><i /><i /><i /></span>{now.title || 'Watching now'}</b></p>}
           {now.line && <p className="person-peek-line"><span>{now.line}</span></p>}
         </>
       ) : (

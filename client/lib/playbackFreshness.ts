@@ -85,12 +85,23 @@ export function playbackFreshness(row: FreshnessRow | null | undefined, now: num
   return { state: 'seen', live: false, pulse: false, text: `Last seen ${formatAge(age, false)}` };
 }
 
-/** The tag on a paused banner: "Paused · 3 min". Null unless the app itself reported the pause. */
-export function pausedTag(row: FreshnessRow | null | undefined, now: number): string | null {
+/** How long a row has been paused: "just now", "3 min", "1 h". Null unless the app itself reported the pause. */
+export function pausedAge(row: FreshnessRow | null | undefined, now: number): string | null {
   if (!row || playbackFreshness(row, now)?.state !== 'paused') return null;
   const minutes = Math.floor(Math.max(0, now - pausedSince(row)) / 60000);
-  if (minutes < 1) return 'Paused · just now';
-  return minutes < 60 ? `Paused · ${minutes} min` : `Paused · ${Math.floor(minutes / 60)} h`;
+  if (minutes < 1) return 'just now';
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
+}
+
+/** What a paused person's line says: "Paused Dune: Part Two · 3 min". The title is empty when it isn't known. */
+export function pausedLine(title: string, age: string | null): string {
+  return [title ? `Paused ${title}` : 'Paused', age].filter(Boolean).join(' · ');
+}
+
+/** The tag on a paused banner: "Paused · 3 min". Null unless the app itself reported the pause. */
+export function pausedTag(row: FreshnessRow | null | undefined, now: number): string | null {
+  const age = pausedAge(row, now);
+  return age && `Paused · ${age}`;
 }
 
 /** Whether a row is playing right now, as far as its reports say. */
@@ -119,6 +130,31 @@ export function nowPlayingCountText({ watching, paused }: NowPlayingCounts): str
 /** How many different people are playing something. An unknown device isn't one of them. */
 export function watchingPeople(rows: readonly (FreshnessRow & { user: { id: string }; unknownDevice?: unknown })[] | null | undefined, now: number): number {
   return new Set((rows || []).filter((r) => !r.unknownDevice && isWatching(r, now)).map((r) => r.user.id)).size;
+}
+
+export interface PersonPlaying<R> { state: 'watching' | 'paused'; row: R }
+
+/** What one person's rows say: watching if any is playing, else paused if any
+ *  is paused, else null (only last seen). With the first row that says so. */
+export function personPlaying<R extends FreshnessRow>(rows: readonly R[] | null | undefined, now: number): PersonPlaying<R> | null {
+  const playing = rows?.find((r) => isWatching(r, now));
+  if (playing) return { state: 'watching', row: playing };
+  const paused = rows?.find((r) => playbackFreshness(r, now)?.state === 'paused');
+  return paused ? { state: 'paused', row: paused } : null;
+}
+
+/** The same for everyone with a row, by person. An unknown device isn't one of them. */
+export function peoplePlaying<R extends FreshnessRow & { user: { id: string }; unknownDevice?: unknown }>(rows: readonly R[] | null | undefined, now: number): Map<string, PersonPlaying<R>> {
+  const byPerson = new Map<string, R[]>();
+  for (const r of rows || []) {
+    if (!r.unknownDevice) byPerson.set(r.user.id, [...(byPerson.get(r.user.id) || []), r]);
+  }
+  const people = new Map<string, PersonPlaying<R>>();
+  for (const [id, own] of byPerson) {
+    const playing = personPlaying(own, now);
+    if (playing) people.set(id, playing);
+  }
+  return people;
 }
 
 /** When a row's watching ends, for counting its time: the pause once it is paused, else now. */

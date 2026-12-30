@@ -20,10 +20,12 @@ import type { PageArrange } from '@/lib/arrange';
 import { useListEffect } from '@/lib/effects';
 import { WorkLine } from '@/components/ui/WorkLine';
 
-export type V2Tone = 'live' | 'ok' | 'good' | 'warn' | 'bad' | 'off';
+export type V2Tone = 'live' | 'paused' | 'ok' | 'good' | 'warn' | 'bad' | 'off';
 
 const TONE: Record<V2Tone, { dot: string; text: string }> = {
   live: { dot: 'var(--color-success, #22c55e)', text: 'var(--color-success, #22c55e)' },
+  // The same yellow as a paused Now Playing banner.
+  paused: { dot: '#facc15', text: '#facc15' },
   ok: { dot: '#60a5fa', text: 'var(--color-text-muted)' },
   // Synced: a green dot, quiet words - as on the classic pages.
   good: { dot: 'var(--color-success, #22c55e)', text: 'var(--color-text-muted)' },

@@ -30,9 +30,9 @@ import { V2Button, V2Status } from '@/components/v2/V2Bits';
 import { V2Numbers, v2HiddenNumbers } from '@/components/v2/V2Detail';
 import { judgeEntry } from '@/components/v2/VaultV2';
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
-import { nowPlayingCountText, watchedUntil, watchingPeople } from '@/lib/playbackFreshness';
+import { nowPlayingCountText, playbackFreshness, watchedUntil, watchingPeople } from '@/lib/playbackFreshness';
 import { useNowPlayingCounts } from '@/lib/useNowPlayingCounts';
-import { useSharedNowNumber } from '@/lib/useSharedNow';
+import { useSharedNowNumber, useSharedNowText } from '@/lib/useSharedNow';
 import { Freshness } from '@/components/ui/PlaybackFreshness';
 import {
   UsersIcon,
@@ -55,6 +55,13 @@ const SyncActivityChart = dynamic(
   () => import('@/components/admin/SyncActivityChart').then((m) => m.SyncActivityChart),
   { ssr: false, loading: () => null }
 );
+
+/** What someone in the recent list is doing: "is watching", "paused" or "watched". */
+function activityVerb(np: { isLive: boolean; isPaused: boolean; item: { guessed?: boolean } }): string {
+  if (np.isPaused) return 'paused';
+  if (!np.isLive) return 'watched';
+  return np.item.guessed ? 'is probably watching' : 'is watching';
+}
 
 // Fixed height for activity items (5 items)
 const ACTIVITY_CARD_HEIGHT = 'h-[420px]';
@@ -580,7 +587,7 @@ export default function DashboardPage() {
   }, [metricsData]);
 
   // Transform recent activity (Live + Recent History)
-  const recentActivityItems = useMemo(() => {
+  const recentItems = useMemo(() => {
     if (!metricsData) return [];
     
     const items: any[] = [];
@@ -639,6 +646,12 @@ export default function DashboardPage() {
     
     return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5);
   }, [metricsData]);
+  // Someone paused is not live: their row says "paused", with its time.
+  const pausedFlags = useSharedNowText((now) => recentItems.map((i) => (i.isLive && playbackFreshness(i, now)?.state === 'paused' ? '1' : '0')).join(''));
+  const recentActivityItems = useMemo(() => recentItems.map((i, n) => {
+    const isPaused = pausedFlags[n] === '1';
+    return { ...i, isPaused, isLive: i.isLive && !isPaused };
+  }), [recentItems, pausedFlags]);
 
   // Transform recent addons for display
   const recentAddons = useMemo(() => {
@@ -996,7 +1009,7 @@ export default function DashboardPage() {
                       >
                         <b>{np.user.username.split(' ')[0]}</b>{' '}
                         <span className="text-muted">
-                          {np.isLive ? (np.item.guessed ? 'is probably watching' : 'is watching') : 'watched'} {np.item.titlePending ? 'a title not known yet' : np.item.name}
+                          {activityVerb(np)} {np.item.titlePending ? 'a title not known yet' : np.item.name}
                           {np.item.type === 'series' && np.item.episode !== undefined && np.item.episode > 0 && (
                             <> {np.item.season !== undefined && np.item.season > 0
                               ? `S${String(np.item.season).padStart(2, '0')}E${String(np.item.episode).padStart(2, '0')}`
@@ -1326,7 +1339,7 @@ export default function DashboardPage() {
                                     <span className="font-medium" style={{ color: 'var(--color-secondary)' }}>
                                       {np.user.username.split(' ')[0]}
                                     </span>{' '}
-                                    {np.isLive ? (np.item.guessed ? 'is probably watching' : 'is watching') : 'watched'} {np.item.titlePending ? 'a title not known yet' : np.item.name}
+                                    {activityVerb(np)} {np.item.titlePending ? 'a title not known yet' : np.item.name}
                                     {np.item.type === 'series' && np.item.episode !== undefined && np.item.episode > 0 && (
                                       <span className="text-subtle ml-1">
                                         {np.item.season !== undefined && np.item.season > 0
@@ -1663,7 +1676,7 @@ export default function DashboardPage() {
                                   <span className="font-medium text-default">
                                     {np.user.username.split(' ')[0]}
                                   </span>{' '}
-                                  {np.isLive ? (np.item.guessed ? 'is probably watching' : 'is watching') : 'watched'} {np.item.titlePending ? 'a title not known yet' : np.item.name}
+                                  {activityVerb(np)} {np.item.titlePending ? 'a title not known yet' : np.item.name}
                                   {np.item.type === 'series' && np.item.episode !== undefined && np.item.episode > 0 && (
                                     <span className="text-subtle ml-1">
                                       {np.item.season !== undefined && np.item.season > 0

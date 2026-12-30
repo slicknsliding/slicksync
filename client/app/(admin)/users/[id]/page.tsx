@@ -4,9 +4,9 @@ import { LoadError } from '@/components/ui/LoadState';
 import { Fragment, useState, useCallback, memo, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
-import { api, Addon, StremioAddon, MergeCandidate, MergePreview, MergeInfo, User } from '@/lib/api';
+import { api, Addon, StremioAddon, MergeCandidate, MergePreview, MergeInfo, User, type MetricsData } from '@/lib/api';
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
-import { watchedUntil } from '@/lib/playbackFreshness';
+import { pausedAge, pausedLine, watchedUntil } from '@/lib/playbackFreshness';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useTheme } from '@/lib/theme';
 import { IntentLink as Link } from '@/components/layout/IntentLink';
@@ -19,6 +19,9 @@ import { showPersonDeletedWithUndo } from '@/components/ui/undoToast';
 import { ArrangeBar, ArrangeButton, ArrangePanel, ArrangeSection, HiddenTray } from '@/components/ui/Arrange';
 import { V2DetailHead, V2MoreMenu, V2Numbers, V2ToolTile, V2Box, V2Tiles, type V2MenuItem } from '@/components/v2/V2Detail';
 import { V2Button, V2Status, type V2Tone } from '@/components/v2/V2Bits';
+import { usePersonPlaying } from '@/lib/useNowPlayingCounts';
+import { sameOr, useNowPlayingRefresh } from '@/lib/useNowPlayingRefresh';
+import { useSharedNowText } from '@/lib/useSharedNow';
 import { PillTool, CopyHistoryTool, TitleRows } from '@/components/v2/PersonV2';
 import { Button, Card, StatCard, Avatar, Badge, StatusBadge, Modal, ConfirmModal, ColorPicker, DateTimePicker, InlineEdit, ToggleSwitch, Select, SyncBadge, Input, VersionBadge, ResourceBadge, UserAvatar } from '@/components/ui';
 import { SyncPreviewDialog } from '@/components/ui/SyncPreviewDialog';
@@ -100,6 +103,14 @@ const WatchTimeChartBody = dynamic(() => import('@/components/admin/UserWatchCha
 const ContentBreakdownChartBody = dynamic(() => import('@/components/admin/UserWatchCharts').then((m) => m.ContentBreakdownChartBody), { ssr: false, loading: () => null });
 
 // Watch time data type
+type OwnRow = MetricsData['nowPlaying'][number];
+
+/** The feed with these Now Playing rows; the same object when they say what it already does. */
+function withNowPlaying(feed: MetricsData, rows: OwnRow[]): MetricsData {
+  const nowPlaying = sameOr(feed.nowPlaying, rows);
+  return nowPlaying === feed.nowPlaying ? feed : { ...feed, nowPlaying };
+}
+
 interface WatchTimeDataPoint {
   date: string;
   minutes: number;
@@ -653,6 +664,37 @@ export default function UserDetailPage() {
       .sort((a: any, b: any) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime())
       .slice(0, 5);
   }, [userSessions]);
+
+  // What this person's Now Playing rows say: playing, paused, or nothing (only last seen).
+  const ownRows = useMemo<OwnRow[]>(
+    () => (metricsData?.nowPlaying || []).filter((n: OwnRow) => n.user.id === params.id || (user && n.user.username === user.username)),
+    [metricsData?.nowPlaying, params.id, user]
+  );
+  const ownPlaying = usePersonPlaying(ownRows);
+  const pausedFor = useSharedNowText((now) => pausedAge(ownPlaying?.row, now) ?? '');
+
+  // Now Playing stays current while the page is open; the feed is read again
+  // when it has changed, and by the slow timer.
+  const stampRef = useRef<number | null>(null);
+  useEffect(() => { stampRef.current = metricsData?.buildStamp ?? null; }, [metricsData?.buildStamp]);
+  const refreshMetrics = useCallback(async () => {
+    try {
+      const metrics = await api.getMetrics('7d');
+      // The same build is the same feed: only Now Playing can differ.
+      setMetricsData((prev: MetricsData | null) => (prev && metrics.buildStamp != null && prev.buildStamp === metrics.buildStamp ? withNowPlaying(prev, metrics.nowPlaying) : metrics));
+    } catch { /* the next refresh tries again */ }
+  }, []);
+  const refreshNowPlaying = useCallback(async () => {
+    try {
+      const light = await api.getNowPlaying('7d');
+      if (light.buildStamp != null && stampRef.current != null && light.buildStamp !== stampRef.current) {
+        await refreshMetrics();
+        return;
+      }
+      setMetricsData((prev: MetricsData | null) => prev && withNowPlaying(prev, light.nowPlaying));
+    } catch { /* the next refresh tries again */ }
+  }, [refreshMetrics]);
+  useNowPlayingRefresh(refreshNowPlaying, ownRows.length > 0, refreshMetrics);
 
   // The counters below are whole minutes, so the tick that advances them
   // runs every fifteen seconds, only while this user has a session open,
@@ -1761,15 +1803,20 @@ export default function UserDetailPage() {
   const renderV2 = () => {
     const name = user.username || user.name || 'User';
     const groupName = groups.find((g) => g.id === (user.groupIds?.[0] || user.groupId))?.name;
-    const liveSession = userSessions.find((s: { endTime?: string | null; isActive?: boolean }) => !s.endTime || s.isActive);
-    const liveNow = metricsData?.nowPlaying?.find((n: { user: { id: string; username: string } }) => n.user.id === params.id || n.user.username === user.username);
-    const watchingTitle: string | undefined = liveSession?.item?.name || liveNow?.item?.name;
-    const watchingNow = !!watchingTitle || !!liveSession;
+    // An open session counts as watching unless a Now Playing row for the same
+    // title says it is paused or only last seen.
+    const isPaused = ownPlaying?.state === 'paused';
+    const liveSession = userSessions.find((s: { endTime?: string | null; isActive?: boolean; item?: OwnRow['item'] }) => (!s.endTime || s.isActive)
+      && (ownPlaying || !ownRows.some((n) => n.item?.id === s.item?.id || n.item?.name === s.item?.name)));
+    const rowTitle = (!ownPlaying?.row.item?.titlePending && ownPlaying?.row.item?.name) || '';
+    const watchingTitle: string | undefined = rowTitle || liveSession?.item?.name || ownPlaying?.row.item?.name;
+    const watchingNow = !!ownPlaying || !!liveSession;
     const needsFix = !!user.providerConnectionError;
     let tone: V2Tone = 'ok';
     let words = 'All synced';
     if (needsFix) { tone = 'warn'; words = 'Needs a fix'; }
     else if (user.isActive === false) { tone = 'off'; words = 'Switched off'; }
+    else if (isPaused) { tone = 'paused'; words = 'Paused'; }
     else if (watchingNow) { tone = 'live'; words = 'Watching now'; }
 
     const email = hideSensitive && !showEmail ? '••••••••' : displayEmail(user.email);
@@ -1953,7 +2000,7 @@ export default function UserDetailPage() {
             arrange={arrange}
             id="watching"
             title="Watching"
-            meta={watchingTitle ? `Watching ${watchingTitle} now` : undefined}
+            meta={isPaused ? pausedLine(rowTitle, pausedFor) : watchingTitle ? `Watching ${watchingTitle} now` : undefined}
             actions={<Link href={`/activity?user=${encodeURIComponent(user.username || '')}&period=week`} className="text-[13px] text-muted hover:text-default">All activity</Link>}
           >
             {watchTimeData.length > 0 ? (

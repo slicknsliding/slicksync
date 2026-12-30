@@ -43,3 +43,8 @@ export function useSharedNow(): number {
 export function useSharedNowNumber(select: (now: number) => number): number {
   return useSyncExternalStore(subscribe, () => select(now), () => select(0));
 }
+
+/** The same for a text. */
+export function useSharedNowText(select: (now: number) => string): string {
+  return useSyncExternalStore(subscribe, () => select(now), () => select(0));
+}
