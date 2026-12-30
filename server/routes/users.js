@@ -188,7 +188,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
         const { getUserAddons } = require('../utils/sync')
         const result = await getUserAddons(user, req, { decrypt, StremioAPIClient, createProvider })
         if (!result.success) throw new Error(result.error || 'no answer')
-        return Array.isArray(result.addons) ? result.addons.length : 0
+        return require('../utils/sync').installedAddonCount(result)
       } catch (error) {
         console.error(`Error fetching live addons for user ${user.id}:`, error.message)
         throw error

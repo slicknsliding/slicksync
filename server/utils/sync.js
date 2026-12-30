@@ -716,7 +716,17 @@ function createManifestFingerprint(canonicalizeManifestUrl, { urlOnly = false, i
   }
 }
 
+/**
+ * How many addons a getUserAddons() answer holds. A provider answers with its
+ * collection ({ addons: [...] }); the older path with the list itself.
+ */
+function installedAddonCount(result) {
+  const list = Array.isArray(result?.addons) ? result.addons : result?.addons?.addons
+  return Array.isArray(list) ? list.length : 0
+}
+
 module.exports = {
+  installedAddonCount,
   invalidateSyncStatus,
   staleManifestKeys,
   appendTraxAddon,
