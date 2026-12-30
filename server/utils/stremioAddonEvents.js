@@ -30,6 +30,7 @@
 //    (debounced); the read is the ordinary native one and is the record.
 
 const watchState = require('./watchState')
+const { touchClaim } = require('./startNotifyDedupe')
 
 // Playback events.
 const PLAYER_ACTIONS = new Set(['start', 'pause', 'stop'])
@@ -142,6 +143,8 @@ async function applyPlayerEvent(prisma, user, type, videoIdParam, extra) {
 
   if (ev.action === 'stop') {
     if (before) await prisma.watchStateCursor.delete({ where }).catch(() => {})
+    // Reopened within the hour, it is the same viewing.
+    if (before?.itemName) touchClaim(accountId, user.id, video.itemId, video)
     setMark(user.id, video.itemId, 'ended')
     emitNowPlaying(accountId)
     return 'stop'
@@ -153,6 +156,8 @@ async function applyPlayerEvent(prisma, user, type, videoIdParam, extra) {
     await prisma.watchStateCursor.delete({ where }).catch(() => {})
     before = null
   }
+  // Named means its start was announced: seen again, so the claim is kept.
+  if (before?.itemName) touchClaim(accountId, user.id, video.itemId, video)
   prisma.watchStateCursor.deleteMany({ where: { userId: user.id, updatedAt: { lt: new Date(now - STALE_CURSOR_MS) } } }).catch(() => {})
 
   const playing = ev.action === 'start'

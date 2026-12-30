@@ -21,6 +21,7 @@
 
 const crypto = require('crypto')
 const { recordDiscreteWatch, removeDiscreteWatch, describeTitle } = require('./discreteWatch')
+const { touchClaim } = require('./startNotifyDedupe')
 const { getAccountDateString, resolveAccountTimezone } = require('./dateUtils')
 
 const PROFILE_LABEL = 'AIOStreams'
@@ -299,6 +300,7 @@ async function applyPlayback(prisma, user, type, pathId, event) {
   if (event.event === 'start') {
     // Playing from here. A resume after a pause keeps what was already counted.
     const before = await prisma.watchStateCursor.findUnique({ where })
+    if (before?.itemName) touchClaim(accountId, user.id, itemId, before)
     const live = {
       itemId,
       itemType,
@@ -324,6 +326,8 @@ async function applyPlayback(prisma, user, type, pathId, event) {
   }
 
   const cursor = await prisma.watchStateCursor.findUnique({ where })
+  // Started again within the hour, it is the same viewing and stays quiet.
+  if (cursor?.itemName) touchClaim(accountId, user.id, itemId, cursor)
 
   if (event.event === 'pause') {
     const seconds = await closeStretch(prisma, user, cursor, event, timeZone)

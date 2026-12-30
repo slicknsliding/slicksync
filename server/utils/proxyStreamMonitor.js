@@ -757,6 +757,63 @@ function resolveUserForActiveConnection(users, aiostreamsUser) {
   return null
 }
 
+// Who each playing connection counts for, so later polls keep the claim on its
+// start (startNotifyDedupe.js) without working it out again: rowId ->
+// { ownerId, guess }. Dropped when the connection closes.
+const startOwners = new Map()
+const MAX_START_OWNERS = 1000
+
+function rememberStartOwner(rowId, ownerId, guess = null) {
+  startOwners.delete(rowId)
+  startOwners.set(rowId, { ownerId, guess })
+  if (startOwners.size > MAX_START_OWNERS) startOwners.delete(startOwners.keys().next().value)
+}
+
+/**
+ * The claims one connection stands for: its matched title, and its own name -
+ * all there is until a title is matched, and what a resumed stream may start
+ * out with again. A show with no episode number in its name is told apart
+ * from the next one by that name, and one name on two titles by the title.
+ */
+function startClaims(row, guess = null) {
+  const name = normalizeForNotify(row?.displayName)
+  const list = []
+  if (row?.metadataItemId) {
+    const ep = proxyEpisode(row)
+    list.push({ itemId: row.metadataItemId, season: ep?.season, episode: ep?.episode, label: !ep && row.metadataItemType === 'series' ? name : null })
+  } else if (guess?.itemId) {
+    list.push(guess)
+  }
+  if (name) list.push({ itemId: `name:${name}`, label: row.metadataItemId || null })
+  return list
+}
+
+// Claims a connection's start under everything it is known by. False when any
+// of them was already announced.
+function claimConnectionStart(accountId, ownerId, row, guess) {
+  const { claimStart } = require('./startNotifyDedupe')
+  return startClaims(row, guess).map((c) => claimStart(accountId, ownerId, c.itemId, c)).every(Boolean)
+}
+
+// A connection still playing: keep its claim, so a resume later on is not
+// announced as a second start.
+async function touchConnectionStart(prisma, accountId, users, aiostreamsUser, row) {
+  try {
+    let known = startOwners.get(row.id)
+    if (!known) {
+      const device = row.clientIp ? (await require('./unknownDevices').unknownAddresses(prisma, accountId, [row.clientIp])).get(row.clientIp) : null
+      const ownerId = device ? `unknown-device:${row.clientIp}` : resolveUserForActiveConnection(users, aiostreamsUser)?.id || null
+      rememberStartOwner(row.id, ownerId)
+      known = startOwners.get(row.id)
+    }
+    if (!known.ownerId) return
+    const { touchClaim } = require('./startNotifyDedupe')
+    for (const c of startClaims(row, known.guess)) touchClaim(accountId, known.ownerId, c.itemId, c)
+  } catch (error) {
+    heartbeat('pollOnce:touch_claim_error', { message: error.message, rowId: row?.id })
+  }
+}
+
 // Sends the instant "started watching" Discord notification for a brand-new
 // proxy connection. This is why it lives in the proxy pipeline and not the
 // native one: the proxy sees playback begin in real time, whereas native
@@ -784,6 +841,7 @@ async function maybeNotifyStart(prisma, accountId, webhookUrl, users, aiostreams
 
     const user = resolveUserForActiveConnection(users, aiostreamsUser)
     if (!user) return
+    rememberStartOwner(rowId, user.id)
     // Per-user opt-out: this specific user's watch activity doesn't notify
     // at all, regardless of the account-level toggle that got us here.
     if (user.notifyOnWatch === false) return
@@ -803,8 +861,11 @@ async function maybeNotifyStart(prisma, accountId, webhookUrl, users, aiostreams
     const itemType = better ? better.itemType : fresh?.metadataItemType
     const poster = better ? better.poster : (fresh?.posterUrl || null)
     if (better) shownName = better.name
-    // AIOStreams' own apps may already have announced this same viewing.
-    if (itemId && !require('./startNotifyDedupe').claimStart(accountId, user.id, itemId)) return
+    // Another pipeline, or this one before a pause, may already have
+    // announced this same viewing.
+    const guess = better?.itemId ? { itemId: better.itemId, season: better.season, episode: better.episode } : null
+    rememberStartOwner(rowId, user.id, guess)
+    if (!claimConnectionStart(accountId, user.id, { ...(fresh || {}), displayName: fresh?.displayName || displayName }, guess)) return
     const guessed = !!better?.guessed
     // A matched show says which episode, as every other start does.
     const ep = better ? null : await episodeOfStream({ ...(fresh || {}), displayName: fresh?.displayName || displayName })
@@ -868,7 +929,8 @@ async function notifyUnknownDeviceStart(prisma, accountId, webhookUrl, rowId, di
   await nameFromSameFile(prisma, accountId, [row]).catch(() => {})
   const shownName = readableStreamTitle(proxyDisplayTitle(row) || displayName)
   const itemId = row.metadataItemId || null
-  if (itemId && !require('./startNotifyDedupe').claimStart(accountId, `unknown-device:${clientIp}`, itemId)) return
+  rememberStartOwner(rowId, `unknown-device:${clientIp}`)
+  if (!claimConnectionStart(accountId, `unknown-device:${clientIp}`, { ...row, displayName: row.displayName || displayName })) return
   const who = { id: `unknown-device:${clientIp}`, username: 'Unknown device', email: null, colorIndex: 0 }
   const ep = await episodeOfStream(row)
   if (webhookUrl) {
@@ -906,11 +968,12 @@ async function nameForUnnamedStart(prisma, accountId, userId, rowId) {
     await nameFromSameFile(prisma, accountId, [row])
     const named = proxyDisplayTitle(row)
     if (named && !isOpaqueStreamName(String(named).trim())) {
-      return { name: named, itemId: row.metadataItemId || null, itemType: row.metadataItemType, poster: row.posterUrl || null, guessed: false }
+      const ep = proxyEpisode(row)
+      return { name: named, itemId: row.metadataItemId || null, itemType: row.metadataItemType, poster: row.posterUrl || null, season: ep?.season ?? null, episode: ep?.episode ?? null, guessed: false }
     }
     const g = await guessResumedTitle(prisma, accountId, userId, row.startTime || new Date())
     if (!g?.item?.name) return null
-    return { name: g.item.name, itemId: g.item.id || null, itemType: g.item.type, poster: g.item.poster || null, guessed: true }
+    return { name: g.item.name, itemId: g.item.id || null, itemType: g.item.type, poster: g.item.poster || null, season: g.item.season, episode: g.item.episode, guessed: true }
   } catch {
     return null
   }
@@ -1156,6 +1219,7 @@ async function pollOnce(prisma, accountId, config) {
         // Playing immediately rather than on their next 30s tick.
         try { require('./liveEvents').emitLive(accountId, 'nowplaying') } catch {}
       }
+      if (notifyActivity && playingNow) await touchConnectionStart(prisma, accountId, notifyUsers, aiostreamsUser, row)
     }
 
     // Anything previously active that AIOStreams no longer lists: mark ended
@@ -1189,6 +1253,7 @@ async function pollOnce(prisma, accountId, config) {
         where: { id: { in: toClose.map((r) => r.id) } },
         data: { isActive: false, endTime: now },
       })
+      for (const r of toClose) startOwners.delete(r.id)
       // Streams ended: Now Playing rows should drop without waiting out the
       // dashboard's poll interval.
       try { require('./liveEvents').emitLive(accountId, 'nowplaying') } catch {}
@@ -1299,6 +1364,7 @@ module.exports = {
     maybeNotifyStart,
     episodeOfStream,
     reset() {
+      startOwners.clear()
       cachedCookie = null
       loginBlockedUntil = 0
       consecutiveLoginFailures = 0

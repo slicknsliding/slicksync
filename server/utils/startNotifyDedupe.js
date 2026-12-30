@@ -1,34 +1,86 @@
 // One "started watching" per viewing, whichever pipeline sees it first.
 //
-// The AIOStreams proxy, AIOStreams' own apps (through Watch State) and a
-// Jellyfin server's sessions list can each report the same viewing starting:
-// an Odin stream that also runs through the proxy reaches SlickSync twice,
-// seconds apart. Each pipeline claims the start here before announcing it,
-// and only the first claim for a person and title within the window wins.
+// The AIOStreams proxy, AIOStreams' own apps (through Watch State), Stremio's
+// player events, a Jellyfin server's sessions list and the library poller can
+// each report the same viewing: an Odin stream that also runs through the
+// proxy reaches SlickSync twice, seconds apart. Each pipeline claims the start
+// here before announcing it, and only the first claim wins.
+//
+// A viewing is over once nobody has seen it for WINDOW_MS. Every pipeline that
+// still sees it (playing, pausing, stopping) renews the claim, so a resume
+// after a pause is not a second start however long the film has been running.
 
-const WINDOW_MS = 10 * 60 * 1000
-const claims = new Map() // `${accountId}:${userId}:${itemId}` -> expiresAt
+const WINDOW_MS = 60 * 60 * 1000
+// Titles remembered at once, and viewings per title. Far more than a
+// household needs; the oldest go first.
+const MAX_TITLES = 5000
+const MAX_PER_TITLE = 50
+const claims = new Map() // `${accountId}:${userId}:${itemId}` -> [{ season, episode, label, until }], oldest title first
 
-function claimStart(accountId, userId, itemId) {
-  if (!userId || !itemId) return true
-  const now = Date.now()
-  for (const [key, expiresAt] of claims) if (expiresAt <= now) claims.delete(key)
-  const key = `${accountId || 'default'}:${userId}:${itemId}`
-  if (claims.has(key)) return false
-  claims.set(key, now + WINDOW_MS)
+/**
+ * Are these two the same viewing of one title? `label` tells apart two streams
+ * of a show that carry no episode number. Whatever one side does not know
+ * can't tell them apart: a stream with no episode and a library save that
+ * names one are the same viewing.
+ */
+function sameViewing(a, b) {
+  if (a.episode != null && b.episode != null) {
+    return Number(a.episode) === Number(b.episode) && (a.season == null || b.season == null || Number(a.season) === Number(b.season))
+  }
+  if (a.label && b.label) return a.label === b.label
   return true
 }
 
+// The live claims of a title, and the one this viewing already has.
+function findClaim(accountId, userId, itemId, viewing) {
+  const now = Date.now()
+  const key = `${accountId || 'default'}:${userId}:${itemId}`
+  const list = (claims.get(key) || []).filter((c) => c.until > now)
+  // The newest first, so a stream with no episode is the one watched last.
+  const held = [...list].sort((a, b) => b.until - a.until).find((c) => sameViewing(c, viewing))
+  return { key, list, held, until: now + WINDOW_MS }
+}
+
+function saveClaims(key, list) {
+  // Set again so the Map stays in order of last seen.
+  claims.delete(key)
+  claims.set(key, list.slice(-MAX_PER_TITLE))
+  const now = Date.now()
+  for (const [k, l] of claims) {
+    if (claims.size <= MAX_TITLES && l.some((c) => c.until > now)) break
+    claims.delete(k)
+  }
+}
+
+function renew(claim, viewing, until) {
+  claim.until = until
+  claim.season ??= viewing.season ?? null
+  claim.episode ??= viewing.episode ?? null
+  claim.label ??= viewing.label ?? null
+}
+
 /**
- * Has a live pipeline already announced this viewing? Looks without claiming.
- * The library poller's "watched" message asks, so a viewing Stremio's own
- * player events announced as started is not announced a second time once the
- * poll finds it.
+ * Claim the start of a viewing: true for the first to claim it, false when it
+ * is already announced (and it is seen again now, so the claim is renewed).
+ * `viewing`: { season, episode, label }, all optional.
  */
-function hasClaim(accountId, userId, itemId) {
-  if (!userId || !itemId) return false
-  const expiresAt = claims.get(`${accountId || 'default'}:${userId}:${itemId}`)
-  return expiresAt !== undefined && expiresAt > Date.now()
+function claimStart(accountId, userId, itemId, viewing = {}) {
+  if (!userId || !itemId) return true
+  const { key, list, held, until } = findClaim(accountId, userId, itemId, viewing)
+  if (held) renew(held, viewing, until)
+  else list.push({ season: viewing.season ?? null, episode: viewing.episode ?? null, label: viewing.label ?? null, until })
+  saveClaims(key, list)
+  return !held
+}
+
+/**
+ * This viewing was just seen: keep its claim, announcing nothing. A claim that
+ * is gone (a restart forgets them) is made again, unless `create` is false -
+ * for a caller that can't tell whether the start was ever announced.
+ */
+function touchClaim(accountId, userId, itemId, viewing = {}, { create = true } = {}) {
+  if (!userId || !itemId) return
+  if (create || findClaim(accountId, userId, itemId, viewing).held) claimStart(accountId, userId, itemId, viewing)
 }
 
 /**
@@ -59,7 +111,7 @@ async function announceViewingStart(prisma, user, viewing) {
   if (cfg?.notifyOnActivity !== true) return
   if (user.notifyOnWatch === false) return
   // Another pipeline may already have announced this same viewing.
-  if (!claimStart(accountId, user.id, viewing.itemId)) return
+  if (!claimStart(accountId, user.id, viewing.itemId, viewing)) return
 
   const episodeTag = episodeSuffix({ ...viewing, episodeName })
   const webhookUrl = user.discordWebhookUrl || cfg.webhookUrl || null
@@ -95,4 +147,14 @@ async function announceViewingStart(prisma, user, viewing) {
   }).catch(() => {})
 }
 
-module.exports = { claimStart, hasClaim, announceViewingStart, episodeSuffix, WINDOW_MS, forgetClaimsForTests: () => claims.clear() }
+module.exports = {
+  claimStart,
+  touchClaim,
+  sameViewing,
+  announceViewingStart,
+  episodeSuffix,
+  WINDOW_MS,
+  MAX_TITLES,
+  claimCountForTests: () => claims.size,
+  forgetClaimsForTests: () => claims.clear(),
+}

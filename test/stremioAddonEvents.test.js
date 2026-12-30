@@ -321,7 +321,7 @@ test('the start is announced once whoever sees it first: the proxy, then Stremio
   assert.equal(sent.push, 0)
   assert.equal(sent.automation, 0)
   // The library read's own "watched" stands down for it too.
-  assert.equal(dedupe.hasClaim(ACCOUNT, 'u1', heat), true)
+  assert.equal(dedupe.claimStart(ACCOUNT, 'u1', heat), false)
 })
 
 test('Stremio first: announced once, a resume or seek does not repeat it, and the proxy and the library read stand down', async (t) => {
@@ -340,8 +340,8 @@ test('Stremio first: announced once, a resume or seek does not repeat it, and th
   assert.equal(sent.push, 1)
 
   assert.equal(dedupe.claimStart(ACCOUNT, 'u1', show), false, 'the proxy finds it claimed')
-  assert.equal(dedupe.hasClaim(ACCOUNT, 'u1', show), true, 'and so does the library read')
-  assert.equal(dedupe.hasClaim(ACCOUNT, 'u1', 'tt9999999'), false)
+  assert.equal(dedupe.claimStart(ACCOUNT, 'u1', show, { season: 1, episode: 1 }), false, 'and so does the library read')
+  assert.equal(dedupe.claimStart(ACCOUNT, 'u1', 'tt9999999'), true)
 })
 
 test('the viewing is named for Now Playing', async (t) => {

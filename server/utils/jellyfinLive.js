@@ -17,6 +17,8 @@
 
 // A pass is every minute; a viewing not seen again within this long is over.
 const STALE_MS = 150 * 1000
+// How long a start waits to be announced before it is no longer news.
+const PENDING_START_MS = 5 * 60 * 1000
 
 const byUser = new Map() // slicksync userId -> Map(source -> { at, viewings: [...] })
 const startedAt = new Map() // `${userId}|${videoKey}` -> ms the viewing was first seen
@@ -97,8 +99,20 @@ function liveViewings(userIds = null) {
 /** Viewings that started since the last call, for the "started watching" notification. */
 function drainStarts() {
   // A start nobody announced within a few passes is no longer news.
-  const cutoff = Date.now() - 5 * 60 * 1000
+  const cutoff = Date.now() - PENDING_START_MS
   return pendingStarts.splice(0, pendingStarts.length).filter((s) => s.at >= cutoff)
+}
+
+/**
+ * Is a "started watching" for this person and title waiting for the next
+ * announceStarts()? The library poller asks, so its "watched" leaves the news
+ * to that one.
+ */
+function hasPendingStart(userId, itemId, viewing = {}) {
+  const { sameViewing } = require('./startNotifyDedupe')
+  const cutoff = Date.now() - PENDING_START_MS
+  return pendingStarts.some((s) => s.userId === userId && s.at >= cutoff && s.viewing.itemId === itemId
+    && !!s.viewing.itemName && sameViewing(s.viewing, viewing))
 }
 
 /**
@@ -112,9 +126,15 @@ async function announceStarts(prisma, accountId, users) {
   const others = []
   for (const start of drainStarts()) (byId.has(start.userId) ? mine : others).push(start)
   pendingStarts.push(...others)
+  // Still on a list, playing or paused: the same viewing, so coming back after
+  // dropping off the list is not a second start. Only claims that exist are
+  // kept: one first seen paused was never announced.
+  const { announceViewingStart, touchClaim } = require('./startNotifyDedupe')
+  for (const u of users) {
+    for (const v of freshEntries(u.id).flatMap((e) => e.viewings)) touchClaim(u.accountId || accountId, u.id, v.itemId, v, { create: false })
+  }
   if (mine.length === 0) return 0
   try { require('./liveEvents').emitLive(accountId, 'nowplaying') } catch { /* optional */ }
-  const { announceViewingStart } = require('./startNotifyDedupe')
   for (const { userId, viewing } of mine) {
     const user = byId.get(userId)
     await announceViewingStart(prisma, { ...user, accountId: user.accountId || accountId }, {
@@ -185,4 +205,4 @@ function forgetUser(userId) {
   for (const key of startedAt.keys()) if (key.startsWith(`${userId}|`)) startedAt.delete(key)
 }
 
-module.exports = { recordLive, liveViewings, drainStarts, announceStarts, noteDevices, forgetUser, STALE_MS }
+module.exports = { recordLive, liveViewings, drainStarts, hasPendingStart, announceStarts, noteDevices, forgetUser, STALE_MS }

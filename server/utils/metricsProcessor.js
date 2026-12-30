@@ -177,9 +177,6 @@ function isActuallyWatched(item) {
 async function notifyNativeWatchDetected(prisma, accountId, { title, poster, itemType, season, episode, userId, users = [], itemId = null }) {
   try {
     const accountIdValue = accountId || 'default'
-    // Stremio's own player events (stremioAddonEvents.js) already announced
-    // this viewing starting; "watched" a minute later would be the same news twice.
-    if (itemId && require('./startNotifyDedupe').hasClaim(accountIdValue, userId, itemId)) return
     const account = await prisma.appAccount.findUnique({ where: { id: accountIdValue }, select: { sync: true } })
     let cfg = account?.sync
     if (typeof cfg === 'string') { try { cfg = JSON.parse(cfg) } catch { cfg = null } }
@@ -189,6 +186,13 @@ async function notifyNativeWatchDetected(prisma, accountId, { title, poster, ite
     // Per-user opt-out: this specific user's watch activity doesn't notify
     // at all, regardless of the account-level toggle above.
     if (user && user.notifyOnWatch === false) return
+    // A Jellyfin viewing seen starting in this same pass is announced as
+    // "started watching" right after it (jellyfinLive.js).
+    if (require('./jellyfinLive').hasPendingStart(userId, itemId, { season, episode })) return
+    // Another pipeline already announced this viewing starting: "watched" at
+    // the first pause would be the same news twice. Claimed, not just looked
+    // at, so one that notices it after this stays quiet too.
+    if (!require('./startNotifyDedupe').claimStart(accountIdValue, userId, itemId, { season, episode })) return
 
     const whoName = user?.username || user?.email || 'Someone'
     const epLabel = (itemType === 'series' && season != null && episode != null)
