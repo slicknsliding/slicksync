@@ -167,7 +167,7 @@ function mergeRecord(file) {
   if (file && !mergeRecords.has(file)) {
     try {
       const r = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data', 'backup', 'merges', file), 'utf8'))
-      mergeRecords.set(file, { listed: 'survivorServerUser' in r, survivorId: r.survivorId, separated: r.separatedProfileIds, signIns: r.movedCredentialIds, survivorWas: r.survivorServerUser })
+      mergeRecords.set(file, { listed: 'survivorServerUser' in r, survivorId: r.survivorId, separated: r.separatedProfileIds, left: r.leftProfileIds, signIns: r.movedCredentialIds, survivorWas: r.survivorServerUser })
     } catch { return null }
   }
   return mergeRecords.get(file) || null
@@ -426,13 +426,35 @@ async function repairEchoedHouseholds(prisma, accountId) {
   const trueRows = await prisma.jellyfinProfile.findMany({ where: { accountId, ownerUserId: { in: [...new Set(echoes.map((e) => e.trueOwnerId))] } }, select: { ownerUserId: true, jellyfinUserId: true } })
   const have = new Set(trueRows.map((t) => `${t.ownerUserId}:${t.jellyfinUserId}`))
   const repeats = (e) => have.has(`${e.trueOwnerId}:${e.row.jellyfinUserId}`)
-  const again = new Set(echoes.filter(repeats).map((e) => e.row.ownerUserId))
+  // What a merge handed on is a household by itself: a list its holder got by signing in says nothing about it.
+  const mergedIn = await prisma.userProviderCredential?.findMany({ where: { userId: { in: echoes.map((e) => e.row.ownerUserId) }, origin: null } }) || []
+  const list = ({ row }) => [row.ownerUserId, ...mergedIn.filter((c) => mergeRecord(c.mergeArchivePath)?.left?.includes(row.id)).map((c) => c.id)].join()
+  const again = new Set(echoes.filter(repeats).map(list))
   // A profile a merge brought alone names whoever it was merged into, and isn't them. On a list that repeats nobody of theirs it waits for the undo.
   const brought = await broughtByMerge(prisma, echoes.map((e) => e.row))
-  const redundant = echoes.filter((e) => repeats(e) || (e.row.ownUserId === e.trueOwnerId && (!brought.has(e.row.id) || again.has(e.row.ownerUserId)))).map((e) => e.row.id)
+  const redundant = echoes.filter((e) => repeats(e) || (e.row.ownUserId === e.trueOwnerId && (!brought.has(e.row.id) || again.has(list(e))))).map((e) => e.row.id)
   if (!redundant.length) return 0
   const { count } = await prisma.jellyfinProfile.deleteMany({ where: { id: { in: redundant } } })
   return count
+}
+
+// Where someone kept in a merge signed in since, on that merge's record: the
+// undo leaves them the household they set up there, wherever they are by then.
+async function noteSignIn(prisma, owner) {
+  if (!owner.jellyfinUserId) return
+  const mergedIn = await prisma.userProviderCredential?.findMany({ where: { userId: owner.id, origin: null, NOT: { mergeArchivePath: null } }, select: { mergeArchivePath: true } }) || []
+  for (const { mergeArchivePath } of mergedIn) {
+    const file = path.join(process.cwd(), 'data', 'backup', 'merges', mergeArchivePath)
+    try {
+      const record = JSON.parse(fs.readFileSync(file, 'utf8'))
+      const same = (s) => profileKeys.plainId(s.jellyfinUserId) === profileKeys.plainId(owner.jellyfinUserId)
+      if (record.survivorId !== owner.id || (record.survivorSignIns || []).some(same) || same({ jellyfinUserId: record.survivorServerUser })) continue
+      record.survivorSignIns = [...record.survivorSignIns || [], { jellyfinUserId: owner.jellyfinUserId, jellyfinServerUrl: owner.jellyfinServerUrl, aioConfigId: owner.aioConfigId }]
+      // Never half a record: the undo needs all of it.
+      fs.writeFileSync(`${file}.tmp`, JSON.stringify(record, null, 2))
+      fs.renameSync(`${file}.tmp`, file)
+    } catch { /* the undo goes by where they are then */ }
+  }
 }
 
 /**
@@ -442,6 +464,7 @@ async function repairEchoedHouseholds(prisma, accountId) {
  */
 async function saveHousehold(prisma, encrypt, owner, household) {
   const accountId = owner.accountId || 'default'
+  await noteSignIn(prisma, owner)
   await takeNames(prisma, accountId, owner, household)
   for (const p of household) {
     const token = p.token ? encrypt(p.token, { appAccountId: accountId }) : null

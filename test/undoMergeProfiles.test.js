@@ -3063,7 +3063,8 @@ test('an older merge whose survivor signed in to that household since: the undo 
     for (const p of rows) if (p.ownerUserId === 'sam') p.ownerUserId = 'main'
     Object.assign(h.get('sam'), { ...onceServerUser(as), providerType: 'jellyfin' })
     const since = new Date(Date.now() + 2e7)
-    row('s-kid', 'sam', 'BB-1', 'kid1', since)
+    // A row that names whoever has the profile's list would say the survivor isn't on it.
+    row('s-kid', 'sam', 'BB-1', but === 'had one' ? 'kid' : 'kid1', since)
     // One user from before the merge on it: they had a household of their own by then.
     row('s-teen', 'sam', 'CC-2', 'teen', but === 'had one' ? day(6) : since)
     row('s-new', 'sam', 'EE-5', null, since)
@@ -3598,4 +3599,329 @@ test('a profile a merge brought, on a list made after one that has the same serv
     await jellyfinProfiles.repairEchoedHouseholds(h.prisma, 'default')
     assert.equal(rows.some((p) => p.id === 'p-kid'), false)
   }
+})
+
+test('a chain of two merges, and the one in between has a list of their own of that household: the undo of the last merge could not write the older record, and the older undo is done all the same', async () => {
+  for (const between of [false, true]) {
+    const h = household({ kid: 'nuvio', sam: 'jellyfin' }), rows = h.prisma.jellyfinProfile.rows
+    h.profile('p-mia', 'Mia', 'DD-4', null)
+    h.profile('p-zoe', 'Zoe', 'EE-5', null)
+    Object.assign(h.get('main'), APP.nuvio)
+    h.person('tom', { providerType: 'stremio', stremioAuthKey: 'enc:t' })
+    for (const [id, name, them] of [['t-mia', 'Mia', 'DD-4'], ['t-zoe', 'Zoe', 'EE-5']]) { h.profile(id, name, them, null, 2); rows.at(-1).ownerUserId = 'tom' }
+    await h.merge('tom', 'main')
+    if (between) await h.restart()
+    await h.merge('sam', 'tom')
+    await h.restart()
+    const mine = rows.find((p) => p.ownerUserId === 'sam' && p.name === 'Mia')
+    assert.equal(mine.id, 'p-mia')
+    // Sam signs in there as Zoe, separates Mia.
+    Object.assign(h.get('sam'), onceServerUser('EE-5'))
+    h.person('mia', { ...onceServerUser('DD-4'), ...APP.nuvio })
+    mine.ownUserId = 'mia'
+    // One row per owner and server user, at every step: the database refuses a second.
+    const table = h.prisma.jellyfinProfile
+    for (const step of ['create', 'update', 'updateMany']) {
+      const run = table[step]
+      table[step] = async (q) => {
+        const done = await run.call(table, q), keys = rows.map((p) => `${p.ownerUserId} ${p.jellyfinUserId}`)
+        assert.equal(new Set(keys).size, keys.length)
+        return done
+      }
+    }
+    const write = fs.writeFileSync
+    fs.writeFileSync = () => { throw new Error('no space left') }
+    try { await h.undo('sam') } finally { fs.writeFileSync = write }
+    // Taken back and turned off by then, it stays off.
+    if (between) Object.assign(mine, { ownUserId: null, skip: true })
+    await h.undo('tom')
+    const of = (owner) => rows.filter((p) => p.ownerUserId === owner).map((p) => [p.name, p.ownUserId, p.skip].join(' ')).sort()
+    assert.deepEqual(of('sam').filter((x) => x.startsWith('Mia')), [between ? 'Mia  true' : 'Mia mia false'])
+    assert.deepEqual(of('main'), ['Kid kid false', 'Mia  false', 'Teen teen false', 'Zoe  false'])
+    assert.ok(rows.find((p) => p.id === 't-mia').ownerUserId === 'tom' && !rows.find((p) => p.id === 't-mia').ownUserId)
+  }
+})
+
+test('a survivor who signed in to the donor’s household since, set it up, and is back at their own server or on an app by the undo: they keep it as they set it', async () => {
+  const row = (p) => `${p.name} ${p.ownUserId} ${p.skip}`
+  for (const as of [null, 'DD-4', 'AA-0', 'XX-9']) for (const back of [APP.jellyfin, APP.nuvio]) {
+    const h = household({ kid: 'nuvio', sam: 'jellyfin' }), rows = h.prisma.jellyfinProfile.rows
+    h.profile('p-mia', 'Mia', 'DD-4', null)
+    h.profile('p-zoe', 'Zoe', 'EE-5', null)
+    Object.assign(h.get('main'), APP.nuvio)
+    await h.merge('sam', 'main')
+    await h.restart()
+    if (as) {
+      Object.assign(h.get('sam'), onceServerUser(as))
+      for (let i = 0; i < 2; i++) await jellyfinProfiles.saveHousehold(h.prisma, (t) => t, h.get('sam'), [])
+      assert.deepEqual(h.record('main').survivorSignIns.map((s) => s.jellyfinUserId), [as])
+    }
+    // Zoe turned off, Mia separated.
+    rows.find((p) => p.id === 'p-zoe').skip = true
+    h.person('mia', { ...onceServerUser('DD-4'), ...APP.nuvio })
+    rows.find((p) => p.id === 'p-mia').ownUserId = 'mia'
+    Object.assign(h.get('sam'), { jellyfinUserId: null }, back)
+    await jellyfinProfiles.saveHousehold(h.prisma, (t) => t, h.get('sam'), [])
+    // Home is who they were at the merge, or nobody on a server.
+    if (as) assert.equal(h.record('main').survivorSignIns.length, 1)
+    await h.undo('sam')
+    const of = (owner) => rows.filter((p) => p.ownerUserId === owner).map(row).sort()
+    const kept = as === 'DD-4' || as === 'AA-0'
+    assert.deepEqual(of('sam'), kept ? ['Kid kid false', 'Mia mia false', 'Teen teen false', 'Zoe null true'] : [], `${as}`)
+    assert.deepEqual(of('main'), ['Kid kid false', kept ? 'Mia null false' : 'Mia mia false', 'Teen teen false', 'Zoe null false'])
+    // As old as the ones they copy.
+    if (kept) assert.deepEqual(rows.find((p) => p.ownerUserId === 'sam' && p.name === 'Zoe').createdAt, day(1))
+  }
+})
+
+test('a survivor who signed in since as a household user nobody has a row for, by the configuration, and is back at their own server: they keep the household as they set it', async () => {
+  const uuid = '11111111-2222-4333-8444-555555555555', on = (id, config) => ({ ...onceServerUser(id), jellyfinServerUrl: `http://home.test/stremio/${config}/jellyfin`, aioConfigId: config })
+  for (const config of [uuid, uuid.replace('5555', '6666')]) {
+    const h = household({ kid: 'nuvio', sam: 'jellyfin' }), rows = h.prisma.jellyfinProfile.rows
+    Object.assign(h.get('main'), on(uuid, uuid), APP.nuvio)
+    await h.merge('sam', 'main')
+    await h.restart()
+    for (const as of ['XX-9', 'XX-8']) {
+      Object.assign(h.get('sam'), on(as, config))
+      await jellyfinProfiles.saveHousehold(h.prisma, (t) => t, h.get('sam'), [])
+    }
+    assert.equal(h.record('main').survivorSignIns.length, 2)
+    Object.assign(h.get('sam'), { aioConfigId: null }, APP.jellyfin)
+    await h.undo('sam')
+    assert.equal(rows.filter((p) => p.ownerUserId === 'sam').length, config === uuid ? 2 : 0)
+  }
+})
+
+test('a survivor who signed in to another household since and is on an app by the undo, and a donor no sign-in names: having no server user makes them nobody alike', async () => {
+  const h = household({ kid: 'nuvio', sam: 'jellyfin' }), rows = h.prisma.jellyfinProfile.rows
+  Object.assign(h.get('main'), { jellyfinUserId: null }, APP.nuvio)
+  await h.merge('sam', 'main')
+  await h.restart()
+  Object.assign(h.get('sam'), onceServerUser('XX-9'))
+  await jellyfinProfiles.saveHousehold(h.prisma, (t) => t, h.get('sam'), [])
+  Object.assign(h.get('sam'), { jellyfinUserId: null }, APP.nuvio)
+  await h.undo('sam')
+  assert.deepEqual(rows.map((p) => p.ownerUserId), ['main', 'main'])
+})
+
+test('a survivor who signed in to another household since and is on an app by the undo gets nothing of a household whose person was on a list they were handed', async () => {
+  const h = household({ kid: 'nuvio', sam: 'jellyfin' }), rows = h.prisma.jellyfinProfile.rows
+  h.profile('p-mia', 'Mia', 'DD-4', null)
+  Object.assign(h.get('main'), APP.nuvio)
+  h.person('tom', { ...onceServerUser('DD-4'), providerType: 'stremio', stremioAuthKey: 'enc:t' })
+  h.profile('t-main', 'Main', 'AA-0', null, 2)
+  rows.at(-1).ownerUserId = 'tom'
+  await h.merge('tom', 'main')
+  await h.restart()
+  await h.merge('sam', 'tom')
+  await h.restart()
+  Object.assign(h.get('sam'), onceServerUser('XX-9'))
+  await jellyfinProfiles.saveHousehold(h.prisma, (t) => t, h.get('sam'), [])
+  Object.assign(h.get('sam'), { jellyfinUserId: null }, APP.nuvio)
+  await h.undo('sam')
+  assert.ok(!rows.some((p) => p.ownerUserId === 'sam'))
+})
+
+test('where a survivor signed in since is on the record of their own merges only, and the undo of an earlier one says nothing about them', async () => {
+  const h = household({ kid: 'nuvio', sam: 'jellyfin' }), rows = h.prisma.jellyfinProfile.rows
+  h.profile('p-mia', 'Mia', 'DD-4', null)
+  h.profile('p-zoe', 'Zoe', 'EE-5', null)
+  Object.assign(h.get('main'), APP.nuvio)
+  h.person('tom', { providerType: 'stremio', stremioAuthKey: 'enc:t' })
+  await h.merge('tom', 'main')
+  await h.restart()
+  await h.merge('sam', 'tom')
+  await h.restart()
+  Object.assign(h.get('sam'), onceServerUser('DD-4'))
+  await jellyfinProfiles.saveHousehold(h.prisma, (t) => t, h.get('sam'), [])
+  assert.equal(h.record('tom').survivorSignIns.length, 1)
+  assert.equal(h.record('main').survivorSignIns, undefined)
+  Object.assign(h.get('sam'), APP.jellyfin)
+  await h.undo('sam')
+  assert.ok(rows.some((p) => p.ownerUserId === 'sam' && p.name === 'Zoe'))
+  await h.undo('tom')
+  assert.ok(!rows.some((p) => p.ownerUserId === 'tom'))
+  assert.equal(rows.filter((p) => p.ownerUserId === 'main').length, 4)
+  assert.ok(!fs.readdirSync(path.join(process.cwd(), 'data', 'backup', 'merges')).some((f) => f.endsWith('.tmp')))
+})
+
+test('a household from a merge, held by someone separated from another household who signed in at their own server again: the profile on it still stays for the undo', async () => {
+  const h = household({ kid: 'stremio', sam: 'jellyfin' }), rows = h.prisma.jellyfinProfile.rows
+  Object.assign(h.get('main'), APP.nuvio)
+  Object.assign(h.get('sam'), { ...onceServerUser('SS-1'), jellyfinServerUrl: 'http://other.test/jellyfin' })
+  h.person('bob', { providerType: 'jellyfin', ...onceServerUser('BO-3'), jellyfinServerUrl: 'http://other.test/jellyfin' })
+  // Someone else separated from there, with a household of their own at a third server.
+  h.person('ann', { providerType: 'jellyfin', ...onceServerUser('AN-4'), jellyfinServerUrl: 'http://third.test/jellyfin' })
+  h.person('lee', { ...onceServerUser('LE-5'), ...APP.nuvio })
+  const row = { accountId: 'default', ownerUserId: 'sam', token: 'enc:t', needsPin: false, ownUserId: null, skip: false, createdAt: day(0) }
+  for (const p of rows) p.createdAt = day(2)
+  rows.push({ ...row, id: 's-bob', jellyfinUserId: 'BO-3', name: 'Bob', ownUserId: 'bob' }, { ...row, id: 's-ann', jellyfinUserId: 'AN-4', name: 'Ann', ownUserId: 'ann' }, { ...row, id: 's-sue', jellyfinUserId: 'SU-4', name: 'Sue' })
+  rows.push({ ...row, id: 'a-lee', ownerUserId: 'ann', jellyfinUserId: 'LE-5', name: 'Lee', ownUserId: 'lee', createdAt: day(2) })
+  await h.merge('bob', 'main')
+  await h.restart()
+  await h.merge('sam', 'lee')
+  await h.merge('sam', 'kid')
+  // What that sign-in lists on Bob repeats Sam's household, and goes; what the merge handed him isn't from there.
+  rows.push({ ...row, id: 'b-sam', ownerUserId: 'bob', jellyfinUserId: 'SS-1', name: 'Sam', ownUserId: 'sam', createdAt: day(3) }, { ...row, id: 'b-sue', ownerUserId: 'bob', jellyfinUserId: 'SU-4', name: 'Sue', createdAt: day(3) })
+  assert.equal(await jellyfinProfiles.repairEchoedHouseholds(h.prisma, 'default'), 2)
+  assert.deepEqual(rows.map((p) => p.id).sort(), ['a-lee', 'p-kid', 'p-teen', 's-ann', 's-bob', 's-sue'])
+  await h.undo('sam')
+  await h.undo('bob')
+  const kid = rows.find((p) => p.id === 'p-kid')
+  assert.deepEqual([kid?.ownerUserId, kid?.ownUserId], ['main', 'kid'])
+})
+
+test('a household from a merge, held by someone separated from another household, with a list of someone separated from it: only the list goes, each repeats the household its own person is from', async () => {
+  const h = household({ teen: 'jellyfin', sam: 'jellyfin' }), rows = h.prisma.jellyfinProfile.rows
+  Object.assign(h.get('main'), APP.nuvio)
+  Object.assign(h.get('sam'), { ...onceServerUser('SS-1'), jellyfinServerUrl: 'http://other.test/jellyfin' })
+  h.person('bob', { providerType: 'jellyfin', ...onceServerUser('BO-3'), jellyfinServerUrl: 'http://other.test/jellyfin' })
+  h.profile('p-mia', 'Mia', 'DD-3', null)
+  for (const p of rows) p.createdAt = day(2)
+  const row = { accountId: 'default', token: 'enc:t', needsPin: false, ownUserId: null, skip: false }
+  rows.push({ ...row, id: 's-bob', ownerUserId: 'sam', jellyfinUserId: 'BO-3', name: 'Bob', ownUserId: 'bob', createdAt: day(0) })
+  await h.merge('bob', 'main')
+  await h.restart()
+  rows.push({ ...row, id: 't-kid', ownerUserId: 'teen', jellyfinUserId: 'BB-1', name: 'Kid', createdAt: day(3) }, { ...row, id: 't-mia', ownerUserId: 'teen', jellyfinUserId: 'DD-3', name: 'Mia', createdAt: day(3) })
+  assert.equal(await jellyfinProfiles.repairEchoedHouseholds(h.prisma, 'default'), 2)
+  assert.deepEqual(rows.map((p) => p.id).sort(), ['p-kid', 'p-mia', 'p-teen', 's-bob'])
+})
+
+test('an older merge of the first main user into someone added again as that same server user: the undo gives the profile back, and the one kept keeps the household they had before', async () => {
+  // [their list made (null: they have none), donor's list made, whose the profile is after the undo, a start handed the donor's on]
+  for (const [made, first, theirs, handed] of [[6, 1, 'main'], [4, 1, 'sam'], [6, 5.5, 'sam'], [null, 1, 'sam'], [6, 1, 'sam', true]]) {
+    const h = household({ kid: 'nuvio', sam: 'stremio' }), rows = h.prisma.jellyfinProfile.rows
+    for (const p of rows) p.createdAt = day(first)
+    const row = (id, ownerUserId, jellyfinUserId, ownUserId, createdAt) => rows.push({ id, accountId: 'default', ownerUserId, jellyfinUserId, name: id, token: 'enc:t', ownUserId, skip: false, createdAt })
+    h.person('kid1', { ...onceServerUser('BB-1'), ...APP.nuvio })
+    row('p-mia', 'main', 'DD-4', null, day(first))
+    row('p1-main', 'kid1', 'AA-0', 'main', day(5))
+    row('p1-mia', 'kid1', 'dd4', null, day(5))
+    Object.assign(h.get('sam'), { ...onceServerUser('AA-0'), ...APP.stremio })
+    if (made) row('s-kid', 'sam', 'BB-1', 'kid', day(made))
+    if (made) row('s-mia', 'sam', 'DD-4', null, day(made))
+    if (handed) rows.splice(0, rows.length, ...rows.filter((p) => p.id !== 'p-kid' && p.id !== 'p-mia'))
+    Object.assign(h.get('main'), APP.nuvio)
+    await h.oldMerge('sam', 'main')
+    if (!made || handed) for (const p of rows) if (/^p-/.test(p.id)) p.ownerUserId = 'main'
+    await h.undo('sam')
+    assert.equal(rows.find((p) => p.id === 'p1-main').ownUserId, theirs, `${made} ${first}`)
+    if (theirs !== 'main') continue
+    assert.equal(await jellyfinProfiles.repairEchoedHouseholds(h.prisma, 'default'), 0)
+    assert.ok(rows.some((p) => p.id === 's-mia' && p.ownerUserId === 'sam'))
+    assert.ok(rows.some((p) => p.id === 's-kid' && p.ownerUserId === 'sam'))
+  }
+})
+
+test('an older merge whose survivor is signed in to another configuration by now, as someone on the list they had of it: that row stays theirs at the undo', async () => {
+  const [C1, C2] = ['11111111-2222-3333-4444-555555555555', '99999999-8888-7777-6666-555555555555']
+  for (const [at, goes, was = C1] of [[C2, false], [C1, true], [null, true], [C2, true, null]]) {
+    const h = household({ kid: 'nuvio', sam: 'stremio' }), rows = h.prisma.jellyfinProfile.rows
+    neverServerUser(h.get('sam'))
+    const row = (id, ownerUserId, jellyfinUserId, ownUserId, createdAt) => rows.push({ id, accountId: 'default', ownerUserId, jellyfinUserId, name: id, token: 'enc:t', ownUserId, skip: false, createdAt })
+    h.person('kid1', { ...onceServerUser('BB-1'), ...APP.nuvio })
+    row('p1-main', 'kid1', 'AA-0', 'main', day(5))
+    row('p1-mia', 'kid1', 'DD-4', null, day(5))
+    row('s-sue', 'sam', 'YY-8', null, day(3))
+    Object.assign(h.get('main'), { ...APP.nuvio, aioConfigId: was })
+    await h.oldMerge('sam', 'main')
+    // Signed in to the donor's household before the start, so theirs waits under the gone id, and then elsewhere.
+    for (const p of rows) if (p.id === 'p-kid') p.ownerUserId = 'main'
+    row('s-mia', 'sam', 'DD-4', null, new Date(Date.now() + 2e7))
+    Object.assign(h.get('sam'), { ...onceServerUser('YY-8'), providerType: 'jellyfin', aioConfigId: at })
+    await h.undo('sam')
+    assert.equal(rows.find((p) => p.id === 'p1-main').ownUserId, 'main', String(at))
+    assert.equal(rows.find((p) => p.id === 's-sue').ownerUserId, goes ? 'main' : 'sam', String(at))
+  }
+})
+
+test('an older merge whose survivor had a household elsewhere and signed in to one of two since: the undo gives the profile back all the same', async () => {
+  // Nobody is on both lists there. With nothing from before it goes back; otherwise the row for whoever has the profile's list says it, also once they were merged into someone.
+  for (const [names, away, theirs, elsewhere = true] of [['kid', false, 'main', false], ['kid1', false, 'main'], ['kid1', true, 'main'], ['kid', false, 'sam'], ['kid', true, 'sam'], ['third', true, 'sam']]) {
+    const h = household({ kid: 'nuvio', sam: 'stremio' }), rows = h.prisma.jellyfinProfile.rows
+    rows.splice(0, rows.length, ...rows.filter((p) => p.id === 'p-kid'))
+    neverServerUser(h.get('sam'))
+    const row = (id, ownerUserId, jellyfinUserId, ownUserId, createdAt) => rows.push({ id, accountId: 'default', ownerUserId, jellyfinUserId, name: id, token: 'enc:t', ownUserId, skip: false, createdAt })
+    h.person('kid1', { ...onceServerUser('BB-1'), ...APP.nuvio })
+    row('p1-main', 'kid1', 'AA-0', 'main', day(5))
+    if (elsewhere) row('s-own', 'sam', 'YY-8', null, day(6))
+    Object.assign(h.get('main'), APP.nuvio)
+    await h.oldMerge('sam', 'main')
+    // Signed in before the start: the household waits under the gone id.
+    for (const p of rows) if (p.id === 'p-kid') p.ownerUserId = 'main'
+    Object.assign(h.get('sam'), { ...onceServerUser('AA-0'), providerType: 'jellyfin' })
+    row('s-kid', 'sam', names === 'third' ? 'ZZ-9' : 'BB-1', names, new Date(Date.now() + 2e7))
+    if (away) await h.merge('third', 'kid1')
+    // Someone else's list, whose owner that row is for.
+    if (names === 'third') {
+      h.person('zed', { ...onceServerUser('ZZ-9'), ...APP.stremio })
+      row('z-main', 'zed', 'AA-0', 'sam', day(5))
+      await h.merge('third', 'zed')
+    }
+    await h.undo('sam')
+    assert.equal(rows.find((p) => p.id === 'p1-main').ownUserId, theirs, `${names} ${away}`)
+    if (away) await h.undo('third')
+    assert.equal(await jellyfinProfiles.repairEchoedHouseholds(h.prisma, 'default'), 0)
+    assert.ok(rows.some((p) => p.id === 's-kid' && p.ownerUserId === 'sam'))
+  }
+})
+
+test('an older merge into someone who was on that server before the donor was, and is signed in there as someone else by now: the undo gives the profile back, and they keep their household', async () => {
+  const h = household({ kid: 'nuvio', sam: 'stremio' }), rows = h.prisma.jellyfinProfile.rows
+  for (const p of rows) p.createdAt = day(3)
+  const row = (id, ownerUserId, jellyfinUserId, ownUserId, createdAt) => rows.push({ id, accountId: 'default', ownerUserId, jellyfinUserId, name: id, token: 'enc:t', ownUserId, skip: false, createdAt })
+  h.person('kid1', { ...onceServerUser('BB-1'), ...APP.nuvio })
+  row('p-mia', 'main', 'DD-4', null, day(3))
+  row('p1-main', 'kid1', 'AA-0', 'main', day(5))
+  row('p1-mia', 'kid1', 'DD-4', null, day(5))
+  // Mia, with everyone else there on their list.
+  Object.assign(h.get('sam'), { ...onceServerUser('DD-4'), ...APP.stremio })
+  row('s-main', 'sam', 'AA-0', null, day(2))
+  row('s-kid', 'sam', 'BB-1', null, day(2))
+  Object.assign(h.get('main'), APP.nuvio)
+  await h.oldMerge('sam', 'main')
+  Object.assign(h.get('sam'), { ...onceServerUser('AA-0'), providerType: 'jellyfin' })
+  row('s-mia', 'sam', 'DD-4', null, new Date(Date.now() + 2e7))
+  await h.undo('sam')
+  assert.equal(rows.find((p) => p.id === 'p1-main').ownUserId, 'main')
+  assert.equal(await jellyfinProfiles.repairEchoedHouseholds(h.prisma, 'default'), 0)
+  assert.deepEqual(rows.filter((p) => p.ownerUserId === 'sam').map((p) => p.id), ['s-main', 's-kid', 's-mia'])
+})
+
+test('older merges in a chain, and the last one kept signed in since: a row for themselves goes back where it can be from the household of whoever was merged into the donor before', async () => {
+  const C2 = '99999999-8888-7777-6666-555555555555'
+  for (const [as, where, goes] of [['BB-1', '11111111-2222-3333-4444-555555555555', true], ['EE-5', '11111111-2222-3333-4444-555555555555', true], ['EE-5', C2, false]]) {
+    const h = household({ kid: 'nuvio', sam: 'stremio' }), rows = h.prisma.jellyfinProfile.rows
+    const row = (id, ownerUserId, jellyfinUserId, ownUserId, createdAt) => rows.push({ id, accountId: 'default', ownerUserId, jellyfinUserId, name: id, token: 'enc:t', ownUserId, skip: false, createdAt })
+    neverServerUser(h.get('sam'))
+    rows.splice(0, rows.length)
+    row('p-kid', 'main', 'BB-1', null, day(1))
+    row('p-new', 'main', 'EE-5', null, day(1))
+    row('t-main', 'third', 'AA-0', 'main', day(5))
+    Object.assign(h.get('main'), { ...APP.stremio, aioConfigId: '11111111-2222-3333-4444-555555555555' })
+    h.get('kid').aioConfigId = '88888888-8888-7777-6666-555555555555'
+    await h.oldMerge('kid', 'main')
+    await h.oldMerge('sam', 'kid')
+    await h.restart()
+    row('k-old', 'kid', 'WW-7', null, day(1))
+    Object.assign(h.get('sam'), { ...onceServerUser(as), providerType: 'jellyfin', aioConfigId: where })
+    row('s-third', 'sam', 'VV-6', 'third', new Date(Date.now() + 2e7))
+    await h.undo('sam')
+    assert.equal(rows.find((p) => p.id === 't-main').ownUserId, 'kid', String([as, where]))
+    assert.equal(rows.find((p) => p.jellyfinUserId === as).ownerUserId, goes ? 'kid' : 'sam', String([as, where]))
+  }
+})
+
+test('an older merge of the main person into someone on whose own list the profile is, and a start handed their household on: nothing says it was theirs, and it stays', async () => {
+  const h = household({ kid: 'nuvio', sam: 'stremio' }), rows = h.prisma.jellyfinProfile.rows
+  const row = (id, jellyfinUserId, ownUserId, createdAt) => rows.push({ id, accountId: 'default', ownerUserId: 'sam', jellyfinUserId, name: id, token: 'enc:t', ownUserId, skip: false, createdAt })
+  Object.assign(h.get('sam'), { ...onceServerUser('EE-5'), ...APP.stremio })
+  row('s-main', 'AA-0', 'main', day(5))
+  row('s-mia', 'DD-4', null, day(5))
+  Object.assign(h.get('main'), APP.nuvio)
+  await h.oldMerge('sam', 'main')
+  Object.assign(h.get('sam'), { ...onceServerUser('DD-4'), providerType: 'jellyfin' })
+  row('s-new', 'EE-5', null, new Date(Date.now() + 2e7))
+  await h.undo('sam')
+  assert.equal(rows.find((p) => p.id === 's-main').ownUserId, 'sam')
 })
