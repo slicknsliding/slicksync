@@ -21,6 +21,7 @@ const STALE_MS = 150 * 1000
 const PENDING_START_MS = 5 * 60 * 1000
 
 const byUser = new Map() // slicksync userId -> Map(source -> { at, viewings: [...] })
+const pausedSince = new Map() // the same key -> ms the pause was first seen
 const startedAt = new Map() // `${userId}|${videoKey}` -> ms the viewing was first seen
 const pendingStarts = [] // { userId, viewing } not yet announced
 
@@ -49,6 +50,9 @@ function recordLive(userId, viewings, source = 'default') {
   for (const v of viewings) {
     const key = `${userId}|${videoKey(v)}`
     if (!startedAt.has(key)) startedAt.set(key, now)
+    // When the pause was first seen: each pass renews the list, so the list's own time
+    // only says when it was last checked.
+    if (v.paused === true) { if (!pausedSince.has(key)) pausedSince.set(key, now) } else pausedSince.delete(key)
     if (!previousKeys.has(videoKey(v)) && !v.paused) pendingStarts.push({ userId, viewing: v, at: now })
   }
   sources.set(source, { at: now, viewings })
@@ -56,7 +60,7 @@ function recordLive(userId, viewings, source = 'default') {
   // tomorrow is new.
   const live = new Set(freshEntries(userId, now).flatMap((e) => e.viewings).map((v) => `${userId}|${videoKey(v)}`))
   for (const key of startedAt.keys()) {
-    if (key.startsWith(`${userId}|`) && !live.has(key)) startedAt.delete(key)
+    if (key.startsWith(`${userId}|`) && !live.has(key)) { startedAt.delete(key); pausedSince.delete(key) }
   }
 }
 
@@ -87,6 +91,7 @@ function liveViewings(userIds = null) {
         positionAt: v.paused ? entry.at : now,
         durationMs: v.durationMs,
         paused: v.paused === true,
+        ...(v.paused === true && pausedSince.has(`${userId}|${videoKey(v)}`) ? { pausedAt: pausedSince.get(`${userId}|${videoKey(v)}`) } : {}),
         // The pass that last saw it, for the "updated N s ago" label.
         observedAt: entry.at,
         device: v.device ? { name: v.device.name || null, client: v.device.client || null } : null,

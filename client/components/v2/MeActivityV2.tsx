@@ -10,6 +10,7 @@ import { ClockIcon, FilmIcon, MagnifyingGlassIcon, TvIcon } from '@heroicons/rea
 import { ArrangeButton, ArrangeBar, ArrangePanel, ArrangeSection, HiddenTray } from '@/components/ui/Arrange';
 import { NowPlayingBanner } from '@/components/user/home/NowPlayingBanner';
 import type { PageArrange } from '@/lib/arrange';
+import { useNowPlayingCounts } from '@/lib/useNowPlayingCounts';
 import type { NowPlayingItem, WatchSession } from '@/lib/user-api';
 import { MeHead, MePoster, POSTER_GRID } from './MeBits';
 import { V2List, V2Status } from './V2Bits';
@@ -64,6 +65,7 @@ export function MeActivityV2({
   onFilterByContent: (name: string) => void;
 }) {
   const count = groups.reduce((n, g) => n + g.sessions.length, 0);
+  const { watching } = useNowPlayingCounts(nowPlaying);
 
   const row = (s: WatchSession) => {
     const start = new Date(s.startTime);
@@ -110,7 +112,7 @@ export function MeActivityV2({
     <div>
       <MeHead
         title="Your activity"
-        sub={nowPlaying.length > 0 ? <V2Status tone="live">Watching now</V2Status> : 'What you’ve watched and how much'}
+        sub={watching > 0 ? <V2Status tone="live">Watching now</V2Status> : 'What you’ve watched and how much'}
         actions={<ArrangeButton arrange={arrange} />}
       />
       <ArrangeBar arrange={arrange} />

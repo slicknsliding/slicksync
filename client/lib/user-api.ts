@@ -596,7 +596,11 @@ export interface NowPlayingItem {
   // itself reported.
   source?: string;
   elapsedFrozen?: boolean;
+  // Proxy rows: how long it has been watched, in seconds.
+  elapsedSeconds?: number;
   reportedAtTimestamp?: number;
+  /** When the pause began, where the server knows it apart from its last check. */
+  pausedAtTimestamp?: number | null;
   paused?: boolean;
   playingUntilTimestamp?: number;
   // Where playback stands (ms), and when it stood there (live rows), for the
@@ -607,6 +611,8 @@ export interface NowPlayingItem {
   // Estimated from when it started and the title's runtime (the app hasn't said).
   positionEstimated?: boolean;
   durationEstimated?: boolean;
+  // The device and app it's playing on, when the server reports them.
+  device?: { name: string | null; client: string | null } | null;
   // Resume links once it is paused (Stremio and Nuvio).
   stremioAppUrl?: string;
   nuvioAppUrl?: string;

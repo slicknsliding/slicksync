@@ -37,3 +37,9 @@ function subscribe(listener: () => void) {
 export function useSharedNow(): number {
   return useSyncExternalStore(subscribe, () => now, () => 0);
 }
+
+/** A number worked out from the shared clock. The caller re-renders only when
+ *  the number changes, not on every tick, so a whole page can use it. */
+export function useSharedNowNumber(select: (now: number) => number): number {
+  return useSyncExternalStore(subscribe, () => select(now), () => select(0));
+}

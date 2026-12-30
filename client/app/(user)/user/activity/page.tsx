@@ -18,6 +18,8 @@ import { UserPageHeader } from '@/components/user/UserPageContainer';
 import { Avatar, Card } from '@/components/ui';
 import { PlaybackFreshnessLine } from '@/components/ui/PlaybackFreshness';
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
+import { watchedSeconds, watchedUntil } from '@/lib/playbackFreshness';
+import { useNowPlayingCounts } from '@/lib/useNowPlayingCounts';
 import { providerTypeLabel } from '@/lib/providers';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { useDefaultViewMode } from '@/lib/viewMode';
@@ -467,6 +469,7 @@ export default function UserActivityPage() {
   const stats = activityData?.stats;
   const chartData = activityData?.watchTimeByDay || [];
   const nowPlaying = activityData?.nowPlaying || [];
+  const { watching } = useNowPlayingCounts(nowPlaying);
 
   // Advances the "Watching for" counters and the live watch-time total.
   // Every fifteen seconds, only while something is playing, never while the
@@ -481,14 +484,14 @@ export default function UserActivityPage() {
     return () => clearInterval(id);
   }, [hasLivePlayback]);
 
-  // Live total watch time: completed sessions + elapsed now-playing time
+  // Live total watch time: completed sessions + elapsed now-playing time (up to the pause once paused)
   const liveTotalWatchTimeHours = useMemo(() => {
     let totalSeconds = (stats?.totalWatchTimeSeconds || 0);
     for (const np of nowPlaying) {
       if (np.startTime) {
         const startMs = new Date(np.startTime).getTime();
         if (!isNaN(startMs)) {
-          totalSeconds += Math.max(0, (nowTick - startMs) / 1000);
+          totalSeconds += Math.max(0, (watchedUntil(np, nowTick) - startMs) / 1000);
         }
       }
     }
@@ -640,10 +643,12 @@ export default function UserActivityPage() {
                     </div>
                     <h2 className="text-lg font-semibold text-default font-display">Now Playing</h2>
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-muted">
-                    <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                    <span>Live</span>
-                  </div>
+                  {watching > 0 && (
+                    <div className="flex items-center gap-2 text-xs text-muted">
+                      <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                      <span>Live</span>
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-col gap-3">
                   {nowPlaying.map((np, idx) => (
@@ -653,7 +658,7 @@ export default function UserActivityPage() {
                       <div className="px-2 pt-1.5">
                         {(() => {
                           const startMs = np.startTime ? new Date(np.startTime).getTime() : NaN;
-                          const elapsedSeconds = Number.isNaN(startMs) ? 0 : Math.max(0, Math.floor((nowTick - startMs) / 1000));
+                          const elapsedSeconds = watchedSeconds(np, startMs, nowTick) ?? 0;
                           return elapsedSeconds > 0 ? <p className="text-xs text-subtle">Watching for {formatDuration(elapsedSeconds)}</p> : null;
                         })()}
                         <PlaybackFreshnessLine row={np} />

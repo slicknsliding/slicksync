@@ -663,7 +663,7 @@ async function buildNowPlaying(prisma, accountIdValue, activeUsers) {
             ...(typeof v.positionMs === 'number' ? { positionAt: typeof v.positionAt === 'number' ? v.positionAt : new Date(v.observedAt).getTime() } : {}),
           }
           : {}),
-        ...(v.paused === true ? { paused: true } : {}),
+        ...(v.paused === true ? { paused: true, ...(typeof v.pausedAt === 'number' ? { pausedAtTimestamp: v.pausedAt } : {}) } : {}),
         ...(typeof v.playingUntil === 'number' ? { playingUntilTimestamp: v.playingUntil } : {}),
         // The device and app it's playing on, when the server says (Jellyfin does).
         ...(v.device ? { device: v.device } : {}),

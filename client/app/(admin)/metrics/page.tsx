@@ -12,6 +12,7 @@ import { Card, StatCard, Badge, Button, UserAvatar, PageToolbar, YearInReviewCar
 import { PageSection, StaggerContainer, StaggerItem } from '@/components/layout/PageContainer';
 import { api, MetricsData, AtRiskUser, TasteOverlapPair, TasteProfile, HealthStatus } from '@/lib/api';
 import { useLastKnown } from '@/lib/hooks/useLastKnown';
+import { watchingPeople } from '@/lib/playbackFreshness';
 import {
   UserLifecycleCard,
   HourlyHeatmap,
@@ -415,6 +416,8 @@ export default function MetricsPage() {
     }
   }, []);
   const [metricsData, setMetricsData] = useState<MetricsData | null>(null);
+  // When it arrived: this page reads it once, so who is watching is as of then.
+  const [metricsAt, setMetricsAt] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
   const [selectedUser, setSelectedUser] = useState<AtRiskUser | null>(null);
@@ -426,7 +429,7 @@ export default function MetricsPage() {
   // Instant navigation: the last-known metrics for the period this page
   // opens on, and the last health report, shown at once while the fetches
   // below refresh them - see useLastKnown's comment.
-  useLastKnown<MetricsData>(`/users/metrics?period=${period}`, (cached) => { setMetricsData(cached); setIsLoading(false); });
+  useLastKnown<MetricsData>(`/users/metrics?period=${period}`, (cached) => { setMetricsData(cached); setMetricsAt(Date.now()); setIsLoading(false); });
   useLastKnown<HealthStatus>('/health', (cached) => { setHealthData(cached); setHealthLoading(false); });
   const [healthRefreshing, setHealthRefreshing] = useState(false);
 
@@ -461,6 +464,7 @@ export default function MetricsPage() {
     api.getMetrics(period)
       .then((data) => {
         setMetricsData(data);
+        setMetricsAt(Date.now());
         setIsLoading(false);
       })
       .catch((err) => {
@@ -486,10 +490,8 @@ export default function MetricsPage() {
   // explicit request, this stat should read the same live count Dashboard
   // and Activity show (0 when nobody's actually streaming), not a
   // period-wide "was active at some point" count. Derived from the same
-  // live nowPlaying feed, deduped by user id.
-  const liveActiveUsersCount = metricsData?.nowPlaying
-    ? new Set(metricsData.nowPlaying.filter((np) => !np.unknownDevice).map((np) => np.user.id)).size
-    : 0;
+  // live nowPlaying feed, deduped by user id. Paused people are not in it.
+  const liveActiveUsersCount = watchingPeople(metricsData?.nowPlaying, metricsAt);
 
   // Transform watch time data for chart
   const watchTimeChartData = useMemo(() => {

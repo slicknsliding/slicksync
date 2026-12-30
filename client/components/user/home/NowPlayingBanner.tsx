@@ -5,8 +5,8 @@
 // stopped - Resume in their app. Nothing here while nothing plays.
 
 import { useState, type ReactNode } from 'react';
-import { PlayIcon } from '@heroicons/react/24/solid';
-import { playbackFreshness } from '@/lib/playbackFreshness';
+import { PauseIcon, PlayIcon } from '@heroicons/react/24/solid';
+import { pausedSince, pausedTag, playbackFreshness } from '@/lib/playbackFreshness';
 import { useSharedNow } from '@/lib/useSharedNow';
 import { cachedImageUrl } from '@/lib/posterUrl';
 import { useArtworkFallback } from '@/lib/hooks/useArtworkFallback';
@@ -31,14 +31,16 @@ const minutesIn = (atMs: number) => {
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min in` : `${m} min in`;
 };
 const clockAt = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// Whole minutes gone by, like the Paused tag and the line under the banner.
 const agoText = (ms: number) => {
-  const m = Math.max(0, Math.round(ms / 60000));
+  const m = Math.max(0, Math.floor(ms / 60000));
   return m < 1 ? 'just now' : m >= 60 ? `${Math.floor(m / 60)} h ago` : `${m} min ago`;
 };
 
 // What the banner reads from a row: a person's own Now Playing item and the
 // admin pages' rows (who is watching what) both fit.
 export type NowPlayingBannerRow = Pick<NowPlayingItem, 'item' | 'lastPosition' | 'totalDuration' | 'positionAt' | 'positionEstimated' | 'durationEstimated' | 'stremioAppUrl' | 'nuvioAppUrl' | 'source' | 'elapsedFrozen' | 'reportedAtTimestamp' | 'paused' | 'playingUntilTimestamp' | 'profileLabel'> & {
+  pausedAtTimestamp?: number | null;
   /** The room or device it is on, when the app reports one ("Living room"). */
   device?: { name: string | null; client: string | null } | null;
 };
@@ -64,6 +66,9 @@ export function NowPlayingBanner({ row, provider, profileLabel, through, who, co
   ]);
   const state = playbackFreshness(row, now)?.state;
   const playing = state === 'live' || state === 'playing-estimated';
+  // Only a pause the app itself reported; anything else quiet was last seen.
+  const paused = state === 'paused';
+  const pausedText = pausedTag(row, now);
   const app = providerTypeLabel(provider || 'stremio');
   const total = typeof row.totalDuration === 'number' && row.totalDuration > 0 ? row.totalDuration : null;
   const at = playing ? estimatedPosition(row, now) : (typeof row.lastPosition === 'number' ? row.lastPosition : null);
@@ -81,7 +86,7 @@ export function NowPlayingBanner({ row, provider, profileLabel, through, who, co
       ? `About ${minutesIn(at)} · about ${minutesLeft(total, at)} · ends around ${clockAt(now + (total - at))}`
       : playing
         ? `${formatClock(at / 1000)} of ${formatClock(total / 1000)} · ${minutesLeft(total, at)} · ends ${clockAt(now + (total - at))}`
-        : `Paused at ${formatClock(at / 1000)} of ${formatClock(total / 1000)} · ${minutesLeft(total, at)}${typeof row.reportedAtTimestamp === 'number' ? ` · paused ${agoText(now - row.reportedAtTimestamp)}` : ''}`
+        : `${paused ? 'Paused at ' : ''}${formatClock(at / 1000)} of ${formatClock(total / 1000)} · ${minutesLeft(total, at)}${typeof row.reportedAtTimestamp === 'number' ? ` · ${paused ? 'paused' : 'last seen'} ${agoText(now - (paused ? pausedSince(row) : row.reportedAtTimestamp))}` : ''}`
   ) : null;
   const estimateNote = estimated && playing
     ? (provider === 'nuvio' ? 'Estimated · exact once they pause' : 'Estimated from when it started')
@@ -116,7 +121,9 @@ export function NowPlayingBanner({ row, provider, profileLabel, through, who, co
     <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 ${under ? 'text-[13.5px] px-1 mt-2.5 text-default' : 'text-[13px]'}`} style={under ? undefined : { color: '#e5e7eb' }}>
       {who}
       <span className={`w-2 h-2 rounded-full shrink-0 ${playing ? 'animate-pulse' : ''}`} style={{ background: playing ? '#22c55e' : '#facc15', boxShadow: playing ? '0 0 0 4px rgba(34,197,94,.2)' : undefined }} />
-      <span className="min-w-0 break-words">{through ? (playing ? `Playing through ${through}` : `Paused on ${through}`) : playing ? `Playing in ${where}` : `Paused in ${where}`}</span>
+      <span className="min-w-0 break-words">{through
+        ? (playing ? `Playing through ${through}` : paused ? `Paused on ${through}` : `Last seen on ${through}`)
+        : (playing ? `Playing in ${where}` : paused ? `Paused in ${where}` : `Last seen in ${where}`)}</span>
     </div>
   );
 
@@ -134,7 +141,7 @@ export function NowPlayingBanner({ row, provider, profileLabel, through, who, co
       )}
       {/* Dark on the side the words sit on, so they read on every theme. */}
       <div className="absolute inset-0" style={{ background: 'linear-gradient(90deg, rgba(10,12,20,.96) 0%, rgba(10,12,20,.85) 45%, rgba(10,12,20,.15) 100%)' }} />
-      <div className={`relative flex-1 flex flex-col justify-end max-w-full ${compact ? 'p-3 gap-0.5 sm:max-w-[80%]' : 'gap-2 p-5 sm:p-8 sm:max-w-[60%]'}`}>
+      <div className={`relative flex-1 flex flex-col justify-end max-w-full ${compact ? 'p-3 gap-0.5 sm:max-w-[80%]' : 'gap-2 p-5 sm:p-8 sm:max-w-[60%]'}${pausedText ? ' pt-11' : ''}`}>
         {!under && whoLine}
         <h2 className={`font-bold leading-tight text-white line-clamp-3 ${compact ? 'text-lg' : 'text-2xl sm:text-[34px]'}`}>{row.item.name}</h2>
         {episode && <p className="text-sm" style={{ color: '#d1d5db' }}>{episode}</p>}
@@ -155,6 +162,12 @@ export function NowPlayingBanner({ row, provider, profileLabel, through, who, co
           );
         })()}
       </div>
+      {pausedText && (
+        <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap pointer-events-none backdrop-blur-[4px]" style={{ color: '#fde68a', background: 'rgba(10,12,20,.78)', border: '1px solid rgba(250,204,21,.55)' }}>
+          <PauseIcon className="w-3 h-3" aria-hidden="true" />
+          {pausedText}
+        </span>
+      )}
     </section>
   );
   const details = detailsOpen && (

@@ -1,6 +1,7 @@
 'use client';
 
 import { PlaybackFreshnessLine } from '@/components/ui/PlaybackFreshness';
+import { watchedSeconds } from '@/lib/playbackFreshness';
 import { NowPlayingV2, type NowPlayingRows } from '@/components/v2/DashboardV2';
 import { UnknownDevicePill } from '@/components/dashboard/UnknownDevicePill';
 
@@ -38,15 +39,13 @@ export function NowPlayingSection({ items, now, providerByUser }: NowPlayingSect
 
   // How long this has been playing, worked out the way the Activity page
   // does: a stream the proxy is still confirming counts up from when it
-  // started; once it stops confirming, the server's last figure stands.
+  // started; once it stops confirming, the server's last figure stands. A
+  // paused one stops at the pause.
   const watchingFor = (item: NowPlayingRows[number]): string | null => {
     const startMs = typeof item.watchedAtTimestamp === 'number' ? item.watchedAtTimestamp : null;
-    if (item.source === 'aiostreams-proxy' && typeof item.elapsedSeconds === 'number') {
-      const live = !item.elapsedFrozen && startMs && now ? Math.max(0, Math.floor((now - startMs) / 1000)) : item.elapsedSeconds;
-      return formatElapsed(Math.max(live, 0));
-    }
-    if (startMs && now) return formatElapsed(Math.max(0, Math.floor((now - startMs) / 1000)));
-    return null;
+    if (!now) return item.source === 'aiostreams-proxy' && typeof item.elapsedSeconds === 'number' ? formatElapsed(Math.max(item.elapsedSeconds, 0)) : null;
+    const seconds = watchedSeconds(item, startMs, now);
+    return seconds == null ? null : formatElapsed(seconds);
   };
 
   return (

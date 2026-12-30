@@ -3150,11 +3150,18 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
             videoId: v.videoId,
             // For the cards' "Live / Paused / Last seen" line.
             source: v.source || (fromStremio ? 'stremio' : 'aiostreams'),
-            // The player's own position and the video's length.
-            ...(fromStremio ? { lastPosition: v.positionMs ?? null, totalDuration: v.durationMs ?? null } : {}),
-            ...(v.observedAt != null ? { reportedAtTimestamp: new Date(v.observedAt).getTime() } : {}),
-            ...(v.paused === true ? { paused: true } : {}),
-            ...(typeof v.playingUntil === 'number' ? { playingUntilTimestamp: v.playingUntil } : {})
+            // The player's own position, when it stood there, and the video's
+            // length - the same as the admin page gets (metricsBuilder.js).
+            lastPosition: v.positionMs ?? null,
+            totalDuration: v.durationMs ?? null,
+            ...(v.observedAt != null ? {
+              reportedAtTimestamp: new Date(v.observedAt).getTime(),
+              ...(typeof v.positionMs === 'number' ? { positionAt: typeof v.positionAt === 'number' ? v.positionAt : new Date(v.observedAt).getTime() } : {})
+            } : {}),
+            ...(v.paused === true ? { paused: true, ...(typeof v.pausedAt === 'number' ? { pausedAtTimestamp: v.pausedAt } : {}) } : {}),
+            ...(typeof v.playingUntil === 'number' ? { playingUntilTimestamp: v.playingUntil } : {}),
+            // The device and app it's playing on, when the server says.
+            ...(v.device ? { device: v.device } : {})
           });
         }
       } catch (error) {
@@ -3188,15 +3195,18 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
           lastPosition: m.lastPosition ?? null,
           totalDuration: m.totalDuration ?? null,
           ...(typeof m.positionAt === 'number' ? { positionAt: m.positionAt } : {}),
+          ...(m.positionEstimated ? { positionEstimated: true } : {}),
+          ...(m.durationEstimated ? { durationEstimated: true } : {}),
           ...(typeof m.reportedAtTimestamp === 'number' ? { reportedAtTimestamp: m.reportedAtTimestamp } : {}),
-          ...(m.paused === true ? { paused: true } : {}),
+          ...(m.paused === true ? { paused: true, ...(typeof m.pausedAtTimestamp === 'number' ? { pausedAtTimestamp: m.pausedAtTimestamp } : {}) } : {}),
           ...(typeof m.playingUntilTimestamp === 'number' ? { playingUntilTimestamp: m.playingUntilTimestamp } : {}),
           ...(m.source ? { source: m.source, elapsedSeconds: m.elapsedSeconds, elapsedFrozen: m.elapsedFrozen } : {}),
           ...(m.stremioAppUrl ? { stremioAppUrl: m.stremioAppUrl } : {}),
           ...(m.nuvioAppUrl ? { nuvioAppUrl: m.nuvioAppUrl } : {}),
           ...('nuvioSavedAt' in m ? { nuvioSavedAt: m.nuvioSavedAt } : {}),
           ...(typeof m.stremioSavedAt === 'number' ? { stremioSavedAt: m.stremioSavedAt } : {}),
-          ...(m.carriedByProxy ? { carriedByProxy: true } : {})
+          ...(m.carriedByProxy ? { carriedByProxy: true } : {}),
+          ...(m.device ? { device: m.device } : {})
         })));
       } catch (error) {
         console.warn('[PublicLibrary] Failed to merge proxy now playing:', error.message);

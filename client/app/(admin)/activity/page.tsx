@@ -15,6 +15,8 @@ import { Button, Card, Badge, Avatar, UserAvatar, StatCard, SearchInput, PageToo
 import { DroppedShowsPanel } from '@/components/activity/DroppedShowsPanel';
 import { ActivityCardMenu, useCardMenuPress, type MenuTarget, type MenuWatcher } from '@/components/activity/ActivityCardMenu';
 import { PlaybackFreshnessLine, Freshness } from '@/components/ui/PlaybackFreshness';
+import { nowPlayingCountText, watchedSeconds, watchedUntil, type NowPlayingCounts } from '@/lib/playbackFreshness';
+import { useNowPlayingCounts } from '@/lib/useNowPlayingCounts';
 import { showDeletedWithUndo } from '@/components/ui/undoToast';
 import { toast } from '@/components/ui/Toast';
 import { ActivityFilterBar, EMPTY_FILTERS, SOURCE_LABELS, SOURCE_ORDER, sourceOf, filtersFromParams, filtersToParams, type ActivityFilters } from '@/components/activity/ActivityFilterBar';
@@ -1354,7 +1356,8 @@ function ProxyHistoryView({ v2Arrange }: { v2Arrange?: PageArrange } = {}) {
 
 // Now Playing section header - identical in both Current and Nebula, just
 // extracted so it's declared once instead of duplicated per layout branch.
-function NowPlayingHeader({ count }: { count: number }) {
+function NowPlayingHeader({ counts }: { counts: NowPlayingCounts }) {
+  const text = nowPlayingCountText(counts);
   return (
     <div className="flex items-center justify-between mb-4">
       <div className="flex items-center gap-3">
@@ -1362,14 +1365,14 @@ function NowPlayingHeader({ count }: { count: number }) {
           <div className="w-2.5 h-2.5 rounded-full bg-primary animate-pulse" />
         </div>
         <h2 className="text-lg font-semibold text-default font-display">Now Playing</h2>
-        <Badge variant="primary" size="sm">
-          {count} {count === 1 ? 'user' : 'users'}
-        </Badge>
+        {text && <Badge variant="primary" size="sm">{text}</Badge>}
       </div>
-      <div className="flex items-center gap-2 text-xs text-muted">
-        <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-        <span>Live</span>
-      </div>
+      {counts.watching > 0 && (
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+          <span>Live</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -1511,16 +1514,10 @@ function WatchingForLine({
           // so it's safe to keep counting between polls instead of sitting on
           // a stale number until the next 30s fetch lands. Once frozen, fall
           // back to the backend's own (correctly stopped) value - never tick
-          // past what it can no longer vouch for.
+          // past what it can no longer vouch for. A paused row stops at the pause.
           const elapsedSeconds = (session && typeof session.durationSeconds === 'number')
             ? Math.max(0, session.durationSeconds)
-            : (np.source === 'aiostreams-proxy' && typeof np.elapsedSeconds === 'number')
-              ? (!np.elapsedFrozen && startMs && !Number.isNaN(startMs)
-                  ? Math.max(0, Math.floor((nowTick - startMs) / 1000))
-                  : np.elapsedSeconds)
-              : (startMs && !Number.isNaN(startMs))
-                ? Math.max(0, Math.floor((nowTick - startMs) / 1000))
-                : null;
+            : watchedSeconds(np, startMs, nowTick);
 
           // Only show duration if we have something to show (from session or recent fallback)
           if (elapsedSeconds === null) return null;
@@ -1855,6 +1852,7 @@ function ActivityPageContent() {
 
     // Add elapsed time from all active "Now Playing" sessions - the
     // household's own; an unknown device on their login isn't their watch time.
+    // A paused one counts up to the pause.
     if (metricsData.nowPlaying && metricsData.nowPlaying.length > 0) {
       metricsData.nowPlaying.filter((np) => !np.unknownDevice).forEach(np => {
         let startMs: number | null = null;
@@ -1873,7 +1871,7 @@ function ActivityPageContent() {
         }
 
         if (startMs) {
-          const elapsed = Math.max(0, (nowTick - startMs) / 1000);
+          const elapsed = Math.max(0, (watchedUntil(np, nowTick) - startMs) / 1000);
           totalSeconds += elapsed;
         }
       });
@@ -2143,10 +2141,8 @@ function ActivityPageContent() {
   );
 
   // Activity stats derived from real metrics data
-  const currentlyWatchingCount =
-    metricsData?.nowPlaying && Array.isArray(metricsData.nowPlaying)
-      ? metricsData.nowPlaying.length
-      : 0;
+  const playingCounts = useNowPlayingCounts(metricsData?.nowPlaying);
+  const currentlyWatchingCount = playingCounts.watching;
 
   const completedTodayCount = useMemo(
     () => activityData.filter((activity) => activity.timestamp >= todayStart).length,
@@ -2283,7 +2279,7 @@ function ActivityPageContent() {
         {arr.shown.map((id) => {
           if (id === 'nowPlaying' && metricsData?.nowPlaying?.length) {
             return (
-              <ArrangeSection key={id} arrange={arr} id={id} title="Now Playing" meta={`${metricsData.nowPlaying.length} watching`}>
+              <ArrangeSection key={id} arrange={arr} id={id} title="Now Playing" meta={nowPlayingCountText(playingCounts)}>
                 <NowPlayingV2 rows={metricsData.nowPlaying} providerByUser={providerByUser} max={12} />
               </ArrangeSection>
             );
@@ -2627,12 +2623,12 @@ function ActivityPageContent() {
                 {layoutMode === 'nebula' ? (
                   <div className={`${NEBULA_GLASS_CLASS} p-5`} style={nebulaGlassStyle}>
                     <NebulaGlassStripe />
-                    <NowPlayingHeader count={metricsData.nowPlaying.length} />
+                    <NowPlayingHeader counts={playingCounts} />
                     {classicNowPlaying}
                   </div>
                 ) : (
                 <Card padding="md" className="border-2 border-primary/30 bg-primary/5">
-                  <NowPlayingHeader count={metricsData.nowPlaying.length} />
+                  <NowPlayingHeader counts={playingCounts} />
                   {classicNowPlaying}
                 </Card>
                 )}

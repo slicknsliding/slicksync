@@ -30,6 +30,9 @@ import { V2Button, V2Status } from '@/components/v2/V2Bits';
 import { V2Numbers, v2HiddenNumbers } from '@/components/v2/V2Detail';
 import { judgeEntry } from '@/components/v2/VaultV2';
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
+import { nowPlayingCountText, watchedUntil, watchingPeople } from '@/lib/playbackFreshness';
+import { useNowPlayingCounts } from '@/lib/useNowPlayingCounts';
+import { useSharedNowNumber } from '@/lib/useSharedNow';
 import { Freshness } from '@/components/ui/PlaybackFreshness';
 import {
   UsersIcon,
@@ -383,7 +386,7 @@ export default function DashboardPage() {
       metricsData.nowPlaying.forEach(np => {
         const startMs = np.watchedAtTimestamp || new Date(np.watchedAt).getTime();
         if (startMs) {
-          totalSeconds += Math.max(0, (nowTick - startMs) / 1000);
+          totalSeconds += Math.max(0, (watchedUntil(np, nowTick) - startMs) / 1000);
         }
       });
     }
@@ -510,6 +513,9 @@ export default function DashboardPage() {
   const activeUsers = metricsData?.nowPlaying
     ? new Set(metricsData.nowPlaying.filter((np) => !np.unknownDevice).map((np) => np.user.id)).size
     : 0;
+  // Playing right now: someone paused or only last seen is not in it.
+  const watchingCount = useSharedNowNumber((now) => watchingPeople(metricsData?.nowPlaying, now));
+  const playingCounts = useNowPlayingCounts(metricsData?.nowPlaying);
   const ringCircumference = 2 * Math.PI * 28;
   const ringRatio = stats.totalUsers > 0 ? Math.min(1, activeUsers / stats.totalUsers) : 0;
 
@@ -815,14 +821,14 @@ export default function DashboardPage() {
     let todaySeconds = (todayEntry?.hours || 0) * 3600;
     for (const np of metricsData?.nowPlaying || []) {
       const startMs = np.watchedAtTimestamp || new Date(np.watchedAt).getTime();
-      if (startMs) todaySeconds += Math.max(0, (nowTick - Math.max(startMs, dayStart)) / 1000);
+      if (startMs) todaySeconds += Math.max(0, (watchedUntil(np, nowTick) - Math.max(startMs, dayStart)) / 1000);
     }
     const providerByUser = new Map<string, string>();
     for (const u of needUsers) if (u.providerType) providerByUser.set(u.id, u.providerType);
     for (const a of metricsData?.recentActivity || []) if (a.user.providerType && !providerByUser.has(a.user.id)) providerByUser.set(a.user.id, a.user.providerType);
 
     const summary = [
-      activeUsers > 0 ? `${activeUsers} watching` : null,
+      watchingCount > 0 ? `${watchingCount} watching` : null,
       needsCount > 0 ? `${needsCount} ${needsCount === 1 ? 'thing needs' : 'things need'} you` : null,
     ].filter(Boolean).join(' · ');
 
@@ -910,7 +916,7 @@ export default function DashboardPage() {
         .map((t) => ({ id: `needs-${t.key}`, label: `Needs you: ${t.name}`, show: () => needsAway.restore(t.key) })),
     ];
     const statItems = [
-      { label: 'Watching now', value: isLoading ? '…' : activeUsers },
+      { label: 'Watching now', value: isLoading ? '…' : watchingCount },
       { label: 'Watched today', value: isLoading ? '…' : `${watchedToday} ${watchedToday === 1 ? 'title' : 'titles'}` },
       { label: 'Watch time today', value: isLoading ? '…' : hm(todaySeconds / 60) },
       { label: 'Active this week', value: isLoading ? '…' : `${metricsData?.summary?.activeUsers ?? 0} of ${stats.totalUsers}` },
@@ -937,7 +943,7 @@ export default function DashboardPage() {
             <div key={id} className={span(id)}>
               <ArrangeSection
                 arrange={dashArrange} id={id} title="Now Playing"
-                meta={dashArrange.isEmpty(id) ? 'nobody watching' : `${metricsData?.nowPlaying?.length ?? 0} watching`}
+                meta={dashArrange.isEmpty(id) ? 'nobody watching' : nowPlayingCountText(playingCounts)}
                 emptyNote={dashArrange.isEmpty(id) ? 'Now Playing · shows when someone is watching' : undefined}
               >
                 <NowPlayingV2 rows={metricsData?.nowPlaying ?? []} providerByUser={providerByUser} moreHref="/activity" />
@@ -1254,10 +1260,12 @@ export default function DashboardPage() {
                             <PanelControls side="start" />
                             <h3 className="text-base font-semibold font-display text-default">Now Playing</h3>
                           </div>
-                          <div className="flex items-center gap-1.5 text-xs text-muted">
-                            <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                            <span>Live</span>
-                          </div>
+                          {playingCounts.watching > 0 && (
+                            <div className="flex items-center gap-1.5 text-xs text-muted">
+                              <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                              <span>Live</span>
+                            </div>
+                          )}
                       <PanelControls side="end" />
                         </div>
                         <NowPlayingSection items={metricsData?.nowPlaying ?? []} now={nowTick} providerByUser={nowPlayingProviders} />
@@ -1557,10 +1565,12 @@ export default function DashboardPage() {
                           <PanelControls side="start" />
                           <h3 className="text-base font-semibold font-display text-default">Now Playing</h3>
                         </div>
-                        <div className="flex items-center gap-1.5 text-xs text-muted">
-                          <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                          <span>Live</span>
-                        </div>
+                        {playingCounts.watching > 0 && (
+                          <div className="flex items-center gap-1.5 text-xs text-muted">
+                            <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                            <span>Live</span>
+                          </div>
+                        )}
                   <PanelControls side="end" />
                       </div>
                       <NowPlayingSection items={metricsData?.nowPlaying ?? []} now={nowTick} providerByUser={nowPlayingProviders} />

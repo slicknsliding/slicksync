@@ -18,7 +18,13 @@ export interface FreshnessRow {
   /** AIOStreams apps only: until when "Playing" is believable (the server's
    *  estimate of the runtime running out). Past it the row is "Last seen". */
   playingUntilTimestamp?: number | null;
+  /** When the pause began, where the server knows it apart from its last check. */
+  pausedAtTimestamp?: number | null;
 }
+
+/** When a paused row's pause began: its own time, else the report that said paused. */
+export const pausedSince = (row: FreshnessRow): number =>
+  (typeof row.pausedAtTimestamp === 'number' && row.pausedAtTimestamp > 0 ? row.pausedAtTimestamp : (row.reportedAtTimestamp as number));
 
 // 'playing-estimated' is a start we have not heard anything since (AIOStreams
 // apps report start, pause and stop only) - not a confirmation like 'live'.
@@ -67,7 +73,7 @@ export function playbackFreshness(row: FreshnessRow | null | undefined, now: num
   const age = Math.max(0, now - at);
 
   if (row.paused === true) {
-    return { state: 'paused', live: false, pulse: false, text: `Paused · ${formatAge(age, false)}` };
+    return { state: 'paused', live: false, pulse: false, text: `Paused · ${formatAge(Math.max(0, now - pausedSince(row)), false)}` };
   }
   if (row.source && HEARTBEAT_SOURCES.has(row.source) && !row.elapsedFrozen && age <= LIVE_WINDOW_MS) {
     const when = formatAge(age, true);
@@ -77,4 +83,59 @@ export function playbackFreshness(row: FreshnessRow | null | undefined, now: num
     return { state: 'playing-estimated', live: false, pulse: true, text: `Playing · started ${formatAge(age, false)}` };
   }
   return { state: 'seen', live: false, pulse: false, text: `Last seen ${formatAge(age, false)}` };
+}
+
+/** The tag on a paused banner: "Paused · 3 min". Null unless the app itself reported the pause. */
+export function pausedTag(row: FreshnessRow | null | undefined, now: number): string | null {
+  if (!row || playbackFreshness(row, now)?.state !== 'paused') return null;
+  const minutes = Math.floor(Math.max(0, now - pausedSince(row)) / 60000);
+  if (minutes < 1) return 'Paused · just now';
+  return minutes < 60 ? `Paused · ${minutes} min` : `Paused · ${Math.floor(minutes / 60)} h`;
+}
+
+/** Whether a row is playing right now, as far as its reports say. */
+export function isWatching(row: FreshnessRow | null | undefined, now: number): boolean {
+  const state = playbackFreshness(row, now)?.state;
+  return state === 'live' || state === 'playing-estimated';
+}
+
+export interface NowPlayingCounts { watching: number; paused: number }
+
+/** How many rows are playing and how many are paused. A row only last seen is in neither. */
+export function nowPlayingCounts(rows: readonly FreshnessRow[] | null | undefined, now: number): NowPlayingCounts {
+  const counts = { watching: 0, paused: 0 };
+  for (const row of rows || []) {
+    if (isWatching(row, now)) counts.watching++;
+    else if (playbackFreshness(row, now)?.state === 'paused') counts.paused++;
+  }
+  return counts;
+}
+
+/** "1 watching · 1 paused", without a part that is zero; null when both are. */
+export function nowPlayingCountText({ watching, paused }: NowPlayingCounts): string | null {
+  return [watching > 0 ? `${watching} watching` : null, paused > 0 ? `${paused} paused` : null].filter(Boolean).join(' · ') || null;
+}
+
+/** How many different people are playing something. An unknown device isn't one of them. */
+export function watchingPeople(rows: readonly (FreshnessRow & { user: { id: string }; unknownDevice?: unknown })[] | null | undefined, now: number): number {
+  return new Set((rows || []).filter((r) => !r.unknownDevice && isWatching(r, now)).map((r) => r.user.id)).size;
+}
+
+/** When a row's watching ends, for counting its time: the pause once it is paused, else now. */
+export function watchedUntil(row: FreshnessRow, now: number): number {
+  return playbackFreshness(row, now)?.state === 'paused' ? Math.min(now, pausedSince(row)) : now;
+}
+
+/**
+ * How long a row has been watched, in seconds, or null with nothing to go on.
+ * It stops at a pause. A proxy stream counts on while it is confirmed, then
+ * keeps the server's last figure.
+ */
+export function watchedSeconds(row: FreshnessRow & { elapsedSeconds?: number }, startMs: number | null, now: number): number | null {
+  const start = startMs && !Number.isNaN(startMs) ? startMs : null;
+  const paused = playbackFreshness(row, now)?.state === 'paused';
+  if (row.source === 'aiostreams-proxy' && typeof row.elapsedSeconds === 'number' && !(start && (paused || !row.elapsedFrozen))) {
+    return Math.max(0, row.elapsedSeconds);
+  }
+  return start ? Math.max(0, Math.floor((watchedUntil(row, now) - start) / 1000)) : null;
 }

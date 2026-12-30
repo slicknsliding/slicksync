@@ -122,3 +122,59 @@ test('a row from Stremio saves is live while they are being read, and shows its 
   assert.equal(lib.playbackFreshness({ source: 'stremio-saves', reportedAtTimestamp: ago(MIN), paused: true }, NOW).state, 'paused')
   assert.equal(lib.playbackFreshness({ source: 'stremio-saves', reportedAtTimestamp: ago(5 * MIN) }, NOW).state, 'seen')
 })
+
+// --- Counts, the Paused tag and where watching ends -------------------------
+
+const live = { source: 'jellyfin', reportedAtTimestamp: ago(5000) }
+const started = apps({ reportedAtTimestamp: ago(4 * MIN), playingUntilTimestamp: NOW + 60 * MIN })
+const paused = apps({ paused: true, reportedAtTimestamp: ago(3 * MIN) })
+const seen = { reportedAtTimestamp: ago(2 * MIN) }
+
+test('playing and paused are counted apart, and a row only last seen in neither', opts, () => {
+  assert.deepEqual(lib.nowPlayingCounts([live, started, paused, seen, { source: 'jellyfin' }], NOW), { watching: 2, paused: 1 })
+  assert.deepEqual(lib.nowPlayingCounts([seen], NOW), { watching: 0, paused: 0 })
+  assert.deepEqual(lib.nowPlayingCounts(undefined, NOW), { watching: 0, paused: 0 })
+})
+
+test('the count leaves out a part that is zero, and is nothing when both are', opts, () => {
+  assert.equal(lib.nowPlayingCountText({ watching: 1, paused: 1 }), '1 watching · 1 paused')
+  assert.equal(lib.nowPlayingCountText({ watching: 2, paused: 0 }), '2 watching')
+  assert.equal(lib.nowPlayingCountText({ watching: 0, paused: 1 }), '1 paused')
+  assert.equal(lib.nowPlayingCountText({ watching: 0, paused: 0 }), null)
+})
+
+test('people watching: each once, no unknown device, nobody paused', opts, () => {
+  const by = (id, row, over) => ({ ...row, user: { id }, ...over })
+  assert.equal(lib.watchingPeople([by('a', live), by('a', started), by('b', paused), by('c', seen), by('d', live, { unknownDevice: {} })], NOW), 1)
+  assert.equal(lib.watchingPeople(null, NOW), 0)
+})
+
+test('the Paused tag says how long, and only for a pause the app reported', opts, () => {
+  const tag = (ms) => lib.pausedTag({ paused: true, reportedAtTimestamp: ago(ms) }, NOW)
+  assert.equal(tag(59_000), 'Paused · just now')
+  assert.equal(tag(3 * MIN + 50_000), 'Paused · 3 min')
+  assert.equal(tag(59 * MIN), 'Paused · 59 min')
+  assert.equal(tag(60 * MIN), 'Paused · 1 h')
+  assert.equal(tag(150 * MIN), 'Paused · 2 h')
+  for (const row of [seen, live, started, null, { paused: true }]) assert.equal(lib.pausedTag(row, NOW), null)
+})
+
+test('watching ends at the pause, and only a pause ends it', opts, () => {
+  assert.equal(lib.watchedUntil(paused, NOW), ago(3 * MIN))
+  assert.equal(lib.watchedUntil({ ...paused, reportedAtTimestamp: NOW + 5000 }, NOW), NOW)
+  for (const row of [seen, live, started]) assert.equal(lib.watchedUntil(row, NOW), NOW)
+})
+
+test('watched time stops at the pause; a proxy stream keeps its own figure', opts, () => {
+  const start = ago(10 * MIN)
+  assert.equal(lib.watchedSeconds(paused, start, NOW), 7 * 60)
+  assert.equal(lib.watchedSeconds(seen, start, NOW), 10 * 60)
+  assert.equal(lib.watchedSeconds(paused, ago(MIN), NOW), 0)
+  assert.equal(lib.watchedSeconds(seen, null, NOW), null)
+  assert.equal(lib.watchedSeconds(seen, NaN, NOW), null)
+  const proxy = { source: 'aiostreams-proxy', elapsedSeconds: 90, reportedAtTimestamp: ago(4 * MIN) }
+  assert.equal(lib.watchedSeconds({ ...proxy, elapsedFrozen: false }, start, NOW), 10 * 60)
+  assert.equal(lib.watchedSeconds({ ...proxy, elapsedFrozen: true }, start, NOW), 90)
+  assert.equal(lib.watchedSeconds(proxy, null, NOW), 90)
+  assert.equal(lib.watchedSeconds({ ...proxy, paused: true, elapsedFrozen: true }, start, NOW), 6 * 60)
+})

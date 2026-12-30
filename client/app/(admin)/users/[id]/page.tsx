@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
 import { api, Addon, StremioAddon, MergeCandidate, MergePreview, MergeInfo, User } from '@/lib/api';
 import { startAdaptivePoll } from '@/lib/adaptivePoll';
+import { watchedUntil } from '@/lib/playbackFreshness';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useTheme } from '@/lib/theme';
 import { IntentLink as Link } from '@/components/layout/IntentLink';
@@ -699,7 +700,7 @@ export default function UserDetailPage() {
         .forEach((np: any) => {
           const startMs = np.watchedAtTimestamp || new Date(np.watchedAt).getTime();
           if (startMs) {
-            extraSeconds += Math.max(0, (nowTick - startMs) / 1000);
+            extraSeconds += Math.max(0, (watchedUntil(np, nowTick) - startMs) / 1000);
           }
         });
     }

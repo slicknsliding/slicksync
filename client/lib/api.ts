@@ -6266,6 +6266,8 @@ export interface MetricsData {
     // when the player itself reported a pause.
     reportedAtTimestamp?: number;
     paused?: boolean;
+    // When the pause began, where the server knows it apart from its last check.
+    pausedAtTimestamp?: number | null;
     // AIOStreams apps: until when "Playing" is believable (server's estimate).
     playingUntilTimestamp?: number;
     // The device and app it's playing on, when the server reports them
