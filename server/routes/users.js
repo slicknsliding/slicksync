@@ -4,6 +4,7 @@ const { StremioAPIClient } = require('stremio-api-client');
 const crypto = require('crypto');
 const { handleStremioError } = require('../utils/handlers');
 const { findUserById } = require('../utils/helpers');
+const { createLastKnown } = require('../utils/lastKnown');
 const { responseUtils, dbUtils } = require('../utils/routeUtils');
 const { sendShareNotification } = require('../utils/activityMonitor');
 const { postDiscord, fetchMetadata } = require('../utils/notify');
@@ -175,23 +176,24 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
 
   // Get all users
   // The Users list's live addon count asks each person's Stremio/Nuvio
-  // account - a network round trip per person on every visit. Kept a minute,
-  // and dropped as soon as they're synced (the key carries their last sync).
-  const liveAddonCountCache = new Map()
-  const LIVE_ADDON_COUNT_MS = 60 * 1000
-  async function liveAddonCount(user, req) {
+  // account - a network round trip per person. The last count is shown at once
+  // and a newer one is fetched behind it once a minute has passed, so one slow
+  // provider never holds the list (utils/lastKnown.js). A sync starts over:
+  // the key carries their last one.
+  const liveAddonCounts = createLastKnown({ freshMs: 60 * 1000, keepMs: 6 * 60 * 60 * 1000, waitMs: 300, fallback: 0 })
+  function liveAddonCount(user, req) {
     const key = `${user.id}|${user.lastSyncedAt ? new Date(user.lastSyncedAt).getTime() : ''}`
-    const hit = liveAddonCountCache.get(key)
-    if (hit && Date.now() - hit.at < LIVE_ADDON_COUNT_MS) return hit.count
-    const { getUserAddons } = require('../utils/sync')
-    const result = await getUserAddons(user, req, { decrypt, StremioAPIClient, createProvider })
-    // A sign-in that can't answer is kept the same minute too - otherwise
-    // every visit waits on it again.
-    const count = result.success && Array.isArray(result.addons) ? result.addons.length : 0
-    if (!result.success) console.error(`Error fetching live addons for user ${user.id}:`, result.error)
-    if (liveAddonCountCache.size > 5000) liveAddonCountCache.delete(liveAddonCountCache.keys().next().value)
-    liveAddonCountCache.set(key, { at: Date.now(), count })
-    return count
+    return liveAddonCounts.get(key, async () => {
+      try {
+        const { getUserAddons } = require('../utils/sync')
+        const result = await getUserAddons(user, req, { decrypt, StremioAPIClient, createProvider })
+        if (!result.success) throw new Error(result.error || 'no answer')
+        return Array.isArray(result.addons) ? result.addons.length : 0
+      } catch (error) {
+        console.error(`Error fetching live addons for user ${user.id}:`, error.message)
+        throw error
+      }
+    })
   }
 
   // GET /api/users/needs - what the Dashboard's "Needs you" tiles read, in one
@@ -2467,6 +2469,21 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
     } catch (error) {
       console.error('Error fetching now playing:', error)
       res.status(500).json({ error: 'Failed to fetch now playing' })
+    }
+  })
+
+  // GET /users/metrics/recent-hours - the household's watch hours over the last
+  // 30 days, all the Vault's cost per hour needs from the feed.
+  router.get('/metrics/recent-hours', async (req, res) => {
+    try {
+      const accountId = getAccountId(req)
+      if (!accountId) {
+        return res.status(401).json({ error: 'Unauthorized' })
+      }
+      res.json({ hours: await require('../utils/recentWatchHours').recentWatchHours(prisma, accountId) })
+    } catch (error) {
+      console.error('Error fetching recent watch hours:', error)
+      res.status(500).json({ error: 'Failed to fetch recent watch hours' })
     }
   })
 
@@ -6570,6 +6587,7 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       const deletedSnapshots = await prisma.watchSnapshot.deleteMany({ where: whereClause })
       // An AIOStreams viewing still in progress would otherwise land in the wiped history.
       await prisma.watchStateCursor.deleteMany({ where: whereClause })
+      require('../utils/memberHistoryCache').clearMemberHistory(accountId)
 
       res.json({
         message: 'History cleared successfully',

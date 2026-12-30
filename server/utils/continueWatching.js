@@ -279,6 +279,8 @@ function invalidateContinueWatching(accountId) {
   for (const key of cwMemo.keys()) if (key.startsWith(prefix)) cwMemo.delete(key)
   // A computation already under way read the old rows: not kept, not shared.
   for (const key of cwBuilding.keys()) if (key.startsWith(prefix)) cwBuilding.delete(key)
+  // What changes this row changes a person's own Activity too.
+  require('./memberHistoryCache').clearMemberHistory(accountId)
 }
 
 // `userId` narrows the row to one person - their own portal Home. It is part of

@@ -1,7 +1,7 @@
 'use client';
 
 import { LoadError } from '@/components/ui/LoadState';
-import { useState, memo, useEffect, useMemo, useRef, useCallback, Suspense, Fragment } from 'react';
+import { useState, memo, useEffect, useMemo, useRef, useCallback, useDeferredValue, Suspense, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { IntentLink as Link } from '@/components/layout/IntentLink';
@@ -1688,15 +1688,21 @@ function ActivityPageContent() {
   // Ticking "now" for live Now Playing durations - using state to trigger UI updates
   const [nowTick, setNowTick] = useState<number>(Date.now());
 
-  // Time boundaries for grouping
+  // Time boundaries for grouping. Keyed on the moment today began, which is the
+  // same on every render until midnight, so what depends on them is worked out
+  // again when the day changes and not on every render.
   const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterdayStart = new Date(todayStart.getTime() - 24 * 60 * 60 * 1000);
-  const twoDaysAgoStart = new Date(todayStart.getTime() - 2 * 24 * 60 * 60 * 1000);
-  const threeDaysAgoStart = new Date(todayStart.getTime() - 3 * 24 * 60 * 60 * 1000);
-  const oneWeekAgoStart = new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
-  const twoWeeksAgoStart = new Date(todayStart.getTime() - 14 * 24 * 60 * 60 * 1000);
-  const oneMonthAgoStart = new Date(todayStart.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const { todayStart, yesterdayStart, oneWeekAgoStart, oneMonthAgoStart, yearStart } = useMemo(() => {
+    const daysBack = (days: number) => new Date(todayMs - days * 24 * 60 * 60 * 1000);
+    return {
+      todayStart: new Date(todayMs),
+      yesterdayStart: daysBack(1),
+      oneWeekAgoStart: daysBack(7),
+      oneMonthAgoStart: daysBack(30),
+      yearStart: new Date(new Date(todayMs).getFullYear(), 0, 1),
+    };
+  }, [todayMs]);
 
   // Ref for infinite scroll sentinel
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -1976,16 +1982,26 @@ function ActivityPageContent() {
     return map;
   }, [groups]);
 
+  // Typing stays immediate while the list catches up. All three move together,
+  // so the list is never filtered by a new search and an old filter at once
+  // (Clear filters, or picking a title while one episode is shown).
+  const listSearch = useDeferredValue(searchQuery);
+  const listFilters = useDeferredValue(filters);
+  const listEpisode = useDeferredValue(episodeFilter);
+
   // Bounds for the "When" filter. A picked date range runs from the start of
   // its first day to the end of its last, in this device's own time.
-  const yearStart = new Date(now.getFullYear(), 0, 1);
-  const dayStart = (ymd: string) => {
-    const [y, m, d] = ymd.split('-').map(Number);
-    return y && m && d ? new Date(y, m - 1, d) : null;
-  };
-  const customFrom = filters.from ? dayStart(filters.from) : null;
-  const customToStart = filters.to ? dayStart(filters.to) : null;
-  const customTo = customToStart ? new Date(customToStart.getFullYear(), customToStart.getMonth(), customToStart.getDate() + 1) : null;
+  const { customFrom, customTo } = useMemo(() => {
+    const dayStart = (ymd: string) => {
+      const [y, m, d] = ymd.split('-').map(Number);
+      return y && m && d ? new Date(y, m - 1, d) : null;
+    };
+    const toStart = listFilters.to ? dayStart(listFilters.to) : null;
+    return {
+      customFrom: listFilters.from ? dayStart(listFilters.from) : null,
+      customTo: toStart ? new Date(toStart.getFullYear(), toStart.getMonth(), toStart.getDate() + 1) : null,
+    };
+  }, [listFilters.from, listFilters.to]);
 
   // What the filters can offer: only what the feed actually holds.
   const filterOptions = useMemo(() => {
@@ -2025,29 +2041,29 @@ function ActivityPageContent() {
   }, [activityData]);
 
   // Filter activities by search, time period, group, and optional episode filter
-  const filteredActivities = activityData.filter((activity) => {
+  const filteredActivities = useMemo(() => activityData.filter((activity) => {
     // 1. When
-    if (filters.when === 'today') {
+    if (listFilters.when === 'today') {
       if (activity.timestamp < todayStart) return false;
-    } else if (filters.when === 'week') {
+    } else if (listFilters.when === 'week') {
       if (activity.timestamp < oneWeekAgoStart) return false;
-    } else if (filters.when === 'month') {
+    } else if (listFilters.when === 'month') {
       if (activity.timestamp < oneMonthAgoStart) return false;
-    } else if (filters.when === 'year') {
+    } else if (listFilters.when === 'year') {
       if (activity.timestamp < yearStart) return false;
-    } else if (filters.when === 'custom') {
+    } else if (listFilters.when === 'custom') {
       if (customFrom && activity.timestamp < customFrom) return false;
       if (customTo && activity.timestamp >= customTo) return false;
     }
 
     // Who, where, which profile, what kind, finished or not.
-    if (filters.person && activity.userId !== filters.person) return false;
-    if (filters.source && sourceOf(activity.profileLabel, activity.userProvider) !== filters.source) return false;
-    if (filters.profile) {
-      const main = filters.profile.startsWith(MAIN_PREFIX);
-      if (main ? (activity.userId !== filters.profile.slice(MAIN_PREFIX.length) || (activity.profileLabel && !SOURCE_LABELS[activity.profileLabel])) : activity.profileLabel !== filters.profile) return false;
+    if (listFilters.person && activity.userId !== listFilters.person) return false;
+    if (listFilters.source && sourceOf(activity.profileLabel, activity.userProvider) !== listFilters.source) return false;
+    if (listFilters.profile) {
+      const main = listFilters.profile.startsWith(MAIN_PREFIX);
+      if (main ? (activity.userId !== listFilters.profile.slice(MAIN_PREFIX.length) || (activity.profileLabel && !SOURCE_LABELS[activity.profileLabel])) : activity.profileLabel !== listFilters.profile) return false;
     }
-    if (filters.kind && activity.contentType !== filters.kind) return false;
+    if (listFilters.kind && activity.contentType !== listFilters.kind) return false;
 
     // 2. Group Filter
     if (selectedGroup) {
@@ -2058,8 +2074,8 @@ function ActivityPageContent() {
     }
 
     // 3. Search Query Filter
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
+    if (listSearch) {
+      const query = listSearch.toLowerCase();
       if (
         activity.userName.toLowerCase().includes(query) ||
         activity.contentName.toLowerCase().includes(query)
@@ -2071,21 +2087,21 @@ function ActivityPageContent() {
     }
 
     // 4. Episode-level filter (for specific episode history)
-    if (episodeFilter) {
+    if (listEpisode) {
       if (
-        activity.contentName !== episodeFilter.name ||
-        activity.season !== episodeFilter.season ||
-        activity.episode !== episodeFilter.episode
+        activity.contentName !== listEpisode.name ||
+        activity.season !== listEpisode.season ||
+        activity.episode !== listEpisode.episode
       ) {
         return false;
       }
     }
 
     return true;
-  });
+  }), [activityData, listFilters, listSearch, listEpisode, selectedGroup, userGroupsMap, todayStart, oneWeekAgoStart, oneMonthAgoStart, yearStart, customFrom, customTo]);
   // Apply lazy-load window
   shownCountRef.current = filteredActivities.length;
-  const visibleActivities = filteredActivities.slice(0, visibleCount);
+  const visibleActivities = useMemo(() => filteredActivities.slice(0, visibleCount), [filteredActivities, visibleCount]);
 
   // Get date keys for today and yesterday (stable for render)
   const todayKey = getDateKey(todayStart);
@@ -2132,9 +2148,10 @@ function ActivityPageContent() {
       ? metricsData.nowPlaying.length
       : 0;
 
-  const completedTodayCount = activityData.filter((activity) => {
-    return activity.timestamp >= todayStart;
-  }).length;
+  const completedTodayCount = useMemo(
+    () => activityData.filter((activity) => activity.timestamp >= todayStart).length,
+    [activityData, todayStart]
+  );
 
   let watchTimeTodayHours = 0;
   if (metricsData?.watchTime?.byDay && Array.isArray(metricsData.watchTime.byDay)) {
@@ -2346,7 +2363,7 @@ function ActivityPageContent() {
                     <ClockIcon className="w-9 h-9 mx-auto mb-3 text-subtle" />
                     <h3 className="text-lg font-semibold text-default mb-1">No activity found</h3>
                     <p className="text-muted mx-auto mb-4" style={{ maxWidth: '448px' }}>
-                      {searchQuery ? `Nothing matches “${searchQuery}”. Try a different search.` : 'Nothing matches your filters. Try changing them.'}
+                      {listSearch ? `Nothing matches “${listSearch}”. Try a different search.` : 'Nothing matches your filters. Try changing them.'}
                     </p>
                     <V2Button onClick={() => { setSearchQuery(''); setFilters(EMPTY_FILTERS); setEpisodeFilter(null); }}>Clear filters</V2Button>
                   </div>
@@ -2747,8 +2764,8 @@ function ActivityPageContent() {
                     </div>
                     <h3 className="text-lg font-semibold text-default mb-2">No Activity Found</h3>
                     <p className="text-muted mx-auto" style={{ maxWidth: '448px' }}>
-                      {searchQuery
-                        ? `No activity matches "${searchQuery}". Try a different search term.`
+                      {listSearch
+                        ? `No activity matches "${listSearch}". Try a different search term.`
                         : 'No activity matches your current filters. Try adjusting your filters.'}
                     </p>
                     <Button

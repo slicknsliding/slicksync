@@ -5,6 +5,8 @@
 // - Continue Watching reads where people left off in a few reads, not one
 //   OR term per movie (server/utils/continueWatching.js)
 // - the Users list sums watch time in the database (routes/users.js GET /)
+// - the Vault's 30 days of hours come from the database, not the all-time feed
+//   (GET /metrics/recent-hours)
 // - the history export is written a page at a time (GET /history/export)
 // - the migration preview counts in the database
 // - Year in Review and taste overlap reuse work they repeated per row/pair
@@ -335,6 +337,58 @@ test('the Users list sums watch time in the database and still drops a shared-em
   const list = await res.json()
   const minutes = Object.fromEntries(list.map((u) => [u.id, u.watchTime]))
   assert.deepEqual(minutes, { solo: 30, twinA: 30, twinB: 50 })
+  // Row by row only for the two who share an email.
+  const rowReads = calls.filter((c) => c.model === 'watchActivity' && c.op === 'findMany')
+  assert.equal(rowReads.length, 1)
+  assert.deepEqual([...rowReads[0].args.where.userId.in].sort(), ['twinA', 'twinB'])
+})
+
+test('the Users list does not wait for a provider that never answers, and drops the count after a sync', async (t) => {
+  const tables = { user: [person('p1', { stremioAuthKey: 'k', lastSyncedAt: new Date('2026-01-01') })] }
+  const sync = require('../server/utils/sync')
+  let answer = async () => ({ success: true, addons: [1, 2, 3], error: null })
+  let asked = 0
+  t.mock.method(sync, 'getUserAddons', () => { asked++; return answer() })
+  const base = await serveUsers(t, tables)
+  const count = async () => (await (await fetch(base)).json())[0].stremioAddonsCount
+  assert.equal(await count(), 3)
+  answer = () => new Promise(() => {})
+  assert.equal(await count(), 3)
+  assert.equal(asked, 1)
+  tables.user[0].lastSyncedAt = new Date('2026-01-02')
+  const started = Date.now()
+  assert.equal(await count(), 0)
+  assert.equal(asked, 2)
+  assert.ok(Date.now() - started < 3000)
+})
+
+test('the Vault hours are what adding up 30 days of the all-time feed gave', async (t) => {
+  const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`).getTime()
+  const day = (back) => new Date(today - back * DAY).toISOString()
+  const watchActivity = []
+  // Uneven seconds, so the two-decimal rounding of each day matters.
+  for (let i = 0; i < 400; i++) watchActivity.push(activity(`a${i}`, ['p1', 'p2', 'gone', 'guest'][i % 4], `tt${i % 9}`, day(i % 45), 37 + i * 13))
+  // One viewing copied to both sign-ins of one person, and the window's own edge.
+  watchActivity.push(
+    activity('t1', 'twinA', 'tt50', day(3), 1801), activity('t2', 'twinB', 'tt50', day(3), 611), activity('t3', 'twinB', 'tt51', day(4), 2999),
+    activity('e1', 'p1', 'tt60', day(30), 5003), activity('e2', 'p1', 'tt60', day(31), 70000),
+    activity('o1', 'p1', 'tt61', day(1), 90000, { accountId: 'other' }),
+  )
+  const tables = {
+    user: [person('p1'), person('p2', { isActive: false }), person('guest', { excludeFromHouseholdStats: true }), person('twinA', { email: 'same@example.invalid' }), person('twinB', { email: 'same@example.invalid' })],
+    watchActivity,
+  }
+  // What the Vault page did with the feed.
+  const feed = await buildMetricsForAccount({ prisma: fakeDb(tables), accountId: 'acc', period: 'all', decrypt: () => null })
+  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const old = feed.watchTime.byDay.filter((d) => d.date >= cutoff).reduce((acc, d) => acc + (d.hours || 0), 0)
+  assert.ok(old > 10)
+
+  const calls = []
+  const base = await serveUsers(t, tables, calls)
+  const res = await fetch(`${base}/metrics/recent-hours`)
+  assert.equal(res.status, 200)
+  assert.deepEqual(await res.json(), { hours: old })
   // Row by row only for the two who share an email.
   const rowReads = calls.filter((c) => c.model === 'watchActivity' && c.op === 'findMany')
   assert.equal(rowReads.length, 1)

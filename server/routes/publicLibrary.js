@@ -2,6 +2,7 @@ const express = require('express');
 const { publicMessage } = require('../utils/publicError');
 const { isOutage, OUTAGE_ANSWER } = require('../utils/outage');
 const { recentlyWatchedGroups, latestProfileLabel } = require('../utils/memberHome');
+const { memberHistory, clearMemberHistory } = require('../utils/memberHistoryCache');
 const { buildStremioLinks, buildNuvioAppUrl } = require('../utils/appLinks');
 const jwt = require('jsonwebtoken');
 const { StremioAPIClient } = require('stremio-api-client');
@@ -2644,6 +2645,365 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
     }
   });
 
+  // The history half of GET /activity below: everything but Now Playing. Kept
+  // for a minute by utils/memberHistoryCache.js, so anything it reads from its
+  // arguments has to be in the key the route builds.
+  async function buildMemberHistory(user, viewingLimit, todayStart) {
+    const userId = user.id;
+    // Fetch watch activity for this user (using WatchActivity table like old slicksync)
+    console.log('Fetching watch activity for user:', userId, 'account:', user.accountId);
+    const watchActivities = await prisma.watchActivity.findMany({
+      where: {
+        userId: userId,
+        accountId: user.accountId || DEFAULT_ACCOUNT_ID
+      },
+      orderBy: { date: 'desc' },
+      // Only what is read below, and by portalActivityMetadata.
+      select: { id: true, userId: true, itemId: true, videoId: true, itemType: true, date: true, watchTimeSeconds: true },
+      // Watch time is stored a minute or two at a time, so one sitting is
+      // many rows; enough are read for `limit` viewings, not `limit` slices.
+      take: 20000
+    });
+    console.log('Watch activities found:', watchActivities.length);
+    // One viewing per title (episode, for a show) per day, its time added up.
+    // Each slice used to be its own card and its own "play": a film watched
+    // once showed 27 times.
+    const viewingsByKey = new Map()
+    for (const a of watchActivities) {
+      const key = `${new Date(a.date).toISOString()}|${a.itemId}|${a.videoId || ''}`
+      const seen = viewingsByKey.get(key)
+      if (seen) seen.watchTimeSeconds = (seen.watchTimeSeconds || 0) + (a.watchTimeSeconds || 0)
+      else viewingsByKey.set(key, { ...a })
+    }
+    const viewings = [...viewingsByKey.values()]
+
+    // Load library cache to get item names and posters
+    console.log('Loading library cache for account:', user.accountId);
+    const libraryCache = getCachedLibrary(user.accountId || DEFAULT_ACCOUNT_ID, user) || [];
+    console.log('Library cache items:', libraryCache.length);
+    // Titles the cache doesn't hold yet are looked up, so a cold cache
+    // never shows ids in place of names.
+    const { portalActivityMetadata } = require('../utils/portalActivityMetadata');
+    const libraryItemMap = await portalActivityMetadata(libraryCache, watchActivities);
+    console.log('Library item map size:', libraryItemMap.size);
+
+    // Helper function to extract season/episode from itemId
+    function extractSeasonEpisodeFromId(itemId) {
+      if (!itemId) return { season: null, episode: null };
+      const parts = itemId.split(':');
+      
+      // Kitsu format: "kitsu:46676:1"
+      if (itemId.startsWith('kitsu:') && parts.length >= 3) {
+        const episodePart = parts[parts.length - 1];
+        const parsedEpisode = parseInt(episodePart, 10);
+        return {
+          season: 1,
+          episode: !isNaN(parsedEpisode) ? parsedEpisode : null
+        };
+      }
+      
+      // IMDb format: "tt8080122:4:6" (season:episode)
+      if (parts.length >= 3 && parts[0].startsWith('tt')) {
+        return {
+          season: parseInt(parts[1], 10) || null,
+          episode: parseInt(parts[2], 10) || null
+        };
+      }
+      
+      // IMDb format: "tt8080122:6" (episode only)
+      if (parts.length === 2 && parts[0].startsWith('tt')) {
+        return {
+          season: null,
+          episode: parseInt(parts[1], 10) || null
+        };
+      }
+      
+      return { season: null, episode: null };
+    }
+
+    // Fetch episode watch history for additional detail
+    const episodeHistory = await prisma.episodeWatchHistory.findMany({
+      where: {
+        userId: userId,
+        accountId: user.accountId || DEFAULT_ACCOUNT_ID
+      },
+      orderBy: { watchedAt: 'desc' },
+      take: viewingLimit
+    });
+
+    // Transform watch activity into activity items (like old slicksync)
+    const activityItems = viewings.slice(0, viewingLimit).map(activity => {
+      // Get item details from library cache
+      const libraryItem = libraryItemMap.get(activity.itemId);
+      const { season, episode } = extractSeasonEpisodeFromId(activity.itemId);
+      
+      // Calculate end time from date + watchTimeSeconds
+      const startTime = new Date(activity.date);
+      const endTime = new Date(startTime.getTime() + (activity.watchTimeSeconds * 1000));
+      
+      return {
+        id: activity.id,
+        type: 'session',
+        userId: activity.userId,
+        username: user.username || user.email || 'Unknown',
+        userEmail: user.email,
+        userColorIndex: user.colorIndex || 0,
+        itemId: activity.itemId,
+        videoId: activity.itemId, // Use itemId as videoId for series
+        itemName: libraryItem?.name || activity.itemId,
+        itemType: activity.itemType,
+        season: season,
+        episode: episode,
+        poster: libraryItem?.poster || null,
+        startTime: startTime,
+        endTime: endTime,
+        durationSeconds: activity.watchTimeSeconds,
+        isActive: false, // Historical data, never active
+        isSynthetic: false
+      };
+    });
+
+    // Transform episode history into activity items (as fallback/additional data)
+    const episodeItems = episodeHistory.map(history => ({
+      id: history.id,
+      type: 'episode',
+      userId: history.userId,
+      username: user.username || user.email || 'Unknown',
+      userEmail: user.email,
+      userColorIndex: user.colorIndex || 0,
+      itemId: history.itemId,
+      videoId: history.videoId,
+      itemName: history.itemName,
+      itemType: 'series',
+      season: history.season,
+      episode: history.episode,
+      poster: history.poster,
+      startTime: history.watchedAt,
+      endTime: history.watchedAt,
+      durationSeconds: history.durationSeconds || 0,
+      isActive: false,
+      isSynthetic: false
+    }));
+
+    // Calculate stats
+    const oneWeekAgo = new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+    // Total watch time (all watch activities)
+    const totalWatchTimeSeconds = watchActivities
+      .reduce((sum, a) => sum + (a.watchTimeSeconds || 0), 0);
+
+    // Watch time today
+    const watchTimeTodaySeconds = watchActivities
+      .filter(a => new Date(a.date) >= todayStart)
+      .reduce((sum, a) => sum + (a.watchTimeSeconds || 0), 0);
+
+    // Count movies and series from unique items
+    const uniqueItems = new Map();
+    watchActivities.forEach(a => {
+      if (!uniqueItems.has(a.itemId)) {
+        uniqueItems.set(a.itemId, a.itemType);
+      }
+    });
+    const moviesCount = [...uniqueItems.values()].filter(t => t === 'movie').length;
+    const seriesCount = [...uniqueItems.values()].filter(t => t === 'series').length;
+
+    // Items watched this week
+    const recentItemsCount = viewings
+      .filter(a => new Date(a.date) >= oneWeekAgo)
+      .length;
+
+    // Watch time by day (last 7 days)
+    const watchTimeByDay = [];
+    for (let i = 6; i >= 0; i--) {
+      const date = new Date(todayStart);
+      date.setDate(date.getDate() - i);
+      const dayStart = new Date(date);
+      const dayEnd = new Date(date);
+      dayEnd.setHours(23, 59, 59, 999);
+
+      const dayActivities = viewings.filter(a => {
+        const activityDate = new Date(a.date);
+        return activityDate >= dayStart && activityDate <= dayEnd;
+      });
+
+      const daySeconds = dayActivities.reduce((sum, a) => sum + (a.watchTimeSeconds || 0), 0);
+      const dayMovies = dayActivities.filter(a => a.itemType === 'movie').length;
+      const daySeries = dayActivities.filter(a => a.itemType === 'series').length;
+
+      watchTimeByDay.push({
+        // date is UTC-midnight of an account-day (derived from the fixed
+        // todayStart above) - explicit timeZone: 'UTC' keeps the weekday
+        // label tied to that same day regardless of the server process's
+        // own TZ setting, rather than relying on it happening to be UTC.
+        date: date.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }),
+        hours: daySeconds / 3600,
+        minutes: Math.round(daySeconds / 60),
+        movies: dayMovies,
+        series: daySeries,
+        total: dayActivities.length
+      });
+    }
+
+    // === ADDITIONAL STATS FOR USER HOME ===
+
+    // Watched today count
+    const watchedTodayCount = viewings
+      .filter(a => new Date(a.date) >= todayStart)
+      .length;
+
+    // Calculate watch streak
+    let currentStreak = 0;
+    let longestStreak = 0;
+    let tempStreak = 0;
+    const activitiesByDay = new Map();
+    
+    // Group activities by date
+    watchActivities.forEach(a => {
+      const dateKey = new Date(a.date).toISOString().split('T')[0];
+      if (!activitiesByDay.has(dateKey)) {
+        activitiesByDay.set(dateKey, true);
+      }
+    });
+
+    // Calculate current streak (consecutive days from today going backwards)
+    const checkDate = new Date(todayStart);
+    while (true) {
+      const dateKey = checkDate.toISOString().split('T')[0];
+      if (activitiesByDay.has(dateKey)) {
+        currentStreak++;
+        checkDate.setDate(checkDate.getDate() - 1);
+      } else {
+        // Allow 1 day gap only if today has no activity yet
+        if (currentStreak === 0 && checkDate.getTime() === todayStart.getTime()) {
+          checkDate.setDate(checkDate.getDate() - 1);
+          continue;
+        }
+        break;
+      }
+    }
+
+    // Calculate longest streak
+    const sortedDates = [...activitiesByDay.keys()].sort();
+    tempStreak = 0;
+    for (let i = 0; i < sortedDates.length; i++) {
+      if (i === 0) {
+        tempStreak = 1;
+      } else {
+        const prevDate = new Date(sortedDates[i - 1]);
+        const currDate = new Date(sortedDates[i]);
+        const diffDays = Math.round((currDate.getTime() - prevDate.getTime()) / (24 * 60 * 60 * 1000));
+        if (diffDays === 1) {
+          tempStreak++;
+        } else {
+          if (tempStreak > longestStreak) longestStreak = tempStreak;
+          tempStreak = 1;
+        }
+      }
+    }
+    if (tempStreak > longestStreak) longestStreak = tempStreak;
+
+    // Average watch time per day (last 7 days with activity)
+    const daysWithActivity = watchTimeByDay.filter(d => d.total > 0);
+    const avgWatchTimeSeconds = daysWithActivity.length > 0
+      ? daysWithActivity.reduce((sum, d) => sum + (d.hours * 3600), 0) / daysWithActivity.length
+      : 0;
+
+    // Most watched item
+    const itemCounts = new Map();
+    viewings.forEach(a => {
+      const key = a.itemId;
+      const libraryItem = libraryItemMap.get(a.itemId);
+      if (!itemCounts.has(key)) {
+        itemCounts.set(key, { 
+          count: 0, 
+          name: libraryItem?.name || a.itemId, 
+          type: a.itemType,
+          poster: libraryItem?.poster || null,
+          totalDuration: 0
+        });
+      }
+      const item = itemCounts.get(key);
+      item.count++;
+      item.totalDuration += (a.watchTimeSeconds || 0);
+    });
+    
+    // The top five for their Home (mostWatched stays the first, for older pages).
+    const mostWatchedList = [...itemCounts.entries()]
+      .sort((a, b) => b[1].totalDuration - a[1].totalDuration)
+      .slice(0, 5)
+      .map(([id, data]) => ({
+        id,
+        name: data.name,
+        type: data.type,
+        poster: data.poster,
+        count: data.count,
+        totalDuration: data.totalDuration
+      }));
+    const mostWatched = mostWatchedList[0] || null;
+
+    // Binge watches (3+ episodes of same series in one day)
+    const bingeWatches = [];
+    const seriesActivitiesByDay = new Map();
+    
+    viewings.filter(a => a.itemType === 'series').forEach(a => {
+      const dateKey = new Date(a.date).toISOString().split('T')[0];
+      const seriesKey = `${dateKey}:${a.itemId}`;
+      const libraryItem = libraryItemMap.get(a.itemId);
+      const { season, episode } = extractSeasonEpisodeFromId(a.itemId);
+      
+      if (!seriesActivitiesByDay.has(seriesKey)) {
+        seriesActivitiesByDay.set(seriesKey, { 
+          name: libraryItem?.name || a.itemId, 
+          poster: libraryItem?.poster || null,
+          episodes: [],
+          totalDuration: 0,
+          date: dateKey
+        });
+      }
+      const series = seriesActivitiesByDay.get(seriesKey);
+      series.episodes.push({ season, episode });
+      series.totalDuration += (a.watchTimeSeconds || 0);
+    });
+
+    for (const [key, data] of seriesActivitiesByDay.entries()) {
+      if (data.episodes.length >= 3) {
+        bingeWatches.push({
+          name: data.name,
+          poster: data.poster,
+          episodeCount: data.episodes.length,
+          totalDuration: data.totalDuration,
+          date: data.date
+        });
+      }
+    }
+    bingeWatches.sort((a, b) => b.episodeCount - a.episodeCount);
+
+    return {
+      sessions: activityItems,
+      episodeHistory: episodeItems,
+      stats: {
+        totalWatchTimeSeconds,
+        totalWatchTimeHours: totalWatchTimeSeconds / 3600,
+        watchTimeTodaySeconds,
+        watchTimeTodayHours: watchTimeTodaySeconds / 3600,
+        watchedTodayCount,
+        moviesCount,
+        seriesCount,
+        recentItemsCount,
+        totalSessions: viewings.length,
+        currentStreak,
+        longestStreak,
+        avgWatchTimeSeconds,
+        avgWatchTimeHours: avgWatchTimeSeconds / 3600
+      },
+      watchTimeByDay,
+      mostWatched,
+      mostWatchedList,
+      recentlyWatched: await recentlyWatchedGroups(prisma, user.accountId || DEFAULT_ACCOUNT_ID, userId),
+      bingeWatches: bingeWatches.slice(0, 5)
+    };
+  }
+
   // Get user's activity (watch sessions and stats)
   router.get('/activity', async (req, res) => {
     try {
@@ -2687,141 +3047,8 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
         return res.status(401).json({ error: publicMessage(e, 'Invalid auth key') });
       }
 
-      // Fetch watch activity for this user (using WatchActivity table like old slicksync)
-      console.log('Fetching watch activity for user:', userId, 'account:', user.accountId);
-      const watchActivities = await prisma.watchActivity.findMany({
-        where: {
-          userId: userId,
-          accountId: user.accountId || DEFAULT_ACCOUNT_ID
-        },
-        orderBy: { date: 'desc' },
-        // Watch time is stored a minute or two at a time, so one sitting is
-        // many rows; enough are read for `limit` viewings, not `limit` slices.
-        take: 20000
-      });
-      console.log('Watch activities found:', watchActivities.length);
-      // One viewing per title (episode, for a show) per day, its time added up.
-      // Each slice used to be its own card and its own "play": a film watched
-      // once showed 27 times.
-      const viewingLimit = Math.min(Math.max(parseInt(limit) || 100, 1), 500)
-      const viewingsByKey = new Map()
-      for (const a of watchActivities) {
-        const key = `${new Date(a.date).toISOString()}|${a.itemId}|${a.videoId || ''}`
-        const seen = viewingsByKey.get(key)
-        if (seen) seen.watchTimeSeconds = (seen.watchTimeSeconds || 0) + (a.watchTimeSeconds || 0)
-        else viewingsByKey.set(key, { ...a })
-      }
-      const viewings = [...viewingsByKey.values()]
-
-      // Load library cache to get item names and posters
-      console.log('Loading library cache for account:', user.accountId);
-      const libraryCache = getCachedLibrary(user.accountId || DEFAULT_ACCOUNT_ID, user) || [];
-      console.log('Library cache items:', libraryCache.length);
-      // Titles the cache doesn't hold yet are looked up, so a cold cache
-      // never shows ids in place of names.
-      const { portalActivityMetadata } = require('../utils/portalActivityMetadata');
-      const libraryItemMap = await portalActivityMetadata(libraryCache, watchActivities);
-      console.log('Library item map size:', libraryItemMap.size);
-
-      // Helper function to extract season/episode from itemId
-      function extractSeasonEpisodeFromId(itemId) {
-        if (!itemId) return { season: null, episode: null };
-        const parts = itemId.split(':');
-        
-        // Kitsu format: "kitsu:46676:1"
-        if (itemId.startsWith('kitsu:') && parts.length >= 3) {
-          const episodePart = parts[parts.length - 1];
-          const parsedEpisode = parseInt(episodePart, 10);
-          return {
-            season: 1,
-            episode: !isNaN(parsedEpisode) ? parsedEpisode : null
-          };
-        }
-        
-        // IMDb format: "tt8080122:4:6" (season:episode)
-        if (parts.length >= 3 && parts[0].startsWith('tt')) {
-          return {
-            season: parseInt(parts[1], 10) || null,
-            episode: parseInt(parts[2], 10) || null
-          };
-        }
-        
-        // IMDb format: "tt8080122:6" (episode only)
-        if (parts.length === 2 && parts[0].startsWith('tt')) {
-          return {
-            season: null,
-            episode: parseInt(parts[1], 10) || null
-          };
-        }
-        
-        return { season: null, episode: null };
-      }
-
-      // Fetch episode watch history for additional detail
-      const episodeHistory = await prisma.episodeWatchHistory.findMany({
-        where: {
-          userId: userId,
-          accountId: user.accountId || DEFAULT_ACCOUNT_ID
-        },
-        orderBy: { watchedAt: 'desc' },
-        take: Math.min(Math.max(parseInt(limit) || 100, 1), 500)
-      });
-
-      // Transform watch activity into activity items (like old slicksync)
-      const activityItems = viewings.slice(0, viewingLimit).map(activity => {
-        // Get item details from library cache
-        const libraryItem = libraryItemMap.get(activity.itemId);
-        const { season, episode } = extractSeasonEpisodeFromId(activity.itemId);
-        
-        // Calculate end time from date + watchTimeSeconds
-        const startTime = new Date(activity.date);
-        const endTime = new Date(startTime.getTime() + (activity.watchTimeSeconds * 1000));
-        
-        return {
-          id: activity.id,
-          type: 'session',
-          userId: activity.userId,
-          username: user.username || user.email || 'Unknown',
-          userEmail: user.email,
-          userColorIndex: user.colorIndex || 0,
-          itemId: activity.itemId,
-          videoId: activity.itemId, // Use itemId as videoId for series
-          itemName: libraryItem?.name || activity.itemId,
-          itemType: activity.itemType,
-          season: season,
-          episode: episode,
-          poster: libraryItem?.poster || null,
-          startTime: startTime,
-          endTime: endTime,
-          durationSeconds: activity.watchTimeSeconds,
-          isActive: false, // Historical data, never active
-          isSynthetic: false
-        };
-      });
-
-      // Transform episode history into activity items (as fallback/additional data)
-      const episodeItems = episodeHistory.map(history => ({
-        id: history.id,
-        type: 'episode',
-        userId: history.userId,
-        username: user.username || user.email || 'Unknown',
-        userEmail: user.email,
-        userColorIndex: user.colorIndex || 0,
-        itemId: history.itemId,
-        videoId: history.videoId,
-        itemName: history.itemName,
-        itemType: 'series',
-        season: history.season,
-        episode: history.episode,
-        poster: history.poster,
-        startTime: history.watchedAt,
-        endTime: history.watchedAt,
-        durationSeconds: history.durationSeconds || 0,
-        isActive: false,
-        isSynthetic: false
-      }));
-
-      // Calculate stats
+      // The day boundary is part of the key, so today's figures roll over at
+      // midnight and not a minute after.
       // todayStart used to be server-local midnight (new Date(now.getFullYear(),
       // now.getMonth(), now.getDate())) - the server's own process timezone
       // (UTC in Docker), not the account's configured one. WatchActivity.date
@@ -2834,197 +3061,16 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       // WatchActivity rows are keyed keeps this comparison meaningful.
       const accountTimeZone = await resolveAccountTimezone(prisma, user.accountId || DEFAULT_ACCOUNT_ID)
       const todayStart = new Date(getAccountDateString(new Date(), accountTimeZone));
-      const oneWeekAgo = new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const viewingLimit = Math.min(Math.max(parseInt(limit) || 100, 1), 500);
+      const history = await memberHistory(
+        user.accountId || DEFAULT_ACCOUNT_ID,
+        [user.id, user.username, user.email, user.colorIndex, viewingLimit, todayStart.getTime()],
+        () => buildMemberHistory(user, viewingLimit, todayStart)
+      );
 
-      // Total watch time (all watch activities)
-      const totalWatchTimeSeconds = watchActivities
-        .reduce((sum, a) => sum + (a.watchTimeSeconds || 0), 0);
-
-      // Watch time today
-      const watchTimeTodaySeconds = watchActivities
-        .filter(a => new Date(a.date) >= todayStart)
-        .reduce((sum, a) => sum + (a.watchTimeSeconds || 0), 0);
-
-      // Count movies and series from unique items
-      const uniqueItems = new Map();
-      watchActivities.forEach(a => {
-        if (!uniqueItems.has(a.itemId)) {
-          uniqueItems.set(a.itemId, a.itemType);
-        }
-      });
-      const moviesCount = [...uniqueItems.values()].filter(t => t === 'movie').length;
-      const seriesCount = [...uniqueItems.values()].filter(t => t === 'series').length;
-
-      // Items watched this week
-      const recentItemsCount = viewings
-        .filter(a => new Date(a.date) >= oneWeekAgo)
-        .length;
-
-      // Watch time by day (last 7 days)
-      const watchTimeByDay = [];
-      for (let i = 6; i >= 0; i--) {
-        const date = new Date(todayStart);
-        date.setDate(date.getDate() - i);
-        const dayStart = new Date(date);
-        const dayEnd = new Date(date);
-        dayEnd.setHours(23, 59, 59, 999);
-
-        const dayActivities = viewings.filter(a => {
-          const activityDate = new Date(a.date);
-          return activityDate >= dayStart && activityDate <= dayEnd;
-        });
-
-        const daySeconds = dayActivities.reduce((sum, a) => sum + (a.watchTimeSeconds || 0), 0);
-        const dayMovies = dayActivities.filter(a => a.itemType === 'movie').length;
-        const daySeries = dayActivities.filter(a => a.itemType === 'series').length;
-
-        watchTimeByDay.push({
-          // date is UTC-midnight of an account-day (derived from the fixed
-          // todayStart above) - explicit timeZone: 'UTC' keeps the weekday
-          // label tied to that same day regardless of the server process's
-          // own TZ setting, rather than relying on it happening to be UTC.
-          date: date.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }),
-          hours: daySeconds / 3600,
-          minutes: Math.round(daySeconds / 60),
-          movies: dayMovies,
-          series: daySeries,
-          total: dayActivities.length
-        });
-      }
-
-      // === ADDITIONAL STATS FOR USER HOME ===
-
-      // Watched today count
-      const watchedTodayCount = viewings
-        .filter(a => new Date(a.date) >= todayStart)
-        .length;
-
-      // Calculate watch streak
-      let currentStreak = 0;
-      let longestStreak = 0;
-      let tempStreak = 0;
-      const activitiesByDay = new Map();
-      
-      // Group activities by date
-      watchActivities.forEach(a => {
-        const dateKey = new Date(a.date).toISOString().split('T')[0];
-        if (!activitiesByDay.has(dateKey)) {
-          activitiesByDay.set(dateKey, true);
-        }
-      });
-
-      // Calculate current streak (consecutive days from today going backwards)
-      const checkDate = new Date(todayStart);
-      while (true) {
-        const dateKey = checkDate.toISOString().split('T')[0];
-        if (activitiesByDay.has(dateKey)) {
-          currentStreak++;
-          checkDate.setDate(checkDate.getDate() - 1);
-        } else {
-          // Allow 1 day gap only if today has no activity yet
-          if (currentStreak === 0 && checkDate.getTime() === todayStart.getTime()) {
-            checkDate.setDate(checkDate.getDate() - 1);
-            continue;
-          }
-          break;
-        }
-      }
-
-      // Calculate longest streak
-      const sortedDates = [...activitiesByDay.keys()].sort();
-      tempStreak = 0;
-      for (let i = 0; i < sortedDates.length; i++) {
-        if (i === 0) {
-          tempStreak = 1;
-        } else {
-          const prevDate = new Date(sortedDates[i - 1]);
-          const currDate = new Date(sortedDates[i]);
-          const diffDays = Math.round((currDate.getTime() - prevDate.getTime()) / (24 * 60 * 60 * 1000));
-          if (diffDays === 1) {
-            tempStreak++;
-          } else {
-            if (tempStreak > longestStreak) longestStreak = tempStreak;
-            tempStreak = 1;
-          }
-        }
-      }
-      if (tempStreak > longestStreak) longestStreak = tempStreak;
-
-      // Average watch time per day (last 7 days with activity)
-      const daysWithActivity = watchTimeByDay.filter(d => d.total > 0);
-      const avgWatchTimeSeconds = daysWithActivity.length > 0
-        ? daysWithActivity.reduce((sum, d) => sum + (d.hours * 3600), 0) / daysWithActivity.length
-        : 0;
-
-      // Most watched item
-      const itemCounts = new Map();
-      viewings.forEach(a => {
-        const key = a.itemId;
-        const libraryItem = libraryItemMap.get(a.itemId);
-        if (!itemCounts.has(key)) {
-          itemCounts.set(key, { 
-            count: 0, 
-            name: libraryItem?.name || a.itemId, 
-            type: a.itemType,
-            poster: libraryItem?.poster || null,
-            totalDuration: 0
-          });
-        }
-        const item = itemCounts.get(key);
-        item.count++;
-        item.totalDuration += (a.watchTimeSeconds || 0);
-      });
-      
-      // The top five for their Home (mostWatched stays the first, for older pages).
-      const mostWatchedList = [...itemCounts.entries()]
-        .sort((a, b) => b[1].totalDuration - a[1].totalDuration)
-        .slice(0, 5)
-        .map(([id, data]) => ({
-          id,
-          name: data.name,
-          type: data.type,
-          poster: data.poster,
-          count: data.count,
-          totalDuration: data.totalDuration
-        }));
-      const mostWatched = mostWatchedList[0] || null;
-
-      // Binge watches (3+ episodes of same series in one day)
-      const bingeWatches = [];
-      const seriesActivitiesByDay = new Map();
-      
-      viewings.filter(a => a.itemType === 'series').forEach(a => {
-        const dateKey = new Date(a.date).toISOString().split('T')[0];
-        const seriesKey = `${dateKey}:${a.itemId}`;
-        const libraryItem = libraryItemMap.get(a.itemId);
-        const { season, episode } = extractSeasonEpisodeFromId(a.itemId);
-        
-        if (!seriesActivitiesByDay.has(seriesKey)) {
-          seriesActivitiesByDay.set(seriesKey, { 
-            name: libraryItem?.name || a.itemId, 
-            poster: libraryItem?.poster || null,
-            episodes: [],
-            totalDuration: 0,
-            date: dateKey
-          });
-        }
-        const series = seriesActivitiesByDay.get(seriesKey);
-        series.episodes.push({ season, episode });
-        series.totalDuration += (a.watchTimeSeconds || 0);
-      });
-
-      for (const [key, data] of seriesActivitiesByDay.entries()) {
-        if (data.episodes.length >= 3) {
-          bingeWatches.push({
-            name: data.name,
-            poster: data.poster,
-            episodeCount: data.episodes.length,
-            totalDuration: data.totalDuration,
-            date: data.date
-          });
-        }
-      }
-      bingeWatches.sort((a, b) => b.episodeCount - a.episodeCount);
+      // Which Nuvio profile played a title and when it was last saved are read
+      // from the library; no other app's cards use it.
+      const libraryCache = user.providerType === 'nuvio' ? (getCachedLibrary(user.accountId || DEFAULT_ACCOUNT_ID, user) || []) : [];
 
       // Now playing - query watchSession for real-time active sessions
       const activeSessions = await prisma.watchSession.findMany({
@@ -3181,30 +3227,9 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
       }
 
       res.json({
-        sessions: activityItems,
-        episodeHistory: episodeItems,
-        stats: {
-          totalWatchTimeSeconds,
-          totalWatchTimeHours: totalWatchTimeSeconds / 3600,
-          watchTimeTodaySeconds,
-          watchTimeTodayHours: watchTimeTodaySeconds / 3600,
-          watchedTodayCount,
-          moviesCount,
-          seriesCount,
-          recentItemsCount,
-          totalSessions: viewings.length,
-          currentStreak,
-          longestStreak,
-          avgWatchTimeSeconds,
-          avgWatchTimeHours: avgWatchTimeSeconds / 3600
-        },
-        watchTimeByDay,
+        ...history,
         nowPlaying,
-        mostWatched,
-        mostWatchedList,
-        recentlyWatched: await recentlyWatchedGroups(prisma, user.accountId || DEFAULT_ACCOUNT_ID, userId),
         profileLabel: await latestProfileLabel(prisma, user.accountId || DEFAULT_ACCOUNT_ID, userId),
-        bingeWatches: bingeWatches.slice(0, 5),
         user: {
           id: user.id,
           username: user.username,
@@ -4380,6 +4405,7 @@ module.exports = ({ prisma, DEFAULT_ACCOUNT_ID, encrypt, decrypt, getCachedLibra
             maxLookups: HISTORY_IMPORT_LOOKUPS,
             cacheLookups: true,
           });
+          if (!dryRun) clearMemberHistory(user.accountId || DEFAULT_ACCOUNT_ID);
           res.status(result.status).json({ ...result.body, message: result.body.error });
         } catch (error) {
           console.error('Error importing a member history file:', error?.message);

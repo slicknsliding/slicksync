@@ -445,16 +445,11 @@ function VaultPageContent() {
     }).catch(() => {}).finally(() => setAllLoaded(true));
     // Which keys addons carry. Nothing shows when this cannot be read.
     api.getVaultUsageCounts().then((r) => setUsedBy(r.counts || {})).catch(() => {});
-    // Sum hours from the last 30 days of watchTime.byDay - a monthly spend
-    // figure divided by ~a month of hours keeps cost/hour dimensionally
-    // honest (a monthly $ over all-time hours would keep shrinking as history
-    // piles up, which reads as "getting cheaper" when nothing changed).
-    api.getMetrics('all').then((m) => {
-      const byDay = m.watchTime?.byDay || [];
-      const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-      const sum = byDay.filter((d) => d.date >= cutoff).reduce((acc, d) => acc + (d.hours || 0), 0);
-      setHoursLast30(sum);
-    }).catch(() => {});
+    // Hours from the last 30 days - a monthly spend figure divided by ~a month
+    // of hours keeps cost/hour dimensionally honest (a monthly $ over all-time
+    // hours would keep shrinking as history piles up, which reads as "getting
+    // cheaper" when nothing changed).
+    api.getRecentWatchHours().then((r) => setHoursLast30(r.hours)).catch(() => {});
   }, [costRefreshKey]);
 
   // Format any amount in the account's chosen currency - Intl handles the

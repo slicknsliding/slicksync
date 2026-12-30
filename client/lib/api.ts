@@ -3359,6 +3359,10 @@ class ApiClient {
   async getNowPlaying(period: string = 'all') {
     return this.fetch<{ nowPlaying: MetricsData['nowPlaying']; buildStamp: number | null }>(`/users/metrics/now-playing?period=${period}`);
   }
+  // The household's watch hours over the last 30 days (the Vault's cost per hour).
+  async getRecentWatchHours() {
+    return this.fetch<{ hours: number }>('/users/metrics/recent-hours');
+  }
   async getYearInReview(year?: number) {
     const q = year ? `?year=${year}` : '';
     return this.fetch<YearInReview>(`/users/year-in-review${q}`);
