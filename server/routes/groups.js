@@ -211,7 +211,8 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, assignUser
       const groups = await prisma.group.findMany({
         where: scopedWhere(req, {}),
         include: {
-          addons: { include: { addon: true } },
+          // Counted only: the addon's own records (two encrypted manifests each) stay unread.
+          addons: { select: { addon: { select: { id: true, isActive: true, accountId: true } } } },
           _count: { select: { addons: true } }
         },
         orderBy: [{ position: 'asc' }, { id: 'asc' }]

@@ -224,11 +224,10 @@ export default function UsersPage() {
 
   // Live nowPlaying, for the "Active" stat below - separate from the
   // users/groups fetch above so a metrics-endpoint hiccup can't block the
-  // page's main data from loading. Period value doesn't matter (nowPlaying
-  // is live, not period-filtered), 30d just matches what the rest of the
-  // app already requests so responses share the server-side cache.
+  // page's main data from loading. Only who is watching is asked for, not
+  // the whole feed.
   useEffect(() => {
-    api.getMetrics('30d')
+    api.getNowPlaying('30d')
       .then((data) => setNowPlaying(data.nowPlaying || []))
       .catch(() => {});
   }, []);

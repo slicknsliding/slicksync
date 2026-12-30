@@ -27,7 +27,11 @@ export function PurposeQuestion() {
   useEffect(() => {
     if (!unanswered) return;
     let gone = false;
-    api.getUsers().then((users) => { if (!gone) setEmpty(Array.isArray(users) && users.length === 0); }).catch(() => {});
+    // The count is enough, and the top bar already asks for it. A new account has no
+    // API key yet and that request is refused, so the list itself is the fallback.
+    api.getAccountStats()
+      .then((stats) => { if (!gone) setEmpty(stats.totalUsers === 0); })
+      .catch(() => api.getUsers().then((users) => { if (!gone) setEmpty(Array.isArray(users) && users.length === 0); }).catch(() => {}));
     return () => { gone = true; };
   }, [unanswered]);
 

@@ -14,7 +14,7 @@ import { estimatedPosition, formatClock } from '@/components/ui/NowPlayingPositi
 import { providerTypeLabel } from '@/lib/providers';
 import type { NowPlayingItem } from '@/lib/user-api';
 import { useNowPlayingProgress, useNowPlayingWho } from '@/lib/arrange';
-import { MediaDetailModal } from '@/components/ui/MediaDetailModal';
+import { MediaDetailModal } from '@/components/ui/MediaDetailModalLazy';
 import { useIsTV } from '@/lib/hooks/useIsTV';
 import { TVFocusable } from '@/components/tv/TVFocusable';
 

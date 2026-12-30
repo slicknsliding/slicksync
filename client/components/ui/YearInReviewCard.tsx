@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Card } from './Card';
 import { Button } from './Button';
-import { MediaDetailModal } from './MediaDetailModal';
+import { MediaDetailModal } from './MediaDetailModalLazy';
 import { SparklesIcon, FilmIcon, TvIcon, TrophyIcon, ArrowPathIcon, ArrowDownTrayIcon } from '@heroicons/react/24/outline';
 import { api, YearInReview, YearInReviewTitle } from '@/lib/api';
 import { renderWrappedCard, downloadBlob } from '@/lib/wrappedCard';

@@ -33,7 +33,7 @@ const PAGES_CACHE = 'slicksync-pages-v2';
 // cap keeps the store from growing without bound (oldest entries go first).
 // This is what makes posters instant on a phone's installed app, whose own
 // HTTP cache is small and evicted aggressively.
-const IMAGE_CACHE = 'slicksync-images-v1';
+const IMAGE_CACHE = 'slicksync-images-v2';
 const IMAGE_CACHE_MAX = 900;
 let imagePutsSinceTrim = 0;
 // Hashed assets from every build this install has seen stay cached until
@@ -118,7 +118,9 @@ self.addEventListener('fetch', (event) => {
       const hit = await cache.match(req);
       if (hit) return hit;
       const res = await fetch(req);
-      if (res.ok && (res.headers.get('content-type') || '').startsWith('image/')) {
+      // Only a finished picture is kept. The original sent while the smaller copy is being made
+      // says so by not being marked immutable, and the next visit fetches the small one.
+      if (res.ok && (res.headers.get('content-type') || '').startsWith('image/') && /immutable/.test(res.headers.get('cache-control') || '')) {
         cache.put(req, res.clone()).then(() => {
           imagePutsSinceTrim += 1;
           if (imagePutsSinceTrim < 25) return;

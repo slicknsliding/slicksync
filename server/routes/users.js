@@ -3379,13 +3379,8 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
             contains: user.id
           }
         },
-        include: {
-          addons: {
-            include: {
-              addon: true
-            }
-          }
-        }
+        // Only the id and name are used below; the addons are read by getGroupAddons.
+        select: { id: true, name: true }
       })
 
       // Group addons come from the user's primary group assignment
@@ -3419,16 +3414,15 @@ module.exports = ({ prisma, getAccountId, scopedWhere, INSTANCE_TYPE, decrypt, e
       // Calculate total watch time from completed sessions
       let totalWatchTimeMinutes = 0
       try {
-        const activities = await prisma.watchActivity.findMany({
+        // Added up by the database, not by reading every row.
+        const summed = await prisma.watchActivity.aggregate({
           where: {
             accountId: currentAccountId || 'default',
             userId: id
           },
-          select: {
-            watchTimeSeconds: true
-          }
+          _sum: { watchTimeSeconds: true }
         })
-        const totalSeconds = activities.reduce((sum, a) => sum + (a.watchTimeSeconds || 0), 0)
+        const totalSeconds = summed?._sum?.watchTimeSeconds || 0
         totalWatchTimeMinutes = Math.round(totalSeconds / 60)
       } catch (error) {
         console.warn(`Error fetching watch time for user ${id}:`, error.message)

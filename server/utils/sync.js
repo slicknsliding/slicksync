@@ -572,15 +572,16 @@ function createGetGroupSyncStatus(deps) {
     if (!group) return { error: 'Group not found' }
     let userIds = []
     try { userIds = Array.isArray(group.userIds) ? group.userIds : JSON.parse(group.userIds || '[]') } catch {}
-    const userStatuses = []
-    for (const uid of userIds) {
+    // A few at a time, in the members' own order: each one asks that person's server.
+    const { mapLimit } = require('./mapLimit')
+    const userStatuses = await mapLimit(userIds, 4, async (uid) => {
       try {
         const status = await getUserSyncStatus(uid, { groupId: groupId }, req)
-        userStatuses.push({ userId: uid, ...status })
+        return { userId: uid, ...status }
       } catch (e) {
-        userStatuses.push({ userId: uid, status: 'error', isSynced: false, message: e?.message || 'Failed' })
+        return { userId: uid, status: 'error', isSynced: false, message: e?.message || 'Failed' }
       }
-    }
+    })
     // People whose server has no addon list (Jellyfin) have nothing to be in
     // or out of step with, so the group's verdict is about everyone else - a
     // group of only them has nothing to sync at all.

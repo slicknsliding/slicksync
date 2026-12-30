@@ -409,6 +409,7 @@ export default function DashboardPage() {
   // and account counts barely move, so they're re-read every few minutes
   // rather than on every 30s tick and every play/stop.
   const sideDataAtRef = useRef(0);
+  const stampRef = useRef<number | null>(null);
   const refreshData = useCallback(async (silent = false) => {
     if (!silent) setIsLoading(true);
     setError(null);
@@ -429,6 +430,7 @@ export default function DashboardPage() {
       if (withSideData) sideDataAtRef.current = Date.now();
       if (stats !== undefined) setAccountStats(stats);
       setMetricsData(metrics);
+      stampRef.current = metrics.buildStamp ?? null;
       setMetricsAt(Date.now());
       setNowTick(Date.now());
       if (addons) setRecentAddons(addons.slice(0, 3));
@@ -439,6 +441,21 @@ export default function DashboardPage() {
       if (!silent) setIsLoading(false);
     }
   }, []);
+
+  // Now Playing alone: the whole feed is fetched only when its own build has
+  // changed (or by the slow poll below), not for every stream starting and
+  // every 20s while someone watches.
+  const refreshNowPlaying = useCallback(async () => {
+    try {
+      const light = await api.getNowPlaying('7d');
+      if (light.buildStamp != null && stampRef.current != null && light.buildStamp !== stampRef.current) {
+        await refreshData(true);
+        return;
+      }
+      setMetricsData((prev) => (prev ? { ...prev, nowPlaying: light.nowPlaying } : prev));
+      setNowTick(Date.now());
+    } catch { /* the next refresh tries again */ }
+  }, [refreshData]);
 
   useEffect(() => {
     refreshData();
@@ -453,11 +470,11 @@ export default function DashboardPage() {
     let liveTimer: ReturnType<typeof setTimeout> | null = null;
     const onLive = () => {
       if (liveTimer) clearTimeout(liveTimer);
-      liveTimer = setTimeout(() => { liveTimer = null; refreshData(true); }, 1500);
+      liveTimer = setTimeout(() => { liveTimer = null; refreshNowPlaying(); }, 1500);
     };
     window.addEventListener('slicksync:live-nowplaying', onLive);
     return () => { stopPoll(); if (liveTimer) clearTimeout(liveTimer); window.removeEventListener('slicksync:live-nowplaying', onLive); };
-  }, [refreshData]);
+  }, [refreshData, refreshNowPlaying]);
 
   // A pause isn't always pushed (a stream the proxy carries has no such event)
   // and the card counts on by itself, so while someone is watching it asks
@@ -465,10 +482,10 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!hasLivePlayback) return;
     const id = setInterval(() => {
-      if (document.visibilityState === 'visible') refreshData(true);
+      if (document.visibilityState === 'visible') refreshNowPlaying();
     }, 20000);
     return () => clearInterval(id);
-  }, [hasLivePlayback, refreshData]);
+  }, [hasLivePlayback, refreshNowPlaying]);
 
   // Derived stats with fallbacks
   const stats = useMemo(() => {
