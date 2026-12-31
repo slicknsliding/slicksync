@@ -100,7 +100,7 @@ export function Header({
             <div
               ref={actionsRef}
               data-ph-actions={compact ? 'icons' : 'slim'}
-              className={`flex items-center flex-wrap ${compact ? 'gap-1.5 shrink-0 ml-auto' : 'gap-2 flex-1 min-w-0'}`}
+              className={`flex items-center flex-wrap ${compact ? 'gap-1.5 min-w-0 justify-end ml-auto' : 'gap-2 flex-1 min-w-0'}`}
             >
               {actions}
             </div>
