@@ -1,5 +1,5 @@
 // Debrid checks read the end date from the service itself, name it the same
-// way everywhere ("expires Dec 31, 2026"), and TorBox names its plan.
+// way everywhere ("expires Dec 31, 2099"), and TorBox names its plan.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { runCheck, TORBOX_PLANS } = require('../server/utils/vaultCheckers')
@@ -16,14 +16,14 @@ function fakeFetch(t, answer) {
   t.after(() => { global.fetch = real })
   return seen
 }
-const END = '2026-12-31T07:43:00Z'
+const END = '2099-12-31T07:43:00Z'
 const END_SECS = Date.parse(END) / 1000
 
 test('TorBox: names the plan and the end date', async (t) => {
   fakeFetch(t, () => ({ body: { data: { plan: 1, premium_expires_at: END } } }))
   const r = await runCheck('torbox', 'key', {})
   assert.equal(r.ok, true)
-  assert.equal(r.message, 'Essential plan, expires Dec 31, 2026')
+  assert.equal(r.message, 'Essential plan, expires Dec 31, 2099')
   assert.equal(r.expiresAt.toISOString(), new Date(END).toISOString())
   assert.deepEqual(TORBOX_PLANS[3], { name: 'Standard', monthlyUsd: 5 })
 })
@@ -38,7 +38,7 @@ test('Real-Debrid: premium with its end date', async (t) => {
   fakeFetch(t, () => ({ body: { type: 'premium', expiration: END } }))
   const r = await runCheck('real_debrid', 'key', {})
   assert.equal(r.ok, true)
-  assert.equal(r.message, 'Premium, expires Dec 31, 2026')
+  assert.equal(r.message, 'Premium, expires Dec 31, 2099')
 })
 
 test('AllDebrid: premiumUntil becomes the end date; no premium fails', async (t) => {
@@ -47,7 +47,7 @@ test('AllDebrid: premiumUntil becomes the end date; no premium fails', async (t)
     : { body: { status: 'success', data: { user: { isPremium: !url.includes('free'), premiumUntil: END_SECS } } } })
   const r = await runCheck('alldebrid', 'key', {})
   assert.equal(r.ok, true)
-  assert.equal(r.message, 'Premium, expires Dec 31, 2026')
+  assert.equal(r.message, 'Premium, expires Dec 31, 2099')
   assert.equal(r.expiresAt.getTime(), END_SECS * 1000)
   assert.equal(seen[0].auth, 'Bearer key')
   assert.match(seen[0].url, /^https:\/\/api\.alldebrid\.com\/v4\/user\?agent=/)
@@ -58,7 +58,7 @@ test('Premiumize: premium_until becomes the end date; false or past fails', asyn
   const seen = fakeFetch(t, () => ({ body: { status: 'success', premium_until: until } }))
   const r = await runCheck('premiumize', 'a key/with?odd', {})
   assert.equal(r.ok, true)
-  assert.equal(r.message, 'Premium, expires Dec 31, 2026')
+  assert.equal(r.message, 'Premium, expires Dec 31, 2099')
   assert.match(seen[0].url, /apikey=a%20key%2Fwith%3Fodd$/)
   until = false
   assert.equal((await runCheck('premiumize', 'k', {})).ok, false)
