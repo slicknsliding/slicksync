@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useState, useEffect, useMemo } from 'react';
+import { pageColumn } from '@/lib/pageColumn';
 import { motion } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
 import { IntentLink as Link } from '@/components/layout/IntentLink';
@@ -293,7 +294,7 @@ export default function InvitationDetailPage() {
       )}
 
       <div className={isNebula ? 'px-4 md:px-6 pb-8 pt-6' : 'p-8'}>
-      <div className={isNebula ? 'mx-auto' : ''} style={isNebula ? { maxWidth: 'min(120rem, 92vw)' } : undefined}>
+      <div {...pageColumn(isNebula ? 'nebula' : 'current', !v2)}>
         {isNebula && (
           <NebulaPageHeading
             title={v2 ? '' : invitation.name || code}

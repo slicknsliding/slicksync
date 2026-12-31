@@ -1,6 +1,7 @@
 'use client';
 
 import { WatchSyncCard } from '@/components/user/WatchSyncCard';
+import { pageColumn } from '@/lib/pageColumn';
 import { useState, useEffect, useRef, Fragment } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
@@ -1232,7 +1233,7 @@ export default function TasksPage() {
       )}
 
       <div className={layoutMode === 'nebula' ? 'px-4 md:px-6 pb-8 pt-6' : 'p-6 lg:p-8'}>
-      <div className={layoutMode === 'nebula' ? 'mx-auto' : ''} style={{ maxWidth: layoutMode === 'nebula' ? 'min(120rem, 92vw)' : v2 ? undefined : '768px' }}>
+      <div className={layoutMode === 'nebula' ? 'mx-auto' : ''} style={{ maxWidth: layoutMode === 'nebula' ? pageColumn('nebula', !v2).style?.maxWidth : v2 ? undefined : '768px' }}>
       {layoutMode === 'nebula' && (
         <NebulaPageHeading
           title="Tasks"

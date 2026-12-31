@@ -1,6 +1,7 @@
 ﻿'use client';
 
 import { FieldNeed, useFieldNeed } from '@/components/ui/FieldNeed';
+import { PAGE_COLUMN_MAX } from '@/lib/pageColumn';
 import { useState, useEffect, useCallback, useRef, Fragment } from 'react';
 import { motion } from 'framer-motion';
 import { Header } from '@/components/layout/Header';
@@ -1228,7 +1229,7 @@ export default function SettingsPage() {
             onPick={(entry) => window.dispatchEvent(new CustomEvent('slicksync:settings-highlight', { detail: entry.label }))}
           />
 
-          <div ref={contentRef} className={useSettingsRail ? 'flex-1 min-w-0' : ''}>
+          <div ref={contentRef} className={useSettingsRail ? 'flex-1 min-w-0' : ''} style={useSettingsRail && !v2 ? { maxWidth: PAGE_COLUMN_MAX } : undefined}>
           {/* TV: every setting reachable with the remote - Right from a tab. */}
           <TVControlZone enabled={isTV} focusKey={SETTINGS_TV_CONTENT} backKey={settingsTabTVKey(activeTab)} memoryKey={activeTab}>
 

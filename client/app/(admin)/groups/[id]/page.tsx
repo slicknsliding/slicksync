@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useCallback, useEffect, useRef, memo, useMemo, Fragment } from 'react';
+import { pageColumn } from '@/lib/pageColumn';
 import { motion } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
 import { IntentLink as Link } from '@/components/layout/IntentLink';
@@ -1057,7 +1058,7 @@ export default function GroupDetailPage() {
       )}
 
       <div className={layoutMode === 'nebula' ? 'px-4 md:px-6 pb-8 pt-6' : 'p-8'}>
-      <div className={layoutMode === 'nebula' ? 'mx-auto' : ''} style={layoutMode === 'nebula' ? { maxWidth: 'min(120rem, 92vw)' } : undefined}>
+      <div {...pageColumn(layoutMode, !v2)}>
       {layoutMode === 'nebula' && (
         <NebulaPageHeading
           title={v2 ? 'Groups' : (isLoading ? 'Loading...' : (group?.name || 'Group'))}

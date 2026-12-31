@@ -1,6 +1,7 @@
 'use client';
 
 import { LoadError } from '@/components/ui/LoadState';
+import { pageColumn } from '@/lib/pageColumn';
 import { Fragment, useState, useCallback, memo, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
@@ -2946,7 +2947,7 @@ export default function UserDetailPage() {
       )}
 
       <div className={layoutMode === 'nebula' ? 'px-4 md:px-6 pb-8 pt-6' : 'p-8'}>
-      <div className={layoutMode === 'nebula' ? 'mx-auto' : ''} style={layoutMode === 'nebula' ? { maxWidth: 'min(120rem, 92vw)' } : undefined}>
+      <div {...pageColumn(layoutMode, !v2)}>
       {layoutMode === 'nebula' && (
         <NebulaPageHeading
           title={v2 ? 'Users' : isLoading ? 'Loading...' : (user?.username || user?.name || 'User')}
