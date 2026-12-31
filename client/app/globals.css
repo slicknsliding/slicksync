@@ -1945,6 +1945,18 @@ html[data-motion="reduced"] .animate-spin {
 
 /* Page design v2 (components/v2). */
 .v2-status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; }
+/* What someone is playing, on the classic card and person page (components/user/PlayingLine). */
+.playing-line { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 600; }
+.playing-line-live { color: var(--color-success, #22c55e); }
+.playing-line-paused { color: #facc15; }
+.playing-line-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .playing-line-live .playing-line-dot { animation: playing-line-pulse 1.8s ease-out infinite; }
+}
+@keyframes playing-line-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent); }
+  50% { box-shadow: 0 0 0 5px transparent; }
+}
 .v2-dot { width: 9px; height: 9px; border-radius: 999px; flex: none; }
 .v2-dot-live { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success, #22c55e) 25%, transparent); }
 .v2-chip { display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--color-surface-border); white-space: nowrap; }

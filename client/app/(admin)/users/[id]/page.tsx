@@ -19,6 +19,7 @@ import { showPersonDeletedWithUndo } from '@/components/ui/undoToast';
 import { ArrangeBar, ArrangeButton, ArrangePanel, ArrangeSection, HiddenTray } from '@/components/ui/Arrange';
 import { V2DetailHead, V2MoreMenu, V2Numbers, V2ToolTile, V2Box, V2Tiles, type V2MenuItem } from '@/components/v2/V2Detail';
 import { V2Button, V2Status, type V2Tone } from '@/components/v2/V2Bits';
+import { PlayingLine } from '@/components/user/PlayingLine';
 import { usePersonPlaying } from '@/lib/useNowPlayingCounts';
 import { sameOr, useNowPlayingRefresh } from '@/lib/useNowPlayingRefresh';
 import { useSharedNowText } from '@/lib/useSharedNow';
@@ -2262,6 +2263,12 @@ export default function UserDetailPage() {
                           ) : null}
                         </span>
                       </div>
+                      {ownPlaying && (
+                        <PlayingLine
+                          playing={{ state: ownPlaying.state, row: ownPlaying.row, title: ownPlaying.row.item?.titlePending ? '' : (ownPlaying.row.item?.name || '') }}
+                          className="text-sm mb-2"
+                        />
+                      )}
                       {/* Buttons on a line of their own, Debug at the end. */}
                       <div className="flex items-center gap-2 mb-2 flex-wrap">
                         {/* Which server, and who they sign in as there. */}

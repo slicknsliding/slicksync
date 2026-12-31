@@ -67,6 +67,7 @@ import { ArrangeBar, ArrangeButton, HiddenTray } from '@/components/ui/Arrange';
 import { PeopleV2, NO_GROUP_KEY, type V2Group, type V2Person, type V2Playing } from '@/components/v2/PeopleV2';
 import { peopleInOrder, rememberPeopleOrder } from '@/lib/peopleOrder';
 import { PersonPeek, type PeekPerson, type PeekPlaying } from '@/components/user/PersonPeek';
+import { PlayingLine, type PlayingNow } from '@/components/user/PlayingLine';
 import { SwipeActions } from '@/components/ui/SwipeActions';
 import { WorkLine } from '@/components/ui/WorkLine';
 import {
@@ -1125,6 +1126,7 @@ export default function UsersPage() {
                             focusable={isTV}
                             dragHandleProps={dragHandleProps}
                             limits={limits[user.id] || null}
+                            playing={v2Playing.get(user.id) || null}
                           />
                         </StaggerItem>
                           )}
@@ -1649,6 +1651,7 @@ function UserCard({
   focusable = false,
   dragHandleProps,
   limits = null,
+  playing = null,
 }: {
   user: UserDisplay;
   isSelected: boolean;
@@ -1666,6 +1669,8 @@ function UserCard({
   dragHandleProps?: Record<string, unknown>;
   /** Their Limits pill's state, from the page's overview. */
   limits?: LimitsSummary | null;
+  /** What they are playing or have paused right now, in place of "Last seen". */
+  playing?: PlayingNow | null;
 }) {
   const { hideSensitive } = useTheme();
   const router = useRouter();
@@ -1904,9 +1909,11 @@ function UserCard({
           </span>
         </div>
         <div className="mt-2.5 flex items-center justify-between gap-3">
-          <p className="text-xs text-subtle">
-            {user.lastSeen === 'Never' ? 'Never seen' : `Last seen ${user.lastSeen}`}
-          </p>
+          {playing ? <PlayingLine playing={playing} className="text-xs" /> : (
+            <p className="text-xs text-subtle">
+              {user.lastSeen === 'Never' ? 'Never seen' : `Last seen ${user.lastSeen}`}
+            </p>
+          )}
           <span className="inline-flex items-center gap-2 shrink-0">
             {hasAddonList(user) && !user.providerConnectionError && (
               <button type="button" className="card-sync-btn fx-press" onClick={handleSync} disabled={syncingUserIds.has(user.id)} tabIndex={focusable ? -1 : undefined}>
