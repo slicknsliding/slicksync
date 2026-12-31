@@ -76,7 +76,7 @@ export function Header({
             <Bars3Icon className="w-6 h-6 text-default" />
           </button>
           {compact && title ? (
-            <div className="min-w-[8rem] flex-1">
+            <div className="min-w-[8rem] has-[nav]:min-w-min flex-1">
               <h1
                 className="text-xl md:text-2xl font-bold font-display tracking-tight leading-tight line-clamp-2 break-words"
                 style={{
@@ -239,7 +239,7 @@ interface BreadcrumbsProps {
 
 export function Breadcrumbs({ items, className }: BreadcrumbsProps) {
   return (
-    <nav className={`flex items-center gap-2 ${className || 'text-sm'}`} style={{ color: 'var(--color-text-muted)' }}>
+    <nav className={`flex flex-wrap items-center gap-x-2 ${className || 'text-sm'}`} style={{ color: 'var(--color-text-muted)' }}>
       {items.map((item, index) => (
         <motion.div
           key={index}
