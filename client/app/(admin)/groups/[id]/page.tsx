@@ -2,6 +2,7 @@
 
 import React, { useState, useCallback, useEffect, useRef, memo, useMemo, Fragment } from 'react';
 import { pageColumn } from '@/lib/pageColumn';
+import { useColumnPages } from '@/lib/arrange';
 import { motion } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
 import { IntentLink as Link } from '@/components/layout/IntentLink';
@@ -379,6 +380,7 @@ export default function GroupDetailPage() {
   const { design } = usePageDesign();
   const isTV = useIsTV();
   const v2 = design === 'v2' && !isTV;
+  const column = useColumnPages(v2);
   const Wrapper = isTV ? GroupTVPage : Fragment;
   const tv = (node: React.ReactNode, onEnter: () => void, focusKey?: string) =>
     isTV ? <TVFocusable onEnterPress={onEnter} focusKey={focusKey}>{node}</TVFocusable> : node;
@@ -1058,7 +1060,7 @@ export default function GroupDetailPage() {
       )}
 
       <div className={layoutMode === 'nebula' ? 'px-4 md:px-6 pb-8 pt-6' : 'p-8'}>
-      <div {...pageColumn(layoutMode, !v2)}>
+      <div {...pageColumn(layoutMode, column)}>
       {layoutMode === 'nebula' && (
         <NebulaPageHeading
           title={v2 ? 'Groups' : (isLoading ? 'Loading...' : (group?.name || 'Group'))}

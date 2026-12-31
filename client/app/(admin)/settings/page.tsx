@@ -2,6 +2,7 @@
 
 import { FieldNeed, useFieldNeed } from '@/components/ui/FieldNeed';
 import { PAGE_COLUMN_MAX } from '@/lib/pageColumn';
+import { useColumnPages } from '@/lib/arrange';
 import { useState, useEffect, useCallback, useRef, Fragment } from 'react';
 import { motion } from 'framer-motion';
 import { Header } from '@/components/layout/Header';
@@ -311,6 +312,7 @@ export default function SettingsPage() {
   // Page design v2 (Themes → Layout → Page design). Each tab arranges on its own.
   const { design } = usePageDesign();
   const v2 = design === 'v2' && !isTV;
+  const column = useColumnPages(v2);
   const arranges: Record<SettingsTab, PageArrange> = {
     general: usePageArrangement('settings-general', GENERAL_KEYS),
     themes: usePageArrangement('settings-themes', THEME_KEYS, { defaultFolded: ['build'] }),
@@ -1229,7 +1231,7 @@ export default function SettingsPage() {
             onPick={(entry) => window.dispatchEvent(new CustomEvent('slicksync:settings-highlight', { detail: entry.label }))}
           />
 
-          <div ref={contentRef} className={useSettingsRail ? 'flex-1 min-w-0' : ''} style={useSettingsRail && !v2 ? { maxWidth: PAGE_COLUMN_MAX } : undefined}>
+          <div ref={contentRef} className={useSettingsRail ? 'flex-1 min-w-0' : ''} style={useSettingsRail && column ? { maxWidth: PAGE_COLUMN_MAX } : undefined}>
           {/* TV: every setting reachable with the remote - Right from a tab. */}
           <TVControlZone enabled={isTV} focusKey={SETTINGS_TV_CONTENT} backKey={settingsTabTVKey(activeTab)} memoryKey={activeTab}>
 

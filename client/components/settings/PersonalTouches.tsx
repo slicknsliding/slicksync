@@ -6,7 +6,7 @@
 // saved to the account; each has a plain default.
 
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
-import { useCardBackground, useCwFirst, useEffectChoices, useHelperChoices, useTopbarWhere, useOutNow, useCwProgress, useCwTime, useCwWho, useDensity, useMotionChoice, useFoldArrows, useKeepFilters, usePeek, useSyncAllPreview, useNameFolds, useNowPlayingProgress, useNowPlayingWho, useStartPage, useVaultOpensOn } from '@/lib/arrange';
+import { useCardBackground, useCwFirst, useEffectChoices, useHelperChoices, useTopbarWhere, useOutNow, useCwProgress, useCwTime, useCwWho, useDensity, useMotionChoice, useFoldArrows, useKeepFilters, usePeek, useWidePages, useSyncAllPreview, useNameFolds, useNowPlayingProgress, useNowPlayingWho, useStartPage, useVaultOpensOn } from '@/lib/arrange';
 import { KIND_LABELS } from '@/lib/vaultKinds';
 import { switchesBackOn, type TopbarWhere } from '@/lib/quickHelpers';
 import { showResetWithUndo } from '@/components/ui/undoToast';
@@ -116,6 +116,7 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
   const { opensOn: vaultOpensOn, setOpensOn: setVaultOpensOn } = useVaultOpensOn();
   const { keep, setKeep } = useKeepFilters();
   const { on: peek, setOn: setPeek } = usePeek();
+  const { on: widePages, setOn: setWidePages } = useWidePages();
   const { on: syncPreview, setOn: setSyncPreview } = useSyncAllPreview();
   const { where, setWhere } = useNowPlayingWho();
   const { where: cwWhere, setWhere: setCwWhere } = useCwTime();
@@ -494,6 +495,15 @@ export function PersonalTouches({ v2 = false, part }: { v2?: boolean; part?: 'np
             <p className="text-xs text-muted">On a computer, resting the mouse on someone&apos;s card on Users opens a small card with what they&apos;re watching</p>
           </div>
           <ToggleSwitch checked={peek} onChange={() => setPeek(!peek)} />
+        </div>
+      )}
+      {show('pages') && (
+        <div className="flex items-center gap-4" data-setting="Wide pages">
+          <div className="flex-1 min-w-0">
+            <p className="font-medium text-sm text-default">Wide pages</p>
+            <p className="text-xs text-muted">A person, a group, an addon and other one-column pages stretch across the whole screen. Off, they stay a comfortable width in the middle</p>
+          </div>
+          <ToggleSwitch checked={widePages} onChange={() => setWidePages(!widePages)} />
         </div>
       )}
       {show('pages') && helpers.map((h) => (

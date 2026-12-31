@@ -1001,6 +1001,25 @@ export function usePeek() {
   return { on, setOn };
 }
 
+export function useWidePages() {
+  const { arrangement, update } = useArrangement();
+  const on = arrangement.widePages === true;
+  const setOn = useCallback((next: boolean) => {
+    update((prev) => {
+      const out: Arrangement = { ...prev };
+      if (next) out.widePages = true; else delete out.widePages;
+      return out;
+    });
+  }, [update]);
+  return { on, setOn };
+}
+
+/** Whether a one-column page keeps to the readable width: the classic design and the TV layout, unless Wide pages is on. */
+export function useColumnPages(v2: boolean): boolean {
+  const { arrangement } = useArrangement();
+  return !v2 && arrangement.widePages !== true;
+}
+
 export function useKeepFilters() {
   const { arrangement, update } = useArrangement();
   const keep = arrangement.keepFilters !== false;

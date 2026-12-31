@@ -2,6 +2,7 @@
 
 import { WatchSyncCard } from '@/components/user/WatchSyncCard';
 import { pageColumn } from '@/lib/pageColumn';
+import { useColumnPages } from '@/lib/arrange';
 import { useState, useEffect, useRef, Fragment } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
@@ -185,6 +186,7 @@ export default function TasksPage() {
   // v2 page design (Themes → Page design); the TV app always keeps Classic.
   const { design } = usePageDesign();
   const v2 = design === 'v2' && !isTV;
+  const column = useColumnPages(v2);
   const taskArrange = usePageArrangement('tasks', TASK_SECTION_KEYS, { widths: v2 });
   // Classic arranges its own cards (not on TV, which keeps the page as it is).
   const classicArrange = usePageArrangement('tasks-classic', CLASSIC_TASK_KEYS);
@@ -1233,7 +1235,7 @@ export default function TasksPage() {
       )}
 
       <div className={layoutMode === 'nebula' ? 'px-4 md:px-6 pb-8 pt-6' : 'p-6 lg:p-8'}>
-      <div className={layoutMode === 'nebula' ? 'mx-auto' : ''} style={{ maxWidth: layoutMode === 'nebula' ? pageColumn('nebula', !v2).style?.maxWidth : v2 ? undefined : '768px' }}>
+      <div className={layoutMode === 'nebula' ? 'mx-auto' : ''} style={{ maxWidth: layoutMode === 'nebula' ? pageColumn('nebula', column).style?.maxWidth : v2 ? undefined : '768px' }}>
       {layoutMode === 'nebula' && (
         <NebulaPageHeading
           title="Tasks"

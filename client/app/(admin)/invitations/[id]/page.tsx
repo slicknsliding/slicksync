@@ -2,6 +2,7 @@
 
 import { Fragment, useState, useEffect, useMemo } from 'react';
 import { pageColumn } from '@/lib/pageColumn';
+import { useColumnPages } from '@/lib/arrange';
 import { motion } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
 import { IntentLink as Link } from '@/components/layout/IntentLink';
@@ -72,6 +73,7 @@ export default function InvitationDetailPage() {
   const tvFocus = (node: React.ReactNode, onEnter: () => void) => (isTV ? <TVFocusable onEnterPress={onEnter}>{node}</TVFocusable> : node);
   const { design } = usePageDesign();
   const v2 = design === 'v2' && !isTV;
+  const column = useColumnPages(v2);
   const arrange = usePageArrangement('invite', useMemo(() => ['link', 'people'], []));
 
   // Fetch invitation data
@@ -294,7 +296,7 @@ export default function InvitationDetailPage() {
       )}
 
       <div className={isNebula ? 'px-4 md:px-6 pb-8 pt-6' : 'p-8'}>
-      <div {...pageColumn(isNebula ? 'nebula' : 'current', !v2)}>
+      <div {...pageColumn(isNebula ? 'nebula' : 'current', column)}>
         {isNebula && (
           <NebulaPageHeading
             title={v2 ? '' : invitation.name || code}

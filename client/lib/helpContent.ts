@@ -1808,6 +1808,17 @@ export const HELP_ENTRIES: HelpEntry[] = [
     linkLabel: 'Open Settings',
   },
   {
+    id: 'wide-pages',
+    title: 'Make pages wide or keep them narrow',
+    category: 'Appearance',
+    keywords: ['wide', 'wide pages', 'width', 'narrow', 'stretch', 'full width', 'long', 'too wide', 'big screen', 'monitor', 'ultrawide', 'centered', 'middle'],
+    answer: 'On a wide screen, pages made of one column of boxes (a person, a group, an addon, an invitation, a catalog, Tasks and Settings) keep to a comfortable width in the middle so the words and their buttons stay close together. To have them stretch across the whole screen instead, switch on Wide pages under Settings → Themes → Layout → Pages and cards.',
+    tips: ['Pages that are grids of cards, like Users, Groups and Addons, always use the whole width.', 'On a phone or a small laptop the pages already fit, so the switch changes nothing there.', 'The switch is for the classic page design. The newer design already fills a wide screen with columns.'],
+    related: ['personal-touches', 'quick-moves'],
+    href: '/settings',
+    linkLabel: 'Open Settings',
+  },
+  {
     id: 'quick-moves',
     title: 'Refresh, peek, back to top and Sync All',
     category: 'Users & Groups',

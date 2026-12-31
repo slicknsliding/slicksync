@@ -2,6 +2,7 @@
 
 import { LoadError } from '@/components/ui/LoadState';
 import { pageColumn } from '@/lib/pageColumn';
+import { useColumnPages } from '@/lib/arrange';
 import { Fragment, useState, useCallback, memo, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
@@ -456,6 +457,7 @@ export default function UserDetailPage() {
   // fold and hide. TV keeps Classic.
   const { design } = usePageDesign();
   const v2 = design === 'v2' && !isTV;
+  const column = useColumnPages(v2);
   const hasAddons = !!user && hasAddonList(user);
   const personKeys = useMemo(() => ['watching', ...(hasAddons ? ['addons'] : []), 'tools'], [hasAddons]);
   const arrange = usePageArrangement('person', personKeys);
@@ -2947,7 +2949,7 @@ export default function UserDetailPage() {
       )}
 
       <div className={layoutMode === 'nebula' ? 'px-4 md:px-6 pb-8 pt-6' : 'p-8'}>
-      <div {...pageColumn(layoutMode, !v2)}>
+      <div {...pageColumn(layoutMode, column)}>
       {layoutMode === 'nebula' && (
         <NebulaPageHeading
           title={v2 ? 'Users' : isLoading ? 'Loading...' : (user?.username || user?.name || 'User')}

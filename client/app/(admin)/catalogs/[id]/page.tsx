@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, memo, Fragment } from 'react';
 import { pageColumn } from '@/lib/pageColumn';
+import { useColumnPages } from '@/lib/arrange';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Header, Breadcrumbs } from '@/components/layout/Header';
 import { avatarColorFill } from '@/components/ui/Avatar';
@@ -237,6 +238,7 @@ export default function ListDetailPage() {
   const { design } = usePageDesign();
   const isTV = useIsTV();
   const v2 = design === 'v2' && !isTV;
+  const column = useColumnPages(v2);
   const Wrapper = isTV ? TVPageProvider : Fragment;
   // TV: one D-pad stop around a button / select; OK calls the same handler the click does.
   const tv = (node: React.ReactNode, onEnter: () => void) =>
@@ -1097,7 +1099,7 @@ export default function ListDetailPage() {
       )}
 
       <div className={layoutMode === 'nebula' ? 'px-4 md:px-6 pb-8 pt-6' : 'p-8'}>
-      <div {...pageColumn(layoutMode, !v2)}>
+      <div {...pageColumn(layoutMode, column)}>
         {layoutMode === 'nebula' && (
           v2Head
             ? <NebulaPageHeading title="Catalogs" leading={backButton} />

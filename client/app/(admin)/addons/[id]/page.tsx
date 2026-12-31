@@ -2,6 +2,7 @@
 
 import { LoadError } from '@/components/ui/LoadState';
 import { pageColumn } from '@/lib/pageColumn';
+import { useColumnPages } from '@/lib/arrange';
 import { useState, useCallback, useEffect, useRef, useMemo, Fragment, type ReactNode } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
@@ -460,6 +461,7 @@ export default function AddonDetailPage() {
   const isTV = useIsTV();
   const { design } = usePageDesign();
   const v2 = design === 'v2' && !isTV;
+  const column = useColumnPages(v2);
   const Wrapper = isTV ? AddonTVPage : Fragment;
   const addonArrange = usePageArrangement('addon', ADDON_V2_KEYS, { defaultFolded: ['address'] });
   // How the last run of health checks reads ("online for 50 checks in a row"), reported by the v2 Health section.
@@ -1701,7 +1703,7 @@ export default function AddonDetailPage() {
       )}
 
       <div className={layoutMode === 'nebula' ? 'px-4 md:px-6 pb-8 pt-6' : 'p-8'}>
-      <div {...pageColumn(layoutMode, !v2)}>
+      <div {...pageColumn(layoutMode, column)}>
       {layoutMode === 'nebula' && (
         <NebulaPageHeading title={addon.name} subtitle="Addons" actions={detailActions} />
       )}
